@@ -65,6 +65,7 @@ Ok "Postroom is in $Dir"
 
 # ---- 3. settings: the secrets come straight from your Vercel project (they never pass through chat) ----
 $envFile = Join-Path $Dir '.env.production'
+if (-not (Test-Path $envFile) -and $env:POSTROOM_AUTO) { throw 'Settings file missing; run the installer by hand once.' }
 if (-not (Test-Path $envFile)) {
   Step 'Copying your settings from Vercel (a browser window opens to sign in to Vercel)'
   npx --yes vercel@latest login
@@ -87,6 +88,7 @@ Ok 'Settings copied'
 $cfg = Get-Content $envFile -Raw
 $domain = $null
 if ($cfg -match '(?m)^POSTROOM_PUBLIC_URL="?https://([^"\r\n]+)') { $domain = $Matches[1] }
+if (-not $domain -and $env:POSTROOM_AUTO) { throw 'No public address saved; run the installer by hand once.' }
 if (-not $domain) {
   Write-Host ''
   Write-Host 'ngrok gives Postroom a permanent address. In your browser:' -ForegroundColor White
@@ -128,6 +130,13 @@ foreach ($t in $tasks) {
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
   Register-ScheduledTask -TaskName $t.Name -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
 }
+# hourly auto-update (installs new versions by itself; skips the posting windows)
+$upd = Join-Path $Dir 'scripts\update.ps1'
+$uAction = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$upd`""
+$uTriggers = @((New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(30) -RepetitionInterval (New-TimeSpan -Hours 1)), (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME))
+$uSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -StartWhenAvailable -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName 'Postroom updater' -Action $uAction -Trigger $uTriggers -Settings $uSettings -Force | Out-Null
+Ok 'Automatic updates on (checks every hour, never during the 1 pm / 8:30 pm posting windows)'
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|ngrok(\.exe)?"? http|run-(server|tunnel)\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
 Start-ScheduledTask -TaskName 'Postroom server'
 if (-not $UseTailscale) { Start-ScheduledTask -TaskName 'Postroom tunnel' }
