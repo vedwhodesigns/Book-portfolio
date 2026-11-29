@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { APP_URL, TZ, env, HttpError, body, send, redirect, isAuthed, sessionCookie, clearCookie, safeEqual, db, loadSettings, saveSettings, settingSource, randomId } from './_lib/core.js';
+import { APP_URL, TZ, env, HttpError, body, send, redirect, isAuthed, sessionCookie, clearCookie, safeEqual, db, loadSettings, saveSettings, settingSource, randomId, parseDbUrl } from './_lib/core.js';
 import { listAccounts, platformStatus, startConnect, finishConnect, syncAccount, disconnectAccount, getAccount, accessToken } from './_lib/accounts.js';
 import { listMedia, registerMedia, importFromUrl, deleteMedia, updateMediaMeta, uploadConfig, ALLOWED_TYPES, MAX_UPLOAD_BYTES } from './_lib/media.js';
 import { checkTargets, summariseCheck, createPosts, listPosts, getPost, updatePost, schedulePost, cancelPost, retryPost, deletePost, listPlans, approvePlan, discardPlan } from './_lib/posts.js';
@@ -139,7 +139,8 @@ export default async function handler(req, res) {
             host: h ? h.replace(/^[^.]+/, '…') : null, host_parts: h ? h.split('.').length : 0,
             user_has_project_suffix: env('DB_USER').includes('.'), user_len: env('DB_USER').length,
             port: env('DB_PORT') || '(default 6543)', has_password: !!env('DB_PASSWORD'),
-            has_database_url: !!env('DATABASE_URL'), db_ssl: env('DB_SSL') || '(default require)', db_name: env('DB_NAME') || '(default postgres)',
+            has_database_url: !!env('DATABASE_URL'),
+            database_url_shape: env('DATABASE_URL') ? (() => { const u = env('DATABASE_URL').trim(); const q = parseDbUrl(u); return q ? { parsed: true, host: q.host.replace(/^[^.]+/, '…'), port: q.port, user_has_project_suffix: q.username.includes('.'), password_len: q.password.length, has_brackets: /\[|\]/.test(u), has_space: /\s/.test(u) } : { parsed: false, starts_with: u.slice(0, 13), has_at: u.includes('@'), has_space: /\s/.test(u), length: u.length }; })() : null, db_ssl: env('DB_SSL') || '(default require)', db_name: env('DB_NAME') || '(default postgres)',
             other_db_vars: Object.keys(process.env).filter((k) => /^(PG|POSTGRES|SUPABASE)/.test(k)),
           },
         });

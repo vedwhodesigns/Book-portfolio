@@ -31,6 +31,18 @@ export class PlatformError extends Error {
 
 // ---------- database ----------
 let _sql;
+/**
+ * Split postgresql://user:password@host:port/db by hand: a password pasted as-is may hold @ # / ? % or other characters
+ * that a URL parser rejects. The LAST @ separates the password from the host.
+ */
+export function parseDbUrl(url) {
+  const m = /^postgres(?:ql)?:\/\/([^:/@]+):(.*)@([^@:/?#\s]+)(?::(\d+))?\/([^?#\s]*)/.exec(String(url || '').trim());
+  if (!m) return null;
+  let password = m[2];
+  if (/%[0-9a-f]{2}/i.test(password)) { try { password = decodeURIComponent(password); } catch { /* keep as typed */ } }
+  return { host: m[3], port: Number(m[4] || 5432), database: m[5] || 'postgres', username: decodeURIComponent(m[1]), password };
+}
+
 export function db() {
   if (!_sql) {
     const common = {
@@ -53,9 +65,12 @@ export function db() {
         ...common,
       });
     } else {
-      const url = env('DATABASE_URL');
+      const url = env('DATABASE_URL').trim().replace(/^["']|["']$/g, '');
       const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
-      _sql = postgres(url, { ...common, ...(local ? {} : { ssl: 'require' }) });
+      const parts = parseDbUrl(url);
+      _sql = parts
+        ? postgres({ ...parts, ...common, ...(local ? {} : { ssl: 'require' }) })
+        : postgres(url, { ...common, ...(local ? {} : { ssl: 'require' }) });
     }
   }
   return _sql;
