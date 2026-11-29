@@ -15,7 +15,10 @@ function Warn($m) { Write-Host "!!  $m" -ForegroundColor Yellow }
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js is missing. Install it (winget install OpenJS.NodeJS.LTS), open a new PowerShell and run this again.' }
 $nodeMajor = [int]((node -v).TrimStart('v').Split('.')[0])
 if ($nodeMajor -lt 22) { throw "Node.js 22 or newer is needed (you have $(node -v)). Run: winget upgrade OpenJS.NodeJS.LTS" }
+$UseTailscale = (Test-Path (Join-Path $Dir '.env.production')) -and ((Get-Content (Join-Path $Dir '.env.production') -Raw) -match '(?m)^POSTROOM_TUNNEL="?tailscale')
 # ngrok: use one that's already installed, else download it into the Postroom folder (no winget/PATH needed)
+$Ngrok = 'ngrok'
+if (-not $UseTailscale) {
 $Ngrok = $null
 $found = Get-Command ngrok -ErrorAction SilentlyContinue
 if ($found) { $Ngrok = $found.Source }
@@ -32,6 +35,7 @@ if (-not $Ngrok) {
   Remove-Item -LiteralPath $nz -Force -ErrorAction SilentlyContinue
   $Ngrok = Join-Path $Dir 'bin\ngrok.exe'
   if (-not (Test-Path $Ngrok)) { throw "Couldn't download ngrok. Check the internet connection and run this again." }
+}
 }
 Ok "Node $(node -v), ngrok, yt-dlp: $([bool](Get-Command yt-dlp -ErrorAction SilentlyContinue)), ffmpeg: $([bool](Get-Command ffmpeg -ErrorAction SilentlyContinue))"
 
@@ -114,7 +118,9 @@ while (`$true) {
   Start-Sleep -Seconds 5
 }
 "@ | Set-Content -Encoding UTF8 $runTunnel
-foreach ($t in @(@{ Name = 'Postroom server'; File = $runServer }, @{ Name = 'Postroom tunnel'; File = $runTunnel })) {
+$tasks = @(@{ Name = 'Postroom server'; File = $runServer })
+if (-not $UseTailscale) { $tasks += @{ Name = 'Postroom tunnel'; File = $runTunnel } }   # Tailscale Funnel runs inside Tailscale's own service
+foreach ($t in $tasks) {
   Stop-ScheduledTask -TaskName $t.Name -ErrorAction SilentlyContinue
   # conhost --headless: no window at all (Windows Terminal ignores -WindowStyle Hidden, and closing its window would stop Postroom)
   $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$($t.File)`""
@@ -124,7 +130,7 @@ foreach ($t in @(@{ Name = 'Postroom server'; File = $runServer }, @{ Name = 'Po
 }
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|ngrok(\.exe)?"? http|run-(server|tunnel)\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
 Start-ScheduledTask -TaskName 'Postroom server'
-Start-ScheduledTask -TaskName 'Postroom tunnel'
+if (-not $UseTailscale) { Start-ScheduledTask -TaskName 'Postroom tunnel' }
 Ok 'Postroom and the tunnel run in the background (no window) and start by themselves when you log in to Windows'
 
 # keep the PC awake on power (the screen can still turn off)
