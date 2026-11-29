@@ -1,4 +1,5 @@
-# Postroom auto-update (runs hourly in the background, no window): if there's a newer version on GitHub, install it.
+# Postroom auto-update + keep-alive (every 15 minutes in the background, no window): starts Postroom if it isn't running,
+# and if there's a newer version on GitHub, installs it.
 # Skips the 8:30 pm posting window so an update never restarts Postroom while posts go out.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -9,6 +10,10 @@ $verFile = Join-Path $Dir '.version'
 function Log($m) { "$(Get-Date -Format s) $m" | Add-Content $log }
 
 try {
+  # keep-alive: if Postroom isn't running (a crash, a failed update, a stopped task), start it again
+  $running = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1' }
+  if (-not $running) { Log 'Postroom was not running; starting it'; Start-ScheduledTask -TaskName 'Postroom server' }
+
   $ist = [System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'India Standard Time')
   $mins = $ist.Hour * 60 + $ist.Minute
   if (($mins -ge (20 * 60 + 10) -and $mins -le (20 * 60 + 50)) -or ($mins -ge (12 * 60 + 40) -and $mins -le (13 * 60 + 20))) { Log 'posting window, skipping'; return }
@@ -24,7 +29,10 @@ try {
   $out = & ([ScriptBlock]::Create($script)) *>&1 | Out-String
   Add-Content $log $out
   if ($out -match 'Postroom is live') { Set-Content $verFile $latest; Log 'updated OK' }
-  else { Log 'update finished but Postroom did not answer yet; will retry next hour' }
+  else { Log 'update finished but Postroom did not answer yet; will retry' }
 } catch {
   Log "update failed: $($_.Exception.Message)"
+} finally {
+  $running = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1' }
+  if (-not $running) { Log 'Postroom not running after the update check; starting it'; Start-ScheduledTask -TaskName 'Postroom server' -ErrorAction SilentlyContinue }
 }

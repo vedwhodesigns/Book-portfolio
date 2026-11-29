@@ -40,6 +40,10 @@ if (-not $Ngrok) {
 Ok "Node $(node -v), ngrok, yt-dlp: $([bool](Get-Command yt-dlp -ErrorAction SilentlyContinue)), ffmpeg: $([bool](Get-Command ffmpeg -ErrorAction SilentlyContinue))"
 
 # ---- 2. download + build Postroom (stop a running copy first) ----
+# Whatever happens from here on (a failed download or build included), Postroom is started again at the end: an update
+# must never leave it switched off.
+$__serverWasStopped = $true
+try {
 foreach ($n in 'Postroom server', 'Postroom tunnel') { Stop-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue }
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|ngrok(\.exe)?"? http|run-(server|tunnel)\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
 Step 'Downloading Postroom'
@@ -130,16 +134,26 @@ foreach ($t in $tasks) {
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
   Register-ScheduledTask -TaskName $t.Name -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
 }
-# hourly auto-update (installs new versions by itself; skips the posting windows)
+# auto-update + keep-alive every 15 minutes (installs new versions by itself, skips the posting windows, and starts
+# Postroom again if it isn't running). Not re-registered from inside an update: replacing a running task stops it.
 $upd = Join-Path $Dir 'scripts\update.ps1'
+if (-not $env:POSTROOM_AUTO) {
 $uAction = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$upd`""
-$uTriggers = @((New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(30) -RepetitionInterval (New-TimeSpan -Hours 1)), (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME))
+$uTriggers = @((New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(15) -RepetitionInterval (New-TimeSpan -Minutes 15)), (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME))
 $uSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -StartWhenAvailable -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName 'Postroom updater' -Action $uAction -Trigger $uTriggers -Settings $uSettings -Force | Out-Null
-Ok 'Automatic updates on (checks every hour, never during the 1 pm / 8:30 pm posting windows)'
+Ok 'Automatic updates + keep-alive on (every 15 minutes; updates never during the 1 pm / 8:30 pm posting windows)'
+}
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|ngrok(\.exe)?"? http|run-(server|tunnel)\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
 Start-ScheduledTask -TaskName 'Postroom server'
+$__serverWasStopped = $false
 if (-not $UseTailscale) { Start-ScheduledTask -TaskName 'Postroom tunnel' }
+} finally {
+  if ($__serverWasStopped -and (Get-ScheduledTask -TaskName 'Postroom server' -ErrorAction SilentlyContinue)) {
+    Write-Host '!!  Something above failed; starting the version already on this PC again so Postroom stays up.' -ForegroundColor Yellow
+    Start-ScheduledTask -TaskName 'Postroom server' -ErrorAction SilentlyContinue
+  }
+}
 Ok 'Postroom and the tunnel run in the background (no window) and start by themselves when you log in to Windows'
 
 # keep the PC awake on power (the screen can still turn off)
