@@ -68,12 +68,13 @@ if (-not (Test-Path $envFile)) {
   npx --yes vercel@latest env pull .env.production --environment=production --yes
   if (-not (Test-Path $envFile)) { throw "Couldn't copy the settings from Vercel. Ask Claude for help." }
 }
-$missing = @('DATABASE_URL', 'ENCRYPTION_KEY', 'SESSION_SECRET', 'APP_PASSWORD') | Where-Object { (Get-Content $envFile -Raw) -notmatch "(?m)^$_=`"?[^`"\r\n]+" }
-if ($missing) {
-  Warn "These settings came through empty: $($missing -join ', ')"
-  Warn 'Vercel hides values marked Sensitive. Copy each one from vercel.com > vwd-postroom > Settings > Environment Variables'
-  Warn "into $envFile (one per line, like NAME=`"value`"), save, then run this installer again."
-  notepad $envFile
+# Only the database login has to be here: the app password, keys and secrets are saved in the database itself.
+$envText = Get-Content $envFile -Raw
+function HasVal($name) { return $envText -match "(?m)^$name=`"?[^`"\r\n]+" }
+if (-not ((HasVal 'DB_HOST') -and (HasVal 'DB_USER') -and (HasVal 'DB_PASSWORD')) -and -not (HasVal 'DATABASE_URL')) {
+  $gone = @('DB_HOST', 'DB_USER', 'DB_PASSWORD') | Where-Object { -not (HasVal $_) }
+  Warn "The database login came through empty: $($gone -join ', ')"
+  Warn 'Tell Claude, and it will walk you through setting a new database password in Supabase.'
   return
 }
 Ok 'Settings copied'
