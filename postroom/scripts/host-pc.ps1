@@ -51,7 +51,11 @@ New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 $tmp = Join-Path $Dir ('.download-' + [guid]::NewGuid().ToString('N'))   # not %TEMP%: it can be a short 8.3 path that PowerShell can't delete
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $zip = Join-Path $tmp 'src.zip'
-Invoke-WebRequest -UseBasicParsing "https://codeload.github.com/vedwhodesigns/Book-portfolio/zip/refs/heads/$Branch" -OutFile $zip
+# download one exact version and remember it, so the auto-updater doesn't install the same version again
+$__sha = $null
+try { $__sha = (Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/vedwhodesigns/Book-portfolio/commits/$Branch" -Headers @{ 'User-Agent' = 'postroom-installer' }).sha } catch { }
+$__ref = if ($__sha) { $__sha } else { "refs/heads/$Branch" }
+Invoke-WebRequest -UseBasicParsing "https://codeload.github.com/vedwhodesigns/Book-portfolio/zip/$__ref" -OutFile $zip
 Expand-Archive -Path $zip -DestinationPath $tmp -Force
 $src = Get-ChildItem $tmp -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'postroom\package.json') } | Select-Object -First 1
 if (-not $src) { throw 'Download looked wrong (no postroom folder).' }
@@ -176,6 +180,7 @@ for ($i = 0; $i -lt 30 -and -not $up; $i++) {
   Start-Sleep -Seconds 2
   try { $r = Invoke-WebRequest -UseBasicParsing "https://$domain/manifest.webmanifest" -Headers @{ 'ngrok-skip-browser-warning' = '1' } -TimeoutSec 10; $up = $r.StatusCode -eq 200 } catch { }
 }
+if ($up -and $__sha) { Set-Content (Join-Path $Dir '.version') $__sha }
 if ($up) { Ok "Postroom is live at https://$domain" } else { Warn "Not answering yet. Check $Logs\server.log and $Logs\ngrok.log" }
 Write-Host ''
 Write-Host 'You can close this window: Postroom keeps running in the background.' -ForegroundColor Green
