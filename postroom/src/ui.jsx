@@ -169,18 +169,50 @@ export function Toggle({ checked, onChange, label, hint }) {
   );
 }
 
+// ---- instant screens: remember the last answer of each data request on this device and show it straight away,
+// then refresh quietly in the background (the tunnel to the PC adds about a second per request).
+const CACHE_PREFIX = 'prc:';
+const hashKey = (str) => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return CACHE_PREFIX + (h >>> 0).toString(36); };
+function cacheGet(key) {
+  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : undefined; } catch { return undefined; }
+}
+function cacheSet(key, data) {
+  try {
+    const v = JSON.stringify(data);
+    if (v.length > 400000) return; // too big to keep
+    localStorage.setItem(key, v);
+  } catch {
+    clearScreenCache(); // storage full: start over
+  }
+}
+/** Forget every remembered screen (on sign-out). */
+export function clearScreenCache() {
+  try { Object.keys(localStorage).filter((k) => k.startsWith(CACHE_PREFIX)).forEach((k) => localStorage.removeItem(k)); } catch { /* private mode */ }
+}
+
 export function useAsync(fn, deps = []) {
-  const [state, set] = useState({ loading: true, data: null, error: null });
-  const run = useCallback(async () => {
-    set((s) => ({ ...s, loading: true, error: null }));
+  const key = hashKey(String(fn) + JSON.stringify(deps));
+  const [state, set] = useState(() => {
+    const cached = cacheGet(key);
+    return cached !== undefined ? { loading: false, data: cached, error: null, stale: true } : { loading: true, data: null, error: null };
+  });
+  const run = useCallback(async ({ quiet = false } = {}) => {
+    if (!quiet) set((s) => ({ ...s, loading: true, error: null }));
     try {
-      set({ loading: false, data: await fn(), error: null });
+      const data = await fn();
+      cacheSet(key, data);
+      set({ loading: false, data, error: null });
     } catch (e) {
-      set({ loading: false, data: null, error: e });
+      set((s) => (quiet && s.data != null ? { ...s, loading: false, stale: true } : { loading: false, data: null, error: e }));
     }
   }, deps);
-  useEffect(() => { run(); }, [run]);
-  return { ...state, reload: run };
+  useEffect(() => {
+    // a remembered answer is on screen already: refresh it without a spinner
+    const cached = cacheGet(key);
+    if (cached !== undefined) set({ loading: false, data: cached, error: null, stale: true });
+    run({ quiet: cached !== undefined });
+  }, [run]);
+  return { ...state, reload: () => run() };
 }
 
 export function CopyField({ value }) {

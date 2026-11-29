@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { useEffect, useState, useCallback, useMemo } from 'preact/hooks';
 import './styles.css';
 import { api, setTz } from './api.js';
-import { AppCtx, Icon, Spinner } from './ui.jsx';
+import { AppCtx, Icon, Spinner, clearScreenCache } from './ui.jsx';
 import Calendar from './pages/Calendar.jsx';
 import Compose from './pages/Compose.jsx';
 import Queue from './pages/Queue.jsx';
@@ -101,6 +101,7 @@ function App() {
 
   const loadBasics = useCallback(async () => {
     const [cfg, accs, plans] = await Promise.all([api('config'), api('accounts'), api('plans')]);
+    try { localStorage.setItem('prc:boot', JSON.stringify({ cfg, accs, plans: plans.length })); } catch { /* private mode */ }
     setTz(cfg.timezone);
     setConfig(cfg);
     setAccounts(accs);
@@ -114,6 +115,11 @@ function App() {
   }, []);
 
   useEffect(() => {
+    // open instantly with what this device saw last time; the real answers replace it a moment later
+    try {
+      const boot = JSON.parse(localStorage.getItem('prc:boot') || 'null');
+      if (boot?.cfg) { setTz(boot.cfg.timezone); setConfig(boot.cfg); setAccounts(boot.accs || []); setPlansCount(boot.plans || 0); setAuthed(true); }
+    } catch { /* no cache */ }
     // keep trying while the server is starting or restarting, instead of spinning forever
     let tries = 0;
     const check = () => api('session').then((s) => { setRetrying(false); setAuthed(s.authed); }).catch(() => {
@@ -125,7 +131,7 @@ function App() {
     // Keep the service worker registered so phone notifications work once turned on (Alerts page).
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     const onHash = () => setRoute(parseHash());
-    const onOut = () => setAuthed(false);
+    const onOut = () => { clearScreenCache(); setAuthed(false); };
     window.addEventListener('hashchange', onHash);
     window.addEventListener('postroom:signedout', onOut);
     return () => { window.removeEventListener('hashchange', onHash); window.removeEventListener('postroom:signedout', onOut); };
