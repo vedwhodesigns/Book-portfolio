@@ -16,6 +16,9 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.chdir(ROOT);
 const env = process.env;
+// `vercel env pull` writes "[SENSITIVE]" (or nothing) for values it won't reveal; drop them so the real ones saved in
+// the database (app password, encryption key, …) are used instead of a placeholder.
+for (const [k, v] of Object.entries(env)) if (v === '' || /^\[?SENSITIVE\]?$/i.test(String(v).trim())) delete env[k];
 if (env.POSTROOM_PUBLIC_URL) env.APP_URL = env.POSTROOM_PUBLIC_URL.replace(/\/$/, '');
 if (!env.APP_URL) { console.error('Set POSTROOM_PUBLIC_URL (your ngrok address) in .env.production'); process.exit(1); }
 env.POSTROOM_HOST = 'pc';
