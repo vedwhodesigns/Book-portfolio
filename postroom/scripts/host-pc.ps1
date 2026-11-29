@@ -3,6 +3,7 @@
 #   irm https://raw.githubusercontent.com/vedwhodesigns/Book-portfolio/claude/funny-newton-oa89cj/postroom/scripts/host-pc.ps1 | iex
 # Run it again any time to update Postroom; your settings (.env.production) and files (.data) are kept.
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'  # Windows PowerShell downloads are many times faster without the progress box
 $Branch = 'claude/funny-newton-oa89cj'
 $Dir = Join-Path $env:USERPROFILE 'postroom-server'
 $Logs = Join-Path $Dir 'logs'
