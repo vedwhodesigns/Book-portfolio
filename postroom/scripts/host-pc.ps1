@@ -26,10 +26,10 @@ if (-not $Ngrok) {
 if (-not $Ngrok) {
   Step 'Downloading ngrok'
   New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'bin') | Out-Null
-  $nz = Join-Path $env:TEMP 'ngrok.zip'
+  $nz = Join-Path $Dir 'bin\ngrok.zip'
   Invoke-WebRequest -UseBasicParsing 'https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip' -OutFile $nz
   Expand-Archive -Path $nz -DestinationPath (Join-Path $Dir 'bin') -Force
-  Remove-Item $nz -Force
+  Remove-Item -LiteralPath $nz -Force -ErrorAction SilentlyContinue
   $Ngrok = Join-Path $Dir 'bin\ngrok.exe'
   if (-not (Test-Path $Ngrok)) { throw "Couldn't download ngrok. Check the internet connection and run this again." }
 }
@@ -39,7 +39,8 @@ Ok "Node $(node -v), ngrok, yt-dlp: $([bool](Get-Command yt-dlp -ErrorAction Sil
 foreach ($n in 'Postroom server', 'Postroom tunnel') { Stop-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue }
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|ngrok(\.exe)?"? http|run-(server|tunnel)\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
 Step 'Downloading Postroom'
-$tmp = Join-Path $env:TEMP ("postroom-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+$tmp = Join-Path $Dir ('.download-' + [guid]::NewGuid().ToString('N'))   # not %TEMP%: it can be a short 8.3 path that PowerShell can't delete
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $zip = Join-Path $tmp 'src.zip'
 Invoke-WebRequest -UseBasicParsing "https://codeload.github.com/vedwhodesigns/Book-portfolio/zip/refs/heads/$Branch" -OutFile $zip
@@ -47,10 +48,10 @@ Expand-Archive -Path $zip -DestinationPath $tmp -Force
 $src = Get-ChildItem $tmp -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'postroom\package.json') } | Select-Object -First 1
 if (-not $src) { throw 'Download looked wrong (no postroom folder).' }
 New-Item -ItemType Directory -Force -Path $Dir, $Logs | Out-Null
-Get-ChildItem (Join-Path $src.FullName 'postroom') -Force | Where-Object { $_.Name -notin @('.env.production', '.data', 'logs', 'node_modules') } | ForEach-Object {
+Get-ChildItem (Join-Path $src.FullName 'postroom') -Force | Where-Object { $_.Name -notin @('.env.production', '.data', 'logs', 'node_modules', 'bin') } | ForEach-Object {
   Copy-Item $_.FullName -Destination $Dir -Recurse -Force
 }
-Remove-Item $tmp -Recurse -Force
+Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 Set-Location $Dir
 Step 'Installing packages (a few minutes the first time)'
 npm install --no-audit --no-fund --loglevel=error | Out-Null
