@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { APP_URL, TZ, env, HttpError, body, send, redirect, isAuthed, sessionCookie, clearCookie, safeEqual, db, loadSettings, saveSettings, settingSource, randomId, parseDbUrl } from './_lib/core.js';
+import { APP_URL, TZ, env, HttpError, body, send, redirect, isAuthed, sessionCookie, clearCookie, safeEqual, db, loadSettings, saveSettings, settingSource, randomId, parseDbUrl, kvGet } from './_lib/core.js';
 import { listAccounts, platformStatus, startConnect, finishConnect, syncAccount, disconnectAccount, getAccount, accessToken } from './_lib/accounts.js';
 import { listMedia, registerMedia, importFromUrl, deleteMedia, updateMediaMeta, uploadConfig, ALLOWED_TYPES, MAX_UPLOAD_BYTES } from './_lib/media.js';
 import { checkTargets, summariseCheck, createPosts, listPosts, getPost, updatePost, schedulePost, cancelPost, retryPost, deletePost, listPlans, approvePlan, discardPlan } from './_lib/posts.js';
@@ -203,6 +203,16 @@ export default async function handler(req, res) {
 
     // ---------- everything below needs a session ----------
     requireAuth(req);
+
+    if (p === 'failsafe') {
+      const fs_ = await import('./_lib/failsafe.js');
+      const host = await fs_.hostStatus();
+      const cfg = (await kvGet('failsafe_config')) || {};
+      const [m] = await db()`select count(distinct m.id)::int as files, count(distinct m.id) filter (where m.backup_url is not null)::int as copied
+        from postroom.media m join postroom.posts p on m.id = any(p.media_ids) or m.id = p.cover_media_id
+        where p.status = 'scheduled' and m.deleted_at is null`;
+      return send(res, 200, { on: !!cfg.fn_url, pc: host, upcoming_files: m.files, cloud_copies: m.copied, state: (await kvGet('failsafe_state')) || {} });
+    }
 
     if (p === 'config') {
       return send(res, 200, {

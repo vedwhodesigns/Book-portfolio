@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { api } from '../api.js';
-import { useApp, Icon, PfMark, CopyField, Seg, Spinner } from '../ui.jsx';
+import { useApp, Icon, PfMark, CopyField, Seg, Spinner, useAsync } from '../ui.jsx';
 
 const KEYS = {
   instagram: { fields: [['META_APP_ID', 'Meta app ID'], ['META_APP_SECRET', 'Meta app secret'], ['META_CONFIG_ID', 'Configuration ID (config_id)']], where: 'Meta for Developers → your app → App settings → Basic (ID & secret); Use cases → Instagram → Customize → API setup with Unified login (configuration)' },
@@ -152,13 +152,29 @@ export default function Settings() {
             <span class="small">{config.timezone} <span class="faint">(change with APP_TIMEZONE)</span></span>
             <span class="label">Publisher</span>
             <span class="small">{config.cron ? 'Runs every minute via Supabase cron' : <span style={{ color: 'var(--bad)' }}>CRON_SECRET is not set — scheduled posts won't go out.</span>}</span>
+            <span class="label">Fail-safe</span>
+            <Failsafe />
             <span class="label">Media storage</span>
-            <span class="small">{config.storage.mode === 'blob' ? 'Vercel Blob' : config.storage.mode === 'local' ? 'Local disk (dev)' : <span style={{ color: 'var(--bad)' }}>Not set up — connect a Vercel Blob store</span>}</span>
+            <span class="small">{config.storage.mode === 'blob' ? 'Vercel Blob' : config.storage.mode === 'local' ? 'On this PC' : <span style={{ color: 'var(--bad)' }}>Not set up — connect a Vercel Blob store</span>}</span>
           </div>
           <div class="divider" />
           <button class="btn" onClick={() => api('logout', { method: 'POST' }).then(() => location.reload())}><Icon name="logout" size={16} /> Sign out</button>
         </section>
       </div>
     </>
+  );
+}
+
+/** Is the cloud backup ready to post if the PC goes offline? */
+function Failsafe() {
+  const { data: f } = useAsync(() => api('failsafe'), []);
+  if (!f) return <span class="small faint">…</span>;
+  if (!f.on) return <span class="small" style={{ color: 'var(--warn, #b7791f)' }}>Not set up yet: if this PC is off, scheduled posts wait for it.</span>;
+  const age = f.pc.age_s == null ? 'never' : f.pc.age_s < 90 ? 'just now' : `${Math.round(f.pc.age_s / 60)} min ago`;
+  return (
+    <span class="small">
+      {f.pc.alive ? <>On. PC last seen {age}; if it goes offline, the cloud posts for it within ~4 min.</> : <span style={{ color: 'var(--bad)' }}>PC offline (last seen {age}). The cloud is posting for it.</span>}
+      {f.upcoming_files ? <> Cloud copies: {f.cloud_copies}/{f.upcoming_files} upcoming files{f.cloud_copies < f.upcoming_files ? ' (the rest are being copied)' : ' ✓'}.</> : null}
+    </span>
   );
 }

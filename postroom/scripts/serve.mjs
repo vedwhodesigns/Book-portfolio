@@ -173,6 +173,27 @@ async function watchdog() {
   }
 }
 setInterval(watchdog, 60000);
+// ---- fail-safe: tell the cloud backup this PC is alive, and keep cloud copies of upcoming posts' files, so posts still
+// go out (from Supabase) if the PC is off, asleep or offline when they're due.
+const failsafe = await import('../api/_lib/failsafe.js');
+const beat = () => failsafe.heartbeat('pc').catch((e) => console.error(`${new Date().toISOString()} heartbeat failed: ${e.message}`));
+let backingUp = false;
+async function runBackup() {
+  if (backingUp) return;
+  backingUp = true;
+  try {
+    const r = await failsafe.backupUpcomingMedia();
+    if (r.backedUp?.length) console.log(`${new Date().toISOString()} cloud copies ${JSON.stringify(r.backedUp)}`);
+  } catch (e) {
+    console.error(`${new Date().toISOString()} cloud copy failed: ${e.message}`);
+  } finally {
+    backingUp = false;
+  }
+}
+beat();
+setInterval(beat, 30000);
+setTimeout(runBackup, 15000);
+setInterval(runBackup, 120000);
 lab.setLocalRunner(runLab);
 setTimeout(runTick, 5000);
 setInterval(runTick, 60000);

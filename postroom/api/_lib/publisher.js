@@ -17,7 +17,7 @@ const PROCESSING_TIMEOUT_HOURS = 6;
 const TICK_BUDGET_MS = 250000; // function maxDuration is 300s
 const CLAIM_LIMIT = 6;
 
-export async function tick({ budgetMs = TICK_BUDGET_MS } = {}) {
+export async function tick({ budgetMs = TICK_BUDGET_MS, publishOnly = false } = {}) {
   await loadSettings(); // keys saved in the database (encryption key, app secrets) must be loaded before any work
   const started = Date.now();
   const deadline = started + budgetMs;
@@ -54,7 +54,7 @@ export async function tick({ budgetMs = TICK_BUDGET_MS } = {}) {
   }
 
   let maintenance = null;
-  if (deadline - Date.now() > 30000) {
+  if (!publishOnly && deadline - Date.now() > 30000) {
     try {
       maintenance = await housekeeping(deadline);
     } catch (e) {
@@ -84,15 +84,20 @@ export async function advance(post, deadline) {
   if (!account || account.status !== 'active') {
     throw new PlatformError(`@${account?.username || 'account'} needs reconnecting before this can post.`, { tokenInvalid: false });
   }
+  // Read the files first: when the cloud backup is posting and a file has no cloud copy, this stops before anything starts.
+  const media = await loadMedia(post.media_ids);
+  const cover = post.cover_media_id ? (await loadMedia([post.cover_media_id]))[0] : null;
   if (post.status === 'scheduled') {
     await sql`update postroom.posts set status = 'processing', processing_started_at = now(), updated_at = now() where id = ${post.id}`;
     post.status = 'processing';
     await logEvent({ postId: post.id, accountId: account.id, message: `Started publishing ${KIND_LABEL[post.kind]} to ${p.label} @${account.username}` });
   }
   const token = await accessToken(account);
-  const media = await loadMedia(post.media_ids);
-  const cover = post.cover_media_id ? (await loadMedia([post.cover_media_id]))[0] : null;
   const upload = { ...(post.upload || {}) };
+  // A YouTube upload started from one copy of the file (PC or cloud) can't be finished from the other: start it again.
+  const src = process.env.POSTROOM_FAILSAFE === '1' ? 'cloud' : 'pc';
+  if (upload.session_uri && !upload.video_id && (upload.src || 'pc') !== src) Object.assign(upload, { session_uri: null, offset: 0 });
+  upload.src = src;
   const save = async (patch) => {
     Object.assign(upload, patch);
     await sql`update postroom.posts set upload = ${sql.json(upload)}, updated_at = now() where id = ${post.id}`;
@@ -132,6 +137,11 @@ export async function handleError(post, e) {
   const sql = db();
   const attempts = (post.attempts || 0) + 1;
   const msg = e.message || String(e);
+  if (e.waitForHost) {
+    // only the PC has this file: try again in a minute, without counting it as a failed attempt
+    await sql`update postroom.posts set next_attempt_at = now() + interval '1 minute', locked_until = null, updated_at = now() where id = ${post.id}`;
+    return 'waiting for the PC';
+  }
   console.error('publish error', post.id, msg);
   if (e.tokenInvalid) {
     await sql`update postroom.posts set status = 'failed', error = ${msg}, attempts = ${attempts}, locked_until = null, updated_at = now() where id = ${post.id}`;

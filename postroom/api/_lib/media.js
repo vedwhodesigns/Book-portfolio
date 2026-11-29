@@ -41,6 +41,15 @@ export async function loadMedia(ids) {
   return ids.map((id) => {
     const m = byId.get(id);
     if (!m) throw new HttpError(400, `Media ${id} isn't in the library (it may have been deleted).`);
+    if (process.env.POSTROOM_FAILSAFE === '1') {
+      // The PC is offline, so its files can't be reached: post from the cloud copy instead.
+      if (!m.backup_url) {
+        const e = new Error('Waiting for the PC: this file has no cloud copy yet.');
+        e.waitForHost = true;
+        throw e;
+      }
+      return { ...mediaRow(m), url: m.backup_url, size_bytes: Number(m.backup_bytes || m.size_bytes), poster_url: m.kind === 'image' ? m.backup_url : null };
+    }
     return mediaRow(m);
   });
 }
@@ -107,6 +116,7 @@ export async function deleteMedia(id) {
   await db()`update postroom.media set deleted_at = now() where id = ${id}`;
   await deleteFile(m.url);
   if (m.poster_url) await deleteFile(m.poster_url);
+  if (m.backup_path) await (await import('./failsafe.js')).deleteBackup(m);
   await logEvent({ message: `Deleted media ${m.filename || m.id}` });
   return { ok: true };
 }

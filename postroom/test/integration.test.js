@@ -173,6 +173,10 @@ async function fakeFetch(input, init = {}) {
     state.ttChunks.push([Number(m[1]), Number(m[2])]);
     return new Response('', { status: Number(m[2]) + 1 === Number(m[3]) ? 201 : 206 });
   }
+  if (url.host === 'sb.test' && url.pathname.startsWith('/storage/v1/object/upload/sign/')) {
+    assert.equal(h.authorization, 'Bearer service-key');
+    return json({ url: `${url.pathname.replace('/storage/v1', '')}?token=t1` });
+  }
   throw new Error(`unmocked ${method} ${url}`);
 }
 
@@ -181,7 +185,7 @@ before(async () => {
   if (skip) return;
   sql = postgres(URL_, { onnotice: () => {}, transform: { undefined: null } });
   await sql.unsafe('drop schema if exists postroom cascade');
-  for (const f of ['001_base.sql', '002_multiplatform.sql', '003_research.sql', '004_inbox.sql', '005_alerts_brand.sql', '006_planning.sql', '007_insights.sql', '008_reports.sql', '009_videolab.sql', '010_comment_replies.sql', '011_report_share.sql', '012_archived.sql', '013_videolab_brand.sql', '014_lab_jobs.sql', '015_follow_gate.sql']) await sql.unsafe(fs.readFileSync(new URL(`../db/${f}`, import.meta.url), 'utf8'));
+  for (const f of ['001_base.sql', '002_multiplatform.sql', '003_research.sql', '004_inbox.sql', '005_alerts_brand.sql', '006_planning.sql', '007_insights.sql', '008_reports.sql', '009_videolab.sql', '010_comment_replies.sql', '011_report_share.sql', '012_archived.sql', '013_videolab_brand.sql', '014_lab_jobs.sql', '015_follow_gate.sql', '016_failsafe_test.sql']) await sql.unsafe(fs.readFileSync(new URL(`../db/${f}`, import.meta.url), 'utf8'));
   globalThis.fetch = fakeFetch;
   core = await import('../api/_lib/core.js');
   posts = await import('../api/_lib/posts.js');
@@ -1342,4 +1346,89 @@ test('follow to unlock: commenters get a DM asking them to follow; the link goes
   assert.ok(!state.sent.slice(n).some((m) => /link\.amazon/.test(m.text)));
   state.commentRecipient = null;
   await sql`delete from postroom.auto_rules where id = ${rule.id}`;
+});
+
+test('fail-safe: while the PC is alive the cloud does nothing; when it goes quiet, due posts go out from the cloud copies', { skip }, async () => {
+  const failsafe = await import('../api/_lib/failsafe.js');
+  const acct = '00000000-0000-0000-0000-00000000000a';
+  await sql`update postroom.accounts set status = 'active', access_token_enc = ${core.encrypt('ig-tok')}, token_expires_at = now() + interval '50 days' where id = ${acct}`;
+  fs.mkdirSync('/var/tmp/pr-test-media', { recursive: true });
+  fs.writeFileSync('/var/tmp/pr-test-media/fs1.mp4', Buffer.alloc(2048, 3));
+  await sql`insert into postroom.media (id, url, pathname, kind, content_type, size_bytes, duration_s, filename) values
+    ('00000000-0000-0000-0000-0000000000a1', 'https://app.test/dev-media/fs1.mp4', 'fs1.mp4', 'video', 'video/mp4', 2048, 20, 'fs1.mp4'),
+    ('00000000-0000-0000-0000-0000000000a2', 'https://app.test/dev-media/fs2.mp4', 'fs2.mp4', 'video', 'video/mp4', 2048, 20, 'fs2.mp4')`;
+  const mk = async (media, mins) => (await sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at)
+    values (${acct}, 'instagram', 'reel', 'Backup test', ${[media]}::uuid[], 'scheduled', now() + make_interval(mins => ${mins})) returning id`)[0].id;
+  const covered = await mk('00000000-0000-0000-0000-0000000000a1', 30);
+  const uncovered = await mk('00000000-0000-0000-0000-0000000000a2', 30);
+
+  // the PC copies the first file to the cloud (the second can't be read, so it waits)
+  await core.kvSet('failsafe_config', { fn_url: 'https://fn.test/postroom-failsafe' });
+  const puts = [];
+  const fakeFn = async (u, init) => {
+    if (String(u).endsWith('/sign')) {
+      assert.equal(init.headers['x-postroom-secret'], 'cron');
+      const { path } = JSON.parse(init.body);
+      return json({ signedUrl: `https://sb.test/upload/${path}?token=t`, publicUrl: `https://backup.test/${path}` });
+    }
+    puts.push({ url: String(u), bytes: init.body.length });
+    return new Response('{}', { status: 200 });
+  };
+  await sql`update postroom.posts set status = 'cancelled' where status in ('draft', 'scheduled') and not (${'00000000-0000-0000-0000-0000000000a1'}::uuid = any(media_ids) or ${'00000000-0000-0000-0000-0000000000a2'}::uuid = any(media_ids))`;
+  const b = await failsafe.backupUpcomingMedia({ fetchImpl: fakeFn });
+  assert.equal(b.backedUp.length, 2);
+  assert.ok(b.backedUp.find((x) => x.id.endsWith('a1')).url.startsWith('https://backup.test/'));
+  assert.ok(b.backedUp.find((x) => x.id.endsWith('a2')).error, 'missing file is reported, not fatal');
+  assert.deepEqual(puts.map((p) => p.bytes), [2048]);
+  assert.equal((await failsafe.backupUpcomingMedia({ fetchImpl: fakeFn })).backedUp.length, 0, 'done once; failed ones wait an hour');
+
+  // the PC is alive: the cloud does nothing, even with a post due
+  await sql`update postroom.posts set scheduled_at = now() - interval '1 minute' where id in (${covered}, ${uncovered})`;
+  const notes = [];
+  const notifyFn = async (n) => { notes.push(n); };
+  await failsafe.heartbeat('pc');
+  assert.deepEqual(await failsafe.failsafeTick({ notifyFn }), { host: 'alive', age_s: 0 });
+  assert.equal((await sql`select status from postroom.posts where id = ${covered}`)[0].status, 'scheduled');
+  assert.equal(notes.length, 0);
+
+  // the PC goes quiet for 4 minutes: the cloud posts what it has a copy of, and says so
+  await core.kvSet('host_heartbeat', { at: new Date(Date.now() - 4 * 60000).toISOString(), host: 'pc' });
+  state.igStatusPolls = 5;
+  try {
+    for (let i = 0; i < 4; i++) {
+      await sql`update postroom.posts set next_attempt_at = null where id = ${covered}`;
+      const r = await failsafe.failsafeTick({ notifyFn, budgetMs: 120000 });
+      assert.equal(r.host, 'offline');
+      assert.equal(r.maintenance, null, 'only posting, no housekeeping');
+    }
+  } finally {
+    delete process.env.POSTROOM_FAILSAFE;
+  }
+  const [c] = await sql`select status, upload, error from postroom.posts where id = ${covered}`;
+  assert.equal(c.status, 'published', c.error);
+  assert.equal(c.upload.src, 'cloud');
+  const [u] = await sql`select status, attempts, next_attempt_at from postroom.posts where id = ${uncovered}`;
+  assert.equal(u.status, 'scheduled', 'no cloud copy: waits for the PC instead of failing');
+  assert.equal(u.attempts, 0);
+  assert.ok(u.next_attempt_at);
+  assert.equal(notes.filter((n) => /offline/.test(n.title)).length, 1, 'told once that the PC is offline');
+  assert.equal(notes.filter((n) => /at risk/.test(n.title)).length, 1, 'warned once about the post it cannot cover');
+
+  // the PC comes back: told once, and it posts the waiting one itself
+  await failsafe.heartbeat('pc');
+  await failsafe.failsafeTick({ notifyFn });
+  assert.equal(notes.filter((n) => /back online/.test(n.title)).length, 1);
+  assert.equal((await failsafe.failsafeTick({ notifyFn })).host, 'alive');
+  assert.equal(notes.filter((n) => /back online/.test(n.title)).length, 1);
+  await sql`update postroom.posts set status = 'cancelled' where id = ${uncovered}`;
+
+  // the Edge Function's door: secret required; hands out signed upload slots
+  const req = (route, secret, body) => new Request(`https://fn.test/postroom-failsafe/${route}`, { method: 'POST', headers: { 'x-postroom-secret': secret }, body: JSON.stringify(body) });
+  const ctx = { supabaseUrl: 'https://sb.test', serviceKey: 'service-key' };
+  assert.equal((await failsafe.handle(req('status', 'wrong', {}), ctx)).status, 401);
+  assert.equal((await failsafe.handle(req('sign', 'cron', { path: '../etc' }), ctx)).status, 400);
+  const sign = await (await failsafe.handle(req('sign', 'cron', { path: 'abc-1.mp4' }), ctx)).json();
+  assert.equal(sign.signedUrl, 'https://sb.test/storage/v1/object/upload/sign/postroom-backup/abc-1.mp4?token=t1');
+  assert.equal(sign.publicUrl, 'https://sb.test/storage/v1/object/public/postroom-backup/abc-1.mp4');
+  assert.equal((await (await failsafe.handle(req('status', 'cron', {}), ctx)).json()).alive, true);
 });
