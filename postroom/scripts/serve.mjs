@@ -158,6 +158,21 @@ async function runLab() {
     labbing = false;
   }
 }
+// ---- watchdog: if the database stops answering (a connection dropped by the router or the pooler), restart cleanly.
+// The background task starts Postroom again within seconds, with fresh connections.
+let dbFails = 0;
+async function watchdog() {
+  const ok = await Promise.race([
+    core.db()`select 1`.then(() => true, () => false),
+    new Promise((r) => setTimeout(() => r(false), 20000)),
+  ]);
+  dbFails = ok ? 0 : dbFails + 1;
+  if (dbFails >= 2) {
+    console.error(`${new Date().toISOString()} database not answering; restarting Postroom`);
+    process.exit(3);
+  }
+}
+setInterval(watchdog, 60000);
 lab.setLocalRunner(runLab);
 setTimeout(runTick, 5000);
 setInterval(runTick, 60000);

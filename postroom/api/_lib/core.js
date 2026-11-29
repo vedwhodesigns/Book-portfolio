@@ -50,6 +50,8 @@ export function db() {
       max: 3,
       idle_timeout: 20,
       connect_timeout: 15,
+      max_lifetime: 60 * 10, // long-running hosts (a PC): never keep a connection that a home router may have dropped
+      keep_alive: 30,
       transform: { undefined: null },
       onnotice: () => {},
     };
