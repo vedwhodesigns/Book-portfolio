@@ -13,7 +13,7 @@ export async function api(path, { method = 'GET', body, query } = {}) {
   const qs = query ? `?${new URLSearchParams(Object.entries(query).filter(([, v]) => v != null && v !== ''))}` : '';
   const res = await fetch(`/api/${path}${qs}`, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : {},
+    headers: { 'ngrok-skip-browser-warning': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     credentials: 'same-origin',
   });
@@ -79,7 +79,7 @@ export async function putToStorage(name, file, mode, onProgress) {
     return { url: r.url, pathname: r.pathname };
   }
   if (mode === 'local') {
-    const res = await fetch(`/api/media/local-upload?filename=${encodeURIComponent(name)}`, { method: 'POST', body: file });
+    const res = await fetch(`/api/media/local-upload?filename=${encodeURIComponent(name)}`, { method: 'POST', body: file, headers: { 'ngrok-skip-browser-warning': '1' } });
     if (!res.ok) throw new ApiError('Upload failed', res.status);
     onProgress?.(1);
     return res.json();

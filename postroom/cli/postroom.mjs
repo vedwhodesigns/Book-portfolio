@@ -45,13 +45,27 @@ function die(msg) {
 async function login() {
   const pw = process.env.POSTROOM_PASSWORD || CONF.password;
   if (!pw) die('Set POSTROOM_PASSWORD, or save {"password": "…"} in ~/.postroom.json.');
-  const r = await fetch(`${BASE}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw }) });
+  const r = await fetch(`${BASE}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'ngrok-skip-browser-warning': '1' }, body: JSON.stringify({ password: pw }) });
   if (!r.ok) die(`Postroom sign-in failed (${r.status}). Check POSTROOM_PASSWORD.`);
   cookie = r.headers.get('set-cookie').split(';')[0];
 }
 
+/** Upload bytes to Postroom's storage: Vercel Blob, or the PC host's own disk (storage mode "local"). */
+let storageModeCache = null;
+async function putBytes(pathname, buf, { contentType, multipart = false, onUploadProgress } = {}) {
+  if (!storageModeCache) storageModeCache = (await api('config')).storage?.mode || 'blob';
+  if (storageModeCache === 'local') {
+    const r = await fetch(`${BASE}/api/media/local-upload?filename=${encodeURIComponent(path.basename(pathname))}`, { method: 'POST', headers: { cookie, 'ngrok-skip-browser-warning': '1', 'content-type': contentType || 'application/octet-stream' }, body: buf });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) die(`Upload failed: ${j.error || r.status}`);
+    onUploadProgress?.({ percentage: 100 });
+    return j;
+  }
+  return upload(pathname, buf, { access: 'public', handleUploadUrl: `${BASE}/api/media/upload`, headers: { cookie }, contentType, multipart, onUploadProgress });
+}
+
 async function api(p, { method = 'GET', body } = {}) {
-  const r = await fetch(`${BASE}/api/${p}`, { method, headers: { cookie, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(`${BASE}/api/${p}`, { method, headers: { cookie, 'ngrok-skip-browser-warning': '1', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     const err = new Error(j.error || `HTTP ${r.status}`);
@@ -146,10 +160,7 @@ async function uploadOne(file) {
   const meta = type.startsWith('video/') ? videoMeta(file) : {};
   const name = path.basename(file).replace(/[^\w.\-]+/g, '-');
   let last = -1;
-  const r = await upload(`media/${name}`, fs.readFileSync(file), {
-    access: 'public',
-    handleUploadUrl: `${BASE}/api/media/upload`,
-    headers: { cookie },
+  const r = await putBytes(`media/${name}`, fs.readFileSync(file), {
     contentType: type,
     multipart: size > 50 * 1024 * 1024,
     onUploadProgress: (e) => {
@@ -267,14 +278,14 @@ if (cmd === 'accounts') {
       if (!['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) die(`${x}: references can be JPEG, PNG or WebP images (or links).`);
       const type = TYPES[ext];
       const name = `ref-${Date.now().toString(36)}-${path.basename(x).replace(/[^\w.\-]+/g, '-')}`;
-      const up = await upload(`media/${name}`, fs.readFileSync(x), { access: 'public', handleUploadUrl: `${BASE}/api/media/upload`, headers: { cookie }, contentType: type });
+      const up = await putBytes(`media/${name}`, fs.readFileSync(x), { contentType: type });
       r = await api('planner/refs', { method: 'POST', body: { ...base, kind: 'image', url: up.url, title: path.basename(x).replace(/\.\w+$/, '') } });
     }
     console.log(`✓ reference saved: ${r.title || r.url}${r.tags.length ? ` [${r.tags.join(', ')}]` : ''}${opts.board ? ' (pinned on the board)' : ''}  [ref ${r.id}]`);
   }
 } else if (cmd === 'grab') {
   // Video Lab: download + measure + Claude breakdown of any YouTube/Instagram/TikTok video or channel (see grab.mjs)
-  const uploadImage = async (file, name) => (await upload(`research/${name}`, fs.readFileSync(file), { access: 'public', handleUploadUrl: `${BASE}/api/media/upload`, headers: { cookie }, contentType: 'image/jpeg' })).url;
+  const uploadImage = async (file, name) => (await putBytes(`research/${name}`, fs.readFileSync(file), { contentType: 'image/jpeg' })).url;
   await grab(args, { api, uploadImage, log: (x) => console.log(x), die, base: BASE });
 } else if (cmd === 'report') {
   // node postroom.mjs report "The Crime Archives" [--new] [--json]   — latest weekly report (--new writes one for the last 7 days)

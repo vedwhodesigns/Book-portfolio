@@ -1,0 +1,139 @@
+# Postroom on this PC: downloads Postroom, builds it, puts it on the internet with ngrok and starts it with Windows.
+# Run in PowerShell (not as admin):
+#   irm https://raw.githubusercontent.com/vedwhodesigns/Book-portfolio/claude/funny-newton-oa89cj/postroom/scripts/host-pc.ps1 | iex
+# Run it again any time to update Postroom; your settings (.env.production) and files (.data) are kept.
+$ErrorActionPreference = 'Stop'
+$Branch = 'claude/funny-newton-oa89cj'
+$Dir = Join-Path $env:USERPROFILE 'postroom-server'
+$Logs = Join-Path $Dir 'logs'
+function Ok($m) { Write-Host "OK  $m" -ForegroundColor Green }
+function Step($m) { Write-Host "... $m" -ForegroundColor Cyan }
+function Warn($m) { Write-Host "!!  $m" -ForegroundColor Yellow }
+
+# ---- 1. tools ----
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js is missing. Install it (winget install OpenJS.NodeJS.LTS), open a new PowerShell and run this again.' }
+$nodeMajor = [int]((node -v).TrimStart('v').Split('.')[0])
+if ($nodeMajor -lt 22) { throw "Node.js 22 or newer is needed (you have $(node -v)). Run: winget upgrade OpenJS.NodeJS.LTS" }
+if (-not (Get-Command ngrok -ErrorAction SilentlyContinue)) {
+  Step 'Installing ngrok'
+  winget install --id ngrok.ngrok -e --silent --accept-source-agreements --accept-package-agreements | Out-Null
+  $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+  if (-not (Get-Command ngrok -ErrorAction SilentlyContinue)) { throw 'ngrok installed; open a NEW PowerShell window and run this again.' }
+}
+Ok "Node $(node -v), ngrok, yt-dlp: $([bool](Get-Command yt-dlp -ErrorAction SilentlyContinue)), ffmpeg: $([bool](Get-Command ffmpeg -ErrorAction SilentlyContinue))"
+
+# ---- 2. download + build Postroom (stop a running copy first) ----
+foreach ($n in 'Postroom server', 'Postroom tunnel') { Stop-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue }
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|ngrok(\.exe)?"? http|run-(server|tunnel)\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+Step 'Downloading Postroom'
+$tmp = Join-Path $env:TEMP ("postroom-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+$zip = Join-Path $tmp 'src.zip'
+Invoke-WebRequest -UseBasicParsing "https://codeload.github.com/vedwhodesigns/Book-portfolio/zip/refs/heads/$Branch" -OutFile $zip
+Expand-Archive -Path $zip -DestinationPath $tmp -Force
+$src = Get-ChildItem $tmp -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'postroom\package.json') } | Select-Object -First 1
+if (-not $src) { throw 'Download looked wrong (no postroom folder).' }
+New-Item -ItemType Directory -Force -Path $Dir, $Logs | Out-Null
+Get-ChildItem (Join-Path $src.FullName 'postroom') -Force | Where-Object { $_.Name -notin @('.env.production', '.data', 'logs', 'node_modules') } | ForEach-Object {
+  Copy-Item $_.FullName -Destination $Dir -Recurse -Force
+}
+Remove-Item $tmp -Recurse -Force
+Set-Location $Dir
+Step 'Installing packages (a few minutes the first time)'
+npm install --no-audit --no-fund --loglevel=error | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'npm install failed. Run it again; if it keeps failing, send me the output of: cd ~\postroom-server; npm install' }
+node build.mjs | Out-Null
+Ok "Postroom is in $Dir"
+
+# ---- 3. settings: the secrets come straight from your Vercel project (they never pass through chat) ----
+$envFile = Join-Path $Dir '.env.production'
+if (-not (Test-Path $envFile)) {
+  Step 'Copying your settings from Vercel (a browser window opens to sign in to Vercel)'
+  npx --yes vercel@latest login
+  npx --yes vercel@latest link --yes --project vwd-postroom
+  npx --yes vercel@latest env pull .env.production --environment=production --yes
+  if (-not (Test-Path $envFile)) { throw "Couldn't copy the settings from Vercel. Ask Claude for help." }
+}
+$missing = @('DATABASE_URL', 'ENCRYPTION_KEY', 'SESSION_SECRET', 'APP_PASSWORD') | Where-Object { (Get-Content $envFile -Raw) -notmatch "(?m)^$_=`"?[^`"\r\n]+" }
+if ($missing) {
+  Warn "These settings came through empty: $($missing -join ', ')"
+  Warn 'Vercel hides values marked Sensitive. Copy each one from vercel.com > vwd-postroom > Settings > Environment Variables'
+  Warn "into $envFile (one per line, like NAME=`"value`"), save, then run this installer again."
+  notepad $envFile
+  return
+}
+Ok 'Settings copied'
+
+# ---- 4. the public address (ngrok) ----
+$cfg = Get-Content $envFile -Raw
+$domain = $null
+if ($cfg -match '(?m)^POSTROOM_PUBLIC_URL="?https://([^"\r\n]+)') { $domain = $Matches[1] }
+if (-not $domain) {
+  Write-Host ''
+  Write-Host 'ngrok gives Postroom a permanent address. In your browser:' -ForegroundColor White
+  Write-Host '  1. Sign up / log in at https://dashboard.ngrok.com' -ForegroundColor White
+  Write-Host '  2. Copy your authtoken from https://dashboard.ngrok.com/get-started/your-authtoken' -ForegroundColor White
+  Write-Host '  3. Open https://dashboard.ngrok.com/domains and copy your free domain (like something.ngrok-free.app)' -ForegroundColor White
+  $tokSecure = Read-Host 'Paste the ngrok authtoken (hidden)' -AsSecureString
+  $tok = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($tokSecure))
+  ngrok config add-authtoken $tok | Out-Null
+  Remove-Variable tok
+  $domain = (Read-Host 'Paste the ngrok domain').Trim() -replace '^https?://', '' -replace '/.*$', ''
+  Add-Content $envFile "`nPOSTROOM_PUBLIC_URL=`"https://$domain`"`nPOSTROOM_STORAGE=`"local`"`nPORT=`"3000`"`n"
+}
+Ok "Address: https://$domain"
+
+# ---- 5. run in the background and start with Windows ----
+$runServer = Join-Path $Dir 'run-server.ps1'
+$runTunnel = Join-Path $Dir 'run-tunnel.ps1'
+@"
+Set-Location '$Dir'
+while (`$true) {
+  & node --env-file=.env.production scripts/serve.mjs *>> '$Logs\server.log'
+  Start-Sleep -Seconds 5
+}
+"@ | Set-Content -Encoding UTF8 $runServer
+@"
+while (`$true) {
+  & ngrok http --url=https://$domain 3000 --log=stdout *>> '$Logs\ngrok.log'
+  Start-Sleep -Seconds 5
+}
+"@ | Set-Content -Encoding UTF8 $runTunnel
+foreach ($t in @(@{ Name = 'Postroom server'; File = $runServer }, @{ Name = 'Postroom tunnel'; File = $runTunnel })) {
+  Stop-ScheduledTask -TaskName $t.Name -ErrorAction SilentlyContinue
+  $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$($t.File)`""
+  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
+  Register-ScheduledTask -TaskName $t.Name -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+}
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|ngrok(\.exe)?"? http|run-(server|tunnel)\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+Start-ScheduledTask -TaskName 'Postroom server'
+Start-ScheduledTask -TaskName 'Postroom tunnel'
+Ok 'Postroom and the tunnel start by themselves when you log in to Windows'
+
+# keep the PC awake on power (the screen can still turn off)
+powercfg /change standby-timeout-ac 0 | Out-Null
+powercfg /change hibernate-timeout-ac 0 | Out-Null
+Ok 'Sleep turned off while plugged in (the screen can still switch off)'
+
+# ---- 6. point the Postroom command on this PC at the new address ----
+$conf = Join-Path $env:USERPROFILE '.postroom.json'
+$c = if (Test-Path $conf) { Get-Content $conf -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
+$c | Add-Member -NotePropertyName url -NotePropertyValue "https://$domain" -Force
+$c | ConvertTo-Json | Set-Content -Encoding UTF8 $conf
+New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE 'postroom') | Out-Null
+Copy-Item (Join-Path $Dir 'public\postroom.mjs') (Join-Path $env:USERPROFILE 'postroom\postroom.mjs') -Force
+
+# ---- 7. check ----
+Step 'Waiting for Postroom to answer'
+$up = $false
+for ($i = 0; $i -lt 30 -and -not $up; $i++) {
+  Start-Sleep -Seconds 2
+  try { $r = Invoke-WebRequest -UseBasicParsing "https://$domain/manifest.webmanifest" -Headers @{ 'ngrok-skip-browser-warning' = '1' } -TimeoutSec 10; $up = $r.StatusCode -eq 200 } catch { }
+}
+if ($up) { Ok "Postroom is live at https://$domain" } else { Warn "Not answering yet. Check $Logs\server.log and $Logs\ngrok.log" }
+Write-Host ''
+Write-Host 'Last steps:' -ForegroundColor White
+Write-Host "  1. Phone: open https://$domain , sign in, then browser menu > Add to Home screen, and turn notifications on in Alerts." -ForegroundColor White
+Write-Host '  2. Tell Claude "Postroom is on the PC at <your ngrok address>" so it switches the database scheduler and the Meta webhook over.' -ForegroundColor White
+Write-Host '  3. Claude connector: in claude.ai > Settings > Connectors, edit Postroom and use the new MCP address shown in Postroom > Settings.' -ForegroundColor White

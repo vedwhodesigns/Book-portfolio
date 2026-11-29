@@ -15,6 +15,17 @@ import { putFile } from './storage.js';
 const OPEN = ['queued', 'reading', 'writing'];
 const MAX_ATTEMPTS = 8;
 
+/** Call a cli/grab.mjs helper on a worker thread (they block on ffmpeg/earshot/Whisper). */
+function inWorker(fn, args, { withLog = false } = {}) {
+  return new Promise(async (resolve, reject) => {
+    const { Worker } = await import('node:worker_threads');
+    const w = new Worker(new URL('./labworker.mjs', import.meta.url), { workerData: { fn, args, withLog }, env: process.env });
+    w.once('message', (m) => (m.ok ? resolve(m.value) : reject(new Error(m.error))));
+    w.once('error', reject);
+    w.once('exit', (code) => { if (code) reject(new Error(`${fn} stopped (${code})`)); });
+  });
+}
+
 async function grabLib() {
   if (!process.env.FFMPEG_PATH) {
     try { process.env.FFMPEG_PATH = (await import('ffmpeg-static')).default; } catch { /* use ffmpeg on PATH */ }
@@ -41,7 +52,7 @@ export async function createJob({ url, brand }) {
   const { classify } = await import('../../cli/grab.mjs');
   const c = classify(link);
   if (c.kind === 'channel') throw new HttpError(400, 'That is a whole channel. Paste one reel, Short or video (channels: Research → Analyse a channel).');
-  if (c.platform === 'youtube' && !env('YTDLP_PROXY')) {
+  if (c.platform === 'youtube' && !env('YTDLP_PROXY') && !onPC()) {
     throw new HttpError(400, 'YouTube blocks downloads from cloud servers. Add a residential proxy as YTDLP_PROXY in Vercel to analyse YouTube links here, or run "grab" on your PC.');
   }
   const { resolveBrand } = await import('./videolab.js');
@@ -77,8 +88,14 @@ export async function retryJob(id) {
   return j;
 }
 
+/** On a PC host (scripts/serve.mjs) jobs run in this process; on Vercel they run in another invocation. */
+let localRunner = null;
+export function setLocalRunner(fn) { localRunner = fn; }
+const onPC = () => env('POSTROOM_HOST') === 'pc';
+
 /** Ask this app (another invocation) to run open jobs, without waiting for it. */
 export async function kick() {
+  if (localRunner) { setImmediate(() => { localRunner().catch?.(() => {}); }); return true; }
   if (!env('CRON_SECRET')) return false;
   try {
     await fetch(`${APP_URL()}/api/lab/run`, { method: 'POST', headers: { 'x-cron-secret': env('CRON_SECRET') }, signal: AbortSignal.timeout(2500) });
@@ -93,8 +110,46 @@ export async function hasOpenJobs() {
 
 const setStep = (id, step, extra = {}) => db()`update postroom.lab_jobs set ${db()({ step, ...extra, updated_at: new Date() })} where id = ${id}`;
 
+/** yt-dlp's JSON → the same shape api/lab_extract.py returns (exported for tests). */
+export function pickInfo(info) {
+  if (info?._type === 'playlist' && info.entries?.length) info = info.entries.find(Boolean);
+  const keep = ['id', 'title', 'description', 'uploader', 'uploader_id', 'channel', 'channel_id', 'webpage_url', 'extractor_key', 'duration', 'timestamp', 'upload_date', 'view_count', 'like_count', 'comment_count', 'tags', 'width', 'height'];
+  const out = Object.fromEntries(keep.map((k) => [k, info?.[k] ?? null]));
+  out.formats = (info?.formats || []).filter((f) => f.url && [undefined, null, 'https', 'http'].includes(f.protocol))
+    .map((f) => ({ format_id: f.format_id, ext: f.ext, vcodec: f.vcodec, acodec: f.acodec, height: f.height, width: f.width, tbr: f.tbr, filesize: f.filesize, url: f.url, http_headers: f.http_headers }));
+  out.subtitles = {};
+  for (const src of ['subtitles', 'automatic_captions']) {
+    for (const [lang, items] of Object.entries(info?.[src] || {})) {
+      if (!(lang === 'en' || lang.startsWith('en-')) || out.subtitles[lang]) continue;
+      const vtt = (items || []).find((x) => x.ext === 'vtt');
+      if (vtt) out.subtitles[lang] = vtt.url;
+    }
+  }
+  return out;
+}
+
+/** On a PC host: yt-dlp right here (home internet, so YouTube works too). */
+async function extractLocal(url) {
+  const { spawn } = await import('node:child_process');
+  const args = ['-J', '--no-playlist', '--no-warnings', ...(env('YTDLP_COOKIES_FROM') ? ['--cookies-from-browser', env('YTDLP_COOKIES_FROM')] : []), url];
+  const { code, stdout, stderr } = await new Promise((resolve) => {
+    const p = spawn('yt-dlp', args, { windowsHide: true });
+    let so = '', se = '';
+    p.stdout.on('data', (d) => { so += d; });
+    p.stderr.on('data', (d) => { se += d; });
+    p.on('error', (e) => resolve({ code: -1, stdout: '', stderr: e.message }));
+    p.on('close', (c) => resolve({ code: c, stdout: so, stderr: se }));
+  });
+  if (code !== 0) {
+    const msg = String(stderr).split('\n').filter((l) => /ERROR/.test(l)).join(' ').slice(0, 600) || String(stderr).slice(-400) || 'yt-dlp failed';
+    throw Object.assign(new HttpError(422, `Couldn't get the video: ${msg}`), { permanent: !/rate|429|temporar|timed out/i.test(msg) });
+  }
+  return pickInfo(JSON.parse(stdout));
+}
+
 /** The default extractor: the Python yt-dlp function next to this app. */
 async function extractRemote(url) {
+  if (onPC()) return extractLocal(url);
   const r = await fetchT(`${APP_URL()}/api/lab_extract`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-cron-secret': env('CRON_SECRET') }, body: JSON.stringify({ url }) }, 90000);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -156,7 +211,7 @@ async function grabStep(job, { extract = extractRemote, download = downloadTo } 
     await setStep(job.id, 'Saving the video');
     const saved = await putFile(`lab/${String(info.id || job.id).replace(/[^\w-]/g, '').slice(0, 40)}.mp4`, fs.readFileSync(file), 'video/mp4');
     await setStep(job.id, 'Measuring cuts, pacing and sound');
-    const m = g.measure(file);
+    const m = await inWorker('measure', [file]);
     if (!m.duration_seconds) throw Object.assign(new HttpError(422, 'That file has no readable video.'), { permanent: true });
     const t = g.frameTimes(m);
     const id = String(info.id || job.id).replace(/[^\w-]/g, '').slice(0, 40);
@@ -164,11 +219,11 @@ async function grabStep(job, { extract = extractRemote, download = downloadTo } 
     const up = async (p, name) => (await putFile(`research/${name}`, fs.readFileSync(p), 'image/jpeg')).url;
     const frames = {};
     for (const k of ['hook', 'shots', 'overview']) {
-      const p = g.sheet(file, dir, k, t[k], m);
+      const p = await inWorker('sheet', [file, dir, k, t[k], m]);
       if (p) frames[k] = await up(p, `lab-${id}-${stamp}-${k}.jpg`);
     }
     await setStep(job.id, 'Cutting every second into 12 frames');
-    const secs = g.secondSheets(file, dir, m);
+    const secs = await inWorker('secondSheets', [file, dir, m]);
     const seconds = new Array(secs.length);
     let next = 0;
     await Promise.all(Array.from({ length: Math.min(8, secs.length) }, async () => {
@@ -178,17 +233,26 @@ async function grabStep(job, { extract = extractRemote, download = downloadTo } 
         seconds[i] = { url: await up(x.file, `lab-${id}-${stamp}-s${String(i).padStart(4, '0')}.jpg`), start: x.start, end: x.end, fps: x.fps };
       }
     }));
-    const motion = g.motionCurve(file);
+    const motion = await inWorker('motionCurve', [file]);
     const thumbPath = path.join(dir, 'thumb.jpg');
     (await import('node:child_process')).spawnSync(process.env.FFMPEG_PATH || 'ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-ss', String(Math.min(1, m.duration_seconds / 2)), '-i', file, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', thumbPath]);
     let transcript = null;
+    let transcriptSource = null;
     const subUrl = Object.values(info.subtitles || {})[0];
-    if (subUrl) { try { transcript = g.vttToText(await (await fetchT(subUrl, {}, 20000)).text()) || null; } catch { /* captions are optional */ } }
+    if (subUrl) { try { transcript = g.vttToText(await (await fetchT(subUrl, {}, 20000)).text()) || null; if (transcript) transcriptSource = 'captions'; } catch { /* captions are optional */ } }
     const platform = PF[info.extractor_key] || (String(info.extractor_key || '').toLowerCase().includes('youtube') ? 'youtube' : 'instagram');
     const type = platform === 'youtube' ? ((m.duration_seconds || 0) <= 180 && m.vertical ? 'short' : 'video') : platform === 'instagram' ? 'reel' : 'video';
     const date = info.timestamp ? new Date(info.timestamp * 1000) : /^\d{8}$/.test(info.upload_date || '') ? new Date(`${info.upload_date.slice(0, 4)}-${info.upload_date.slice(4, 6)}-${info.upload_date.slice(6)}T12:00:00Z`) : null;
-    const sound = m.has_audio ? { note: 'cloud analysis: music inferred from loudness and cut rhythm (earshot runs on the PC)' } : { note: 'no soundtrack' };
-    const measureOut = { ...m, frames: { ...frames, hook_times: t.hook, shot_times: t.shots, overview_times: t.overview, seconds }, motion, sound, transcript_source: transcript ? 'captions' : null, tags: (info.tags || []).slice(0, 40), grabbed_at: new Date().toISOString(), grabbed_by: 'vercel', video_url: saved.url };
+    let sound = m.has_audio ? { note: 'cloud analysis: music inferred from loudness and cut rhythm (earshot runs on the PC)' } : { note: 'no soundtrack' };
+    if (onPC() && m.has_audio) {
+      await setStep(job.id, 'Listening to the music (earshot)');
+      try { sound = await inWorker('earshot', [file, dir], { withLog: true }); } catch (e) { sound = { note: `earshot failed: ${e.message}` }; }
+      if (!transcript) {
+        await setStep(job.id, 'Writing down the words (Whisper)');
+        try { transcript = (await inWorker('whisper', [file, dir], { withLog: true })) || null; if (transcript) transcriptSource = 'Whisper on our computer'; } catch { /* optional */ }
+      }
+    }
+    const measureOut = { ...m, frames: { ...frames, hook_times: t.hook, shot_times: t.shots, overview_times: t.overview, seconds }, motion, sound, transcript_source: transcriptSource, tags: (info.tags || []).slice(0, 40), grabbed_at: new Date().toISOString(), grabbed_by: onPC() ? 'pc' : 'vercel', video_url: saved.url };
     const { ingest } = await import('./research.js');
     const res = await ingest({
       project: { name: 'Video Lab', source: 'video-lab', niche: 'Videos sent for analysis' },

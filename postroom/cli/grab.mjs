@@ -219,7 +219,7 @@ export function findPyTool(name, { env = process.env, exists = fs.existsSync, wo
 }
 
 /** earshot listens to the soundtrack (https://github.com/Leonxlnx/earshot, the listen extra). Returns what it said. */
-function earshot(file, dir, log) {
+export function earshot(file, dir, log) {
   const es = findEarshot();
   if (!es) return { note: 'earshot is not installed on this computer' };
   const [esBin, esPre] = es;
@@ -240,7 +240,7 @@ function earshot(file, dir, log) {
 }
 
 /** Whisper on this computer, for videos without captions (most reels). Returns "[mm:ss] text" lines or null. */
-function whisper(file, dir, log) {
+export function whisper(file, dir, log) {
   const ws = findPyTool('whisper');
   if (!ws) return null;
   const wav = path.join(dir, 'audio.wav');

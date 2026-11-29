@@ -18,7 +18,7 @@
   "functions": {
     "api/router.js": {
       "maxDuration": 300,
-      "includeFiles": "node_modules/ffmpeg-static/ffmpeg"
+      "includeFiles": "{node_modules/ffmpeg-static/ffmpeg,api/_lib/labworker.mjs,cli/grab.mjs}"
     },
     "api/lab_extract.py": {
       "maxDuration": 120

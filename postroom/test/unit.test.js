@@ -136,3 +136,16 @@ test('Video Lab: 12 fps sheet plan, motion parsing, channel names', async () => 
   assert.equal(matchBrand('', names), null);
   assert.equal(matchBrand('nope', names), null);
 });
+
+test('PC host: yt-dlp JSON is reduced to what Video Lab needs', async () => {
+  process.env.DATABASE_URL ||= 'postgres://x';
+  const { pickInfo } = await import('../api/_lib/labjobs.js');
+  const info = pickInfo({ id: 'v1', extractor_key: 'Youtube', title: 'T', formats: [
+    { format_id: '18', url: 'https://g/18', protocol: 'https', vcodec: 'avc1', acodec: 'mp4a', height: 360 },
+    { format_id: 'hls', url: 'https://g/m3u8', protocol: 'm3u8_native', vcodec: 'avc1', acodec: 'mp4a', height: 720 },
+  ], subtitles: { fr: [{ ext: 'vtt', url: 'https://g/fr' }] }, automatic_captions: { en: [{ ext: 'json3', url: 'x' }, { ext: 'vtt', url: 'https://g/en' }] } });
+  assert.deepEqual(info.formats.map((f) => f.format_id), ['18']);
+  assert.deepEqual(info.subtitles, { en: 'https://g/en' });
+  assert.equal(info.title, 'T');
+  assert.equal(pickInfo({ _type: 'playlist', entries: [null, { id: 'e1' }] }).id, 'e1');
+});

@@ -1,0 +1,121 @@
+// Postroom on your own computer: the whole app (web pages + /api) on one port, plus the scheduler that Vercel and
+// Supabase's cron used to provide. Put it on the internet with ngrok (see scripts/host-pc.ps1).
+//
+//   node --env-file=.env.production scripts/serve.mjs
+//
+// Settings (in .env.production or the environment):
+//   POSTROOM_PUBLIC_URL   the public https address (the ngrok domain); becomes APP_URL
+//   PORT                  default 3000
+//   POSTROOM_STORAGE      "local" (default: new files are kept in .data/media and served by this app) or "blob"
+//                         (keep using Vercel Blob; needs BLOB_READ_WRITE_TOKEN and a paid-up Vercel account)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+process.chdir(ROOT);
+const env = process.env;
+if (env.POSTROOM_PUBLIC_URL) env.APP_URL = env.POSTROOM_PUBLIC_URL.replace(/\/$/, '');
+if (!env.APP_URL) { console.error('Set POSTROOM_PUBLIC_URL (your ngrok address) in .env.production'); process.exit(1); }
+env.POSTROOM_HOST = 'pc';
+if ((env.POSTROOM_STORAGE || 'local') === 'local') {
+  delete env.BLOB_READ_WRITE_TOKEN;
+  env.STORAGE = 'local';
+  env.LOCAL_MEDIA_DIR = env.LOCAL_MEDIA_DIR || path.join(ROOT, '.data', 'media');
+}
+for (const k of ['VERCEL', 'VERCEL_ENV', 'VERCEL_URL', 'VERCEL_OIDC_TOKEN']) delete env[k];
+
+const { default: handler } = await import('../api/router.js');
+const { LOCAL_DIR } = await import('../api/_lib/storage.js');
+const { tick } = await import('../api/_lib/publisher.js');
+const lab = await import('../api/_lib/labjobs.js');
+
+const PORT = Number(env.PORT || 3000);
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webmanifest': 'application/manifest+json', '.md': 'text/markdown; charset=utf-8', '.ps1': 'text/plain; charset=utf-8', '.sh': 'text/plain; charset=utf-8', '.json': 'application/json' };
+const NO_CACHE = new Set(['index.html', 'app.js', 'app.css', 'sw.js', 'manifest.webmanifest']);
+
+function serveFile(req, res, file, { cache = false } = {}) {
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
+    const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+    const base = { 'content-type': type, 'accept-ranges': 'bytes', 'x-content-type-options': 'nosniff', 'cache-control': cache ? 'public, max-age=31536000, immutable' : 'no-cache' };
+    const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+    if (range && (range[1] || range[2])) {
+      const start = range[1] ? Number(range[1]) : Math.max(0, st.size - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), st.size - 1) : st.size - 1;
+      if (start >= st.size) { res.writeHead(416, { 'content-range': `bytes */${st.size}` }); return res.end(); }
+      res.writeHead(206, { ...base, 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${st.size}` });
+      return req.method === 'HEAD' ? res.end() : fs.createReadStream(file, { start, end }).pipe(res);
+    }
+    res.writeHead(200, { ...base, 'content-length': st.size });
+    return req.method === 'HEAD' ? res.end() : fs.createReadStream(file).pipe(res);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname.startsWith('/api/')) {
+      if (u.pathname !== '/api/media/local-upload' && /json/.test(req.headers['content-type'] || '')) {
+        const chunks = [];
+        for await (const c of req) chunks.push(c);
+        req.body = Buffer.concat(chunks).toString('utf8') || undefined;
+      }
+      req.query = { ...Object.fromEntries(u.searchParams), __p: u.pathname.replace(/^\/api\//, '') };
+      return await handler(req, res);
+    }
+    res.setHeader('x-frame-options', 'DENY');
+    res.setHeader('referrer-policy', 'strict-origin-when-cross-origin');
+    if (u.pathname.startsWith('/dev-media/')) return serveFile(req, res, path.join(LOCAL_DIR(), path.basename(decodeURIComponent(u.pathname))), { cache: true });
+    const rel = u.pathname === '/' ? 'index.html' : decodeURIComponent(u.pathname.slice(1));
+    const safe = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
+    return serveFile(req, res, path.join(ROOT, 'public', safe), { cache: !NO_CACHE.has(safe) && /\.(png|svg|jpg)$/.test(safe) });
+  } catch (e) {
+    console.error(e);
+    if (!res.headersSent) { res.writeHead(500, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'Server error' })); }
+  }
+});
+server.requestTimeout = 0; // big uploads and long Claude calls
+server.listen(PORT, () => console.log(`${new Date().toISOString()} Postroom on http://localhost:${PORT} → ${env.APP_URL}`));
+
+// ---- the scheduler: posting, DMs, comments, insights, reminders, reports (was a cron hitting /api/cron/tick) ----
+let ticking = false;
+async function runTick() {
+  if (ticking) return;
+  ticking = true;
+  const t0 = Date.now();
+  try {
+    const out = await tick({ budgetMs: 50000 });
+    const did = Object.entries(out || {}).filter(([, v]) => v && (typeof v !== 'object' || Object.keys(v).length)).map(([k]) => k);
+    if (out?.published || out?.failed || out?.claimed) console.log(`${new Date().toISOString()} tick ${Date.now() - t0}ms ${JSON.stringify({ claimed: out.claimed, published: out.published, failed: out.failed })}`);
+    else if (env.POSTROOM_VERBOSE) console.log(`${new Date().toISOString()} tick ${Date.now() - t0}ms ${did.join(',')}`);
+  } catch (e) {
+    console.error(`${new Date().toISOString()} tick failed: ${e.message}`);
+  } finally {
+    ticking = false;
+  }
+}
+// ---- Video Lab jobs (download + analyse links pasted from anywhere) ----
+let labbing = false;
+async function runLab() {
+  if (labbing) return;
+  labbing = true;
+  try {
+    if (await lab.hasOpenJobs()) {
+      const r = await lab.runJobs({ budgetMs: 20 * 60000 });
+      if (r.length) console.log(`${new Date().toISOString()} video lab ${JSON.stringify(r)}`);
+    }
+  } catch (e) {
+    console.error(`${new Date().toISOString()} video lab failed: ${e.message}`);
+  } finally {
+    labbing = false;
+  }
+}
+lab.setLocalRunner(runLab);
+setTimeout(runTick, 5000);
+setInterval(runTick, 60000);
+setInterval(runLab, 30000);
+
+process.on('unhandledRejection', (e) => console.error('unhandled', e));
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { console.log('stopping'); server.close(); process.exit(0); });
