@@ -1,7 +1,7 @@
 // The publisher. Supabase pg_cron calls /api/cron/tick every minute.
 // Each due post advances through its platform's steps (upload → processing → published),
 // as far as the time budget allows, and picks up where it left off on the next tick.
-import { db, logEvent, throttle, PlatformError } from './core.js';
+import { db, logEvent, throttle, PlatformError, loadSettings } from './core.js';
 import { platform, KIND_LABEL } from './platforms/index.js';
 import { accessToken } from './accounts.js';
 import { loadMedia } from './media.js';
@@ -18,6 +18,7 @@ const TICK_BUDGET_MS = 250000; // function maxDuration is 300s
 const CLAIM_LIMIT = 6;
 
 export async function tick({ budgetMs = TICK_BUDGET_MS } = {}) {
+  await loadSettings(); // keys saved in the database (encryption key, app secrets) must be loaded before any work
   const started = Date.now();
   const deadline = started + budgetMs;
   const sql = db();

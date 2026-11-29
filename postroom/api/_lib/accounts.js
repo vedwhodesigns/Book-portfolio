@@ -138,6 +138,8 @@ export async function markNeedsReconnect(account, detail) {
 /** Returns a valid access token, refreshing (and persisting) it when needed. */
 export async function accessToken(account, { force = false } = {}) {
   const p = platform(account.platform);
+  // Without the encryption key nothing can be read: that's a setup problem, never a reason to flag the account.
+  if (!process.env.ENCRYPTION_KEY) throw new PlatformError('Postroom is still starting (settings not loaded yet). Try again in a minute.', { transient: true });
   const access = decrypt(account.access_token_enc);
   if (!access) {
     await markNeedsReconnect(account, 'Stored login is from the old Postroom version — reconnect once.');

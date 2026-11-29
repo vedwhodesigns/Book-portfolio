@@ -32,6 +32,13 @@ if ((env.POSTROOM_STORAGE || 'local') === 'local') {
 for (const k of ['VERCEL', 'VERCEL_ENV', 'VERCEL_URL', 'VERCEL_OIDC_TOKEN']) delete env[k];
 
 const { default: handler } = await import('../api/router.js');
+const core = await import('../api/_lib/core.js');
+// load the settings saved in the database (encryption key, secrets) before anything runs; retry until the DB answers
+for (let i = 0; ; i++) {
+  try { await core.loadSettings({ force: true }); if (env.ENCRYPTION_KEY) break; } catch { /* retry */ }
+  if (i === 0) console.log(`${new Date().toISOString()} waiting for the database / settings…`);
+  await new Promise((r) => setTimeout(r, 5000));
+}
 const { LOCAL_DIR } = await import('../api/_lib/storage.js');
 const { tick } = await import('../api/_lib/publisher.js');
 const lab = await import('../api/_lib/labjobs.js');
