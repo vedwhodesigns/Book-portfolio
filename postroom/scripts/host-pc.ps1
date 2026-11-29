@@ -116,7 +116,8 @@ while (`$true) {
 "@ | Set-Content -Encoding UTF8 $runTunnel
 foreach ($t in @(@{ Name = 'Postroom server'; File = $runServer }, @{ Name = 'Postroom tunnel'; File = $runTunnel })) {
   Stop-ScheduledTask -TaskName $t.Name -ErrorAction SilentlyContinue
-  $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$($t.File)`""
+  # conhost --headless: no window at all (Windows Terminal ignores -WindowStyle Hidden, and closing its window would stop Postroom)
+  $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$($t.File)`""
   $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
   Register-ScheduledTask -TaskName $t.Name -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
@@ -124,7 +125,7 @@ foreach ($t in @(@{ Name = 'Postroom server'; File = $runServer }, @{ Name = 'Po
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|ngrok(\.exe)?"? http|run-(server|tunnel)\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
 Start-ScheduledTask -TaskName 'Postroom server'
 Start-ScheduledTask -TaskName 'Postroom tunnel'
-Ok 'Postroom and the tunnel start by themselves when you log in to Windows'
+Ok 'Postroom and the tunnel run in the background (no window) and start by themselves when you log in to Windows'
 
 # keep the PC awake on power (the screen can still turn off)
 powercfg /change standby-timeout-ac 0 | Out-Null
@@ -148,6 +149,7 @@ for ($i = 0; $i -lt 30 -and -not $up; $i++) {
 }
 if ($up) { Ok "Postroom is live at https://$domain" } else { Warn "Not answering yet. Check $Logs\server.log and $Logs\ngrok.log" }
 Write-Host ''
+Write-Host 'You can close this window: Postroom keeps running in the background.' -ForegroundColor Green
 Write-Host 'Last steps:' -ForegroundColor White
 Write-Host "  1. Phone: open https://$domain , sign in, then browser menu > Add to Home screen, and turn notifications on in Alerts." -ForegroundColor White
 Write-Host '  2. Tell Claude "Postroom is on the PC at <your ngrok address>" so it switches the database scheduler and the Meta webhook over.' -ForegroundColor White
