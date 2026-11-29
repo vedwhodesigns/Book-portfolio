@@ -11,12 +11,17 @@ export class ApiError extends Error {
 
 export async function api(path, { method = 'GET', body, query } = {}) {
   const qs = query ? `?${new URLSearchParams(Object.entries(query).filter(([, v]) => v != null && v !== ''))}` : '';
+  // never wait forever: a request that hangs (server restarting) fails after 30 s so the app can retry
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl && setTimeout(() => ctrl.abort(), method === 'GET' ? 30000 : 300000);
   const res = await fetch(`/api/${path}${qs}`, {
+    signal: ctrl?.signal,
     method,
     headers: { 'ngrok-skip-browser-warning': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     credentials: 'same-origin',
   });
+  if (timer) clearTimeout(timer);
   const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
   if (res.status === 401 && path !== 'login') window.dispatchEvent(new Event('postroom:signedout'));
   if (!res.ok) throw new ApiError(data.error || `Request failed (${res.status})`, res.status, data);

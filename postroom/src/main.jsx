@@ -91,6 +91,7 @@ function App() {
   const [toasts, setToasts] = useState([]);
   const [openId, setOpenId] = useState(null);
   const [bump, setBump] = useState(0);
+  const [retrying, setRetrying] = useState(false);
 
   const toast = useCallback((msg, kind = '') => {
     const id = Math.random();
@@ -113,7 +114,14 @@ function App() {
   }, []);
 
   useEffect(() => {
-    api('session').then((s) => setAuthed(s.authed)).catch(() => setAuthed(false));
+    // keep trying while the server is starting or restarting, instead of spinning forever
+    let tries = 0;
+    const check = () => api('session').then((s) => { setRetrying(false); setAuthed(s.authed); }).catch(() => {
+      tries += 1;
+      setRetrying(true);
+      setTimeout(check, Math.min(5000, 1500 * tries));
+    });
+    check();
     // Keep the service worker registered so phone notifications work once turned on (Alerts page).
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     const onHash = () => setRoute(parseHash());
@@ -125,10 +133,17 @@ function App() {
 
   useEffect(() => {
     if (!authed) return;
-    loadBasics().then(() => api('config')).then((cfg) => {
+    let stop = false, tries = 0;
+    const boot = () => loadBasics().then(() => { setRetrying(false); return api('config'); }).then((cfg) => {
       // quietly make preview images for videos that arrived without one
       setTimeout(() => backfillPosters(cfg.storage?.mode, () => setBump((b) => b + 1)), 2500);
-    }).catch((e) => toast(e.message, 'bad'));
+    }).catch(() => {
+      if (stop) return;
+      tries += 1;
+      setRetrying(true);
+      setTimeout(boot, Math.min(5000, 1500 * tries));
+    });
+    boot();
     const t = setInterval(() => { if (document.visibilityState === 'visible') loadCounts(); }, 60000);
     // OAuth round-trip messages
     const q = new URLSearchParams(location.search);
@@ -142,7 +157,7 @@ function App() {
     if (q.get('connected')) toast(`Connected ${q.get('connected').replace(':', ' @')}`);
     if (q.get('error')) toast(q.get('error'), 'bad');
     if (q.get('connected') || q.get('error')) history.replaceState(null, '', `/${location.hash}`);
-    return () => clearInterval(t);
+    return () => { stop = true; clearInterval(t); };
   }, [authed]);
 
   const ctx = useMemo(() => ({
@@ -156,9 +171,10 @@ function App() {
     go: (path) => { location.hash = `#/${path}`; },
   }), [config, accounts, toast, bump, loadBasics, loadCounts]);
 
-  if (authed === null) return <div class="login"><Spinner /></div>;
+  const waiting = <div class="login"><div class="col" style={{ alignItems: 'center', gap: 10 }}><Spinner />{retrying && <span class="small muted">Reconnecting to Postroom…</span>}</div></div>;
+  if (authed === null) return waiting;
   if (!authed) return <Login onDone={() => setAuthed(true)} />;
-  if (!config) return <div class="login"><Spinner /></div>;
+  if (!config) return waiting;
 
   const Page = PAGES[route.path];
   const needsAttention = accounts.filter((a) => a.status !== 'active').length;
