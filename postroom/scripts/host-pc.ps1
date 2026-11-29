@@ -14,11 +14,23 @@ function Warn($m) { Write-Host "!!  $m" -ForegroundColor Yellow }
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js is missing. Install it (winget install OpenJS.NodeJS.LTS), open a new PowerShell and run this again.' }
 $nodeMajor = [int]((node -v).TrimStart('v').Split('.')[0])
 if ($nodeMajor -lt 22) { throw "Node.js 22 or newer is needed (you have $(node -v)). Run: winget upgrade OpenJS.NodeJS.LTS" }
-if (-not (Get-Command ngrok -ErrorAction SilentlyContinue)) {
-  Step 'Installing ngrok'
-  winget install --id ngrok.ngrok -e --silent --accept-source-agreements --accept-package-agreements | Out-Null
-  $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-  if (-not (Get-Command ngrok -ErrorAction SilentlyContinue)) { throw 'ngrok installed; open a NEW PowerShell window and run this again.' }
+# ngrok: use one that's already installed, else download it into the Postroom folder (no winget/PATH needed)
+$Ngrok = $null
+$found = Get-Command ngrok -ErrorAction SilentlyContinue
+if ($found) { $Ngrok = $found.Source }
+if (-not $Ngrok) {
+  $Ngrok = @("$env:LOCALAPPDATA\Microsoft\WinGet\Links\ngrok.exe", (Join-Path $Dir 'bin\ngrok.exe')) + @(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\ngrok.ngrok*\ngrok.exe" -ErrorAction SilentlyContinue | ForEach-Object FullName) |
+    Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+}
+if (-not $Ngrok) {
+  Step 'Downloading ngrok'
+  New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'bin') | Out-Null
+  $nz = Join-Path $env:TEMP 'ngrok.zip'
+  Invoke-WebRequest -UseBasicParsing 'https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip' -OutFile $nz
+  Expand-Archive -Path $nz -DestinationPath (Join-Path $Dir 'bin') -Force
+  Remove-Item $nz -Force
+  $Ngrok = Join-Path $Dir 'bin\ngrok.exe'
+  if (-not (Test-Path $Ngrok)) { throw "Couldn't download ngrok. Check the internet connection and run this again." }
 }
 Ok "Node $(node -v), ngrok, yt-dlp: $([bool](Get-Command yt-dlp -ErrorAction SilentlyContinue)), ffmpeg: $([bool](Get-Command ffmpeg -ErrorAction SilentlyContinue))"
 
@@ -76,7 +88,7 @@ if (-not $domain) {
   Write-Host '  3. Open https://dashboard.ngrok.com/domains and copy your free domain (like something.ngrok-free.app)' -ForegroundColor White
   $tokSecure = Read-Host 'Paste the ngrok authtoken (hidden)' -AsSecureString
   $tok = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($tokSecure))
-  ngrok config add-authtoken $tok | Out-Null
+  & $Ngrok config add-authtoken $tok | Out-Null
   Remove-Variable tok
   $domain = (Read-Host 'Paste the ngrok domain').Trim() -replace '^https?://', '' -replace '/.*$', ''
   Add-Content $envFile "`nPOSTROOM_PUBLIC_URL=`"https://$domain`"`nPOSTROOM_STORAGE=`"local`"`nPORT=`"3000`"`n"
@@ -95,7 +107,7 @@ while (`$true) {
 "@ | Set-Content -Encoding UTF8 $runServer
 @"
 while (`$true) {
-  & ngrok http --url=https://$domain 3000 --log=stdout *>> '$Logs\ngrok.log'
+  & '$Ngrok' http --url=https://$domain 3000 --log=stdout *>> '$Logs\ngrok.log'
   Start-Sleep -Seconds 5
 }
 "@ | Set-Content -Encoding UTF8 $runTunnel
