@@ -9,6 +9,8 @@
 //   POSTROOM_STORAGE      "local" (default: new files are kept in .data/media and served by this app) or "blob"
 //                         (keep using Vercel Blob; needs BLOB_READ_WRITE_TOKEN and a paid-up Vercel account)
 import http from 'node:http';
+import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,10 +40,29 @@ const PORT = Number(env.PORT || 3000);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webmanifest': 'application/manifest+json', '.md': 'text/markdown; charset=utf-8', '.ps1': 'text/plain; charset=utf-8', '.sh': 'text/plain; charset=utf-8', '.json': 'application/json' };
 const NO_CACHE = new Set(['index.html', 'app.js', 'app.css', 'sw.js', 'manifest.webmanifest']);
 
+// Text files are sent gzip-compressed (about 4× smaller through the tunnel) with an ETag, so a phone that already has
+// this version gets a tiny "not modified" instead of the whole file again.
+const zipCache = new Map(); // file → { mtime, etag, gz }
+const COMPRESS = /^(text\/|application\/(json|manifest|javascript))|svg/;
+const wantsGzip = (req) => /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+
 function serveFile(req, res, file, { cache = false } = {}) {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
     const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+    if (COMPRESS.test(type) && st.size < 20 * 1024 * 1024 && !req.headers.range) {
+      let c = zipCache.get(file);
+      if (!c || c.mtime !== st.mtimeMs) {
+        const raw = fs.readFileSync(file);
+        c = { mtime: st.mtimeMs, etag: `"${crypto.createHash('sha1').update(raw).digest('base64url').slice(0, 20)}"`, raw, gz: zlib.gzipSync(raw, { level: 9 }) };
+        zipCache.set(file, c);
+      }
+      const headers = { 'content-type': type, etag: c.etag, vary: 'accept-encoding', 'x-content-type-options': 'nosniff', 'cache-control': cache ? 'public, max-age=31536000, immutable' : 'no-cache' };
+      if (req.headers['if-none-match'] === c.etag) { res.writeHead(304, headers); return res.end(); }
+      const body = wantsGzip(req) ? c.gz : c.raw;
+      res.writeHead(200, { ...headers, ...(body === c.gz ? { 'content-encoding': 'gzip' } : {}), 'content-length': body.length });
+      return res.end(req.method === 'HEAD' ? undefined : body);
+    }
     const base = { 'content-type': type, 'accept-ranges': 'bytes', 'x-content-type-options': 'nosniff', 'cache-control': cache ? 'public, max-age=31536000, immutable' : 'no-cache' };
     const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
     if (range && (range[1] || range[2])) {
@@ -66,6 +87,21 @@ const server = http.createServer(async (req, res) => {
         req.body = Buffer.concat(chunks).toString('utf8') || undefined;
       }
       req.query = { ...Object.fromEntries(u.searchParams), __p: u.pathname.replace(/^\/api\//, '') };
+      if (wantsGzip(req)) {
+        // gzip JSON answers bigger than 1 KB (lists of posts, analytics, comments)
+        const end = res.end.bind(res);
+        res.end = (chunk, ...rest) => {
+          const type = String(res.getHeader('content-type') || '');
+          if (chunk && !res.headersSent && /json|html/.test(type) && Buffer.byteLength(chunk) > 1024 && !res.getHeader('content-encoding')) {
+            const gz = zlib.gzipSync(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            res.setHeader('content-encoding', 'gzip');
+            res.setHeader('vary', 'accept-encoding');
+            res.removeHeader('content-length');
+            return end(gz);
+          }
+          return end(chunk, ...rest);
+        };
+      }
       return await handler(req, res);
     }
     res.setHeader('x-frame-options', 'DENY');
