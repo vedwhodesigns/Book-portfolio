@@ -33,6 +33,7 @@ export async function failsafeTick({ budgetMs = 100000, notifyFn = null } = {}) 
   await loadSettings({ force: true });
   const notify = notifyFn || (await import('./notify.js')).notify;
   const st = await hostStatus();
+  if (!st.last) return { host: 'not seen yet' }; // the PC hasn't run a version with the heartbeat yet: nothing to cover for
   const state = (await kvGet(STATE_KEY)) || {};
   if (st.alive) {
     if (state.offline) {

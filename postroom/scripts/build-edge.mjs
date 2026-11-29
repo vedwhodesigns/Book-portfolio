@@ -41,7 +41,7 @@ const r = await build({
   minify: true,
   legalComments: 'none',
   plugins: [plugin],
-  banner: { js: `import __p from 'node:process'; import { Buffer as __B } from 'node:buffer'; globalThis.process ??= __p; globalThis.Buffer ??= __B;` },
+  inject: [new URL('../edge/process-shim.js', import.meta.url).pathname],
   metafile: true,
   logLevel: 'warning',
 });
