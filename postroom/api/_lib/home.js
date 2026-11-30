@@ -11,10 +11,11 @@ export async function homeData() {
       (select count(*) from postroom.posts where status = 'failed' and updated_at > now() - interval '7 days')::int as failed,
       (select count(*) from postroom.posts where status = 'draft')::int as drafts,
       (select count(*) from postroom.accounts where status not in ('active', 'disconnected'))::int as reconnect,
-      (select count(*) from postroom.notifications where read_at is null)::int as alerts`;
+      (select count(*) from postroom.notifications where read_at is null)::int as alerts,
+      (select count(*) from postroom.posts where status = 'scheduled' and approved_at is null)::int as needs_ok`;
   const [{ approvals }] = await sql`select count(*)::int as approvals from postroom.batches where status = 'draft'`;
 
-  const upcoming = await sql`select p.id, p.platform, p.kind, p.status, p.scheduled_at, p.group_id, a.username, a.brand->>'name' as brand,
+  const upcoming = await sql`select p.id, p.platform, p.kind, p.status, p.scheduled_at, p.group_id, (p.status = 'scheduled' and p.approved_at is null) as needs_ok, a.username, a.brand->>'name' as brand,
       coalesce(nullif(p.title, ''), split_part(p.caption, E'\n', 1)) as title, ${thumbSql(sql)} as thumb
     from postroom.posts p join postroom.accounts a on a.id = p.account_id left join postroom.media m on m.id = p.media_ids[1]
     where p.status in ('scheduled', 'processing') and p.scheduled_at < now() + interval '3 days'

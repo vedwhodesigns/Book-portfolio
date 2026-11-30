@@ -133,6 +133,7 @@ export async function createPosts(input, { createdBy = 'app' } = {}) {
         caption: t.caption,
         title: t.title,
         media_ids: t.media.map((m) => m.id),
+        approved_at: mode === 'now' && createdBy === 'app' ? new Date() : null,
         cover_media_id: t.cover?.id || null,
         options: sql.json(t.options),
         scheduled_at: t.scheduled_at || when,
@@ -165,6 +166,8 @@ function postRow(p, extra = {}) {
     options: p.options,
     scheduled_at: p.scheduled_at,
     status: p.status,
+    approved_at: p.approved_at || null,
+    needs_ok: p.status === 'scheduled' && !p.approved_at,
     progress: p.upload?.progress ?? null,
     inbox: !!p.upload?.inbox,
     permalink: p.permalink,
@@ -245,12 +248,16 @@ export async function updatePost(id, patch, { by = 'app' } = {}) {
     targets: [{ account_id: p.account_id, kind: next.kind, caption: next.caption, title: next.title, options: next.options }],
   });
   if (!check.ok) throw new HttpError(400, check.targets[0].errors.join(' '), summariseCheck(check));
+  // anything that changes what goes out, or when, needs the user's yes again
+  const contentChanged = ['kind', 'caption', 'title', 'options', 'media_ids', 'cover_media_id', 'scheduled_at'].some((k) => patch[k] !== undefined)
+    || (patch.status === 'scheduled' && p.status !== 'scheduled');
   const status = patch.status === 'scheduled' && p.status === 'draft' ? 'scheduled' : p.status === 'failed' && patch.scheduled_at ? 'scheduled' : p.status;
   const [row] = await db()`update postroom.posts set kind = ${next.kind}, caption = ${next.caption}, title = ${next.title},
       options = ${db().json(next.options)}, media_ids = ${next.media_ids}, cover_media_id = ${next.cover_media_id},
       scheduled_at = ${next.scheduled_at}, status = ${status},
       error = ${status === 'scheduled' ? null : p.error}, attempts = ${status === 'scheduled' && p.status === 'failed' ? 0 : p.attempts},
       upload = ${status === 'scheduled' && p.status === 'failed' ? db().json({}) : db().json(p.upload || {})},
+      approved_at = ${contentChanged ? null : p.approved_at}, approve_nudged_at = ${contentChanged ? null : p.approve_nudged_at},
       updated_at = now()
     where id = ${id} returning *`;
   const changed = Object.keys(patch).filter((k) => k !== 'status').join(', ');
@@ -301,7 +308,7 @@ export async function cancelPost(id, { by = 'app' } = {}) {
 export async function retryPost(id) {
   const p = await mustGet(id);
   if (p.status !== 'failed') throw new HttpError(409, 'Only failed posts can be retried.');
-  await db()`update postroom.posts set status = 'scheduled', scheduled_at = now(), attempts = 0, error = null,
+  await db()`update postroom.posts set status = 'scheduled', scheduled_at = now(), attempts = 0, error = null, approved_at = now(),
       upload = '{}', next_attempt_at = null, locked_until = null, processing_started_at = null, updated_at = now()
     where id = ${id}`;
   await logEvent({ postId: id, accountId: p.account_id, message: 'Retry requested' });
@@ -314,6 +321,21 @@ export async function deletePost(id) {
   await db()`delete from postroom.post_metrics where post_id = ${id}`;
   await db()`delete from postroom.posts where id = ${id}`;
   return { ok: true };
+}
+
+/**
+ * The user's final yes (only from the app's Approve button: there is deliberately no Claude tool for this).
+ * Approves the post and, by default, the rest of its cross-post (its Instagram/YouTube versions).
+ */
+export async function approvePost(id, { group = true } = {}) {
+  const p = await mustGet(id);
+  if (p.status !== 'scheduled') throw new HttpError(409, `This post is ${p.status}; only scheduled posts need approving.`);
+  const rows = await db()`update postroom.posts set approved_at = now(), updated_at = now()
+    where status = 'scheduled' and approved_at is null
+      and ${group && p.group_id ? db()`group_id = ${p.group_id}` : db()`id = ${id}`}
+    returning id, account_id, platform`;
+  for (const r of rows) await logEvent({ postId: r.id, accountId: r.account_id, message: 'Approved to post (your final yes)' });
+  return { ok: true, approved: rows.length };
 }
 
 // ---------- plans ----------
@@ -334,7 +356,8 @@ async function listPostsByBatch(ids) {
 export async function approvePlan(id) {
   const [b] = await db()`select * from postroom.batches where id = ${id}`;
   if (!b || b.status !== 'draft') throw new HttpError(404, 'Plan not found or already handled.');
-  const rows = await db()`update postroom.posts set status = 'scheduled',
+  // approving a plan in the app is the user's yes for each of its posts
+  const rows = await db()`update postroom.posts set status = 'scheduled', approved_at = now(),
       scheduled_at = greatest(scheduled_at, now()), updated_at = now()
     where batch_id = ${id} and status = 'draft' returning id, account_id`;
   await db()`update postroom.batches set status = 'approved', approved_at = now() where id = ${id}`;

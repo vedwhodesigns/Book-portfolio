@@ -185,7 +185,7 @@ before(async () => {
   if (skip) return;
   sql = postgres(URL_, { onnotice: () => {}, transform: { undefined: null } });
   await sql.unsafe('drop schema if exists postroom cascade');
-  for (const f of ['001_base.sql', '002_multiplatform.sql', '003_research.sql', '004_inbox.sql', '005_alerts_brand.sql', '006_planning.sql', '007_insights.sql', '008_reports.sql', '009_videolab.sql', '010_comment_replies.sql', '011_report_share.sql', '012_archived.sql', '013_videolab_brand.sql', '014_lab_jobs.sql', '015_follow_gate.sql', '016_failsafe_test.sql']) await sql.unsafe(fs.readFileSync(new URL(`../db/${f}`, import.meta.url), 'utf8'));
+  for (const f of ['001_base.sql', '002_multiplatform.sql', '003_research.sql', '004_inbox.sql', '005_alerts_brand.sql', '006_planning.sql', '007_insights.sql', '008_reports.sql', '009_videolab.sql', '010_comment_replies.sql', '011_report_share.sql', '012_archived.sql', '013_videolab_brand.sql', '014_lab_jobs.sql', '015_follow_gate.sql', '016_failsafe_test.sql', '017_final_yes.sql']) await sql.unsafe(fs.readFileSync(new URL(`../db/${f}`, import.meta.url), 'utf8'));
   globalThis.fetch = fakeFetch;
   core = await import('../api/_lib/core.js');
   posts = await import('../api/_lib/posts.js');
@@ -210,7 +210,7 @@ async function drain(max = 30) {
   for (let i = 0; i < max; i++) {
     await sql`update postroom.posts set next_attempt_at = null where status = 'processing'`; // skip waits
     await publisher.tick({ budgetMs: 120000 });
-    const left = await sql`select count(*)::int as n from postroom.posts where status = 'processing' or (status = 'scheduled' and scheduled_at <= now())`;
+    const left = await sql`select count(*)::int as n from postroom.posts where status = 'processing' or (status = 'scheduled' and scheduled_at <= now() and approved_at is not null)`;
     if (!left[0].n) return i + 1;
   }
   throw new Error('posts did not finish');
@@ -797,6 +797,7 @@ test('planner: references, mood boards, series, ideas and the idea → post → 
   const r = await posts.createPosts({ mode: 'schedule', scheduled_at: new Date(Date.now() - 1000).toISOString(), idea_id: ep1.id,
     media_ids: ['00000000-0000-0000-0000-0000000000f1'], caption: 'Trunk', targets: [{ account: 'instagram:brand.one' }] });
   assert.equal((await planner.getIdea(ep1.id)).stage, 'scheduled');
+  await posts.approvePost(r.posts[0].id);
   await drain();
   const [p] = await sql`select status from postroom.posts where id = ${r.posts[0].id}`;
   assert.equal(p.status, 'published');
@@ -1002,6 +1003,7 @@ test('brand defaults: AI labels on every upload; YouTube links the channel\'s pr
   assert.equal(opts.instagram.ai_generated, true);
   assert.equal(opts.youtube.synthetic, true);
   assert.equal(opts.youtube.link_previous, true);
+  await posts.approvePost(r.posts[0].id);
   await drain();
   assert.equal(state.ytMeta.status.containsSyntheticMedia, true);
   assert.ok(state.ytMeta.snippet.description.includes(`▶ Previous video:`), state.ytMeta.snippet.description);
@@ -1357,8 +1359,8 @@ test('fail-safe: while the PC is alive the cloud does nothing; when it goes quie
   await sql`insert into postroom.media (id, url, pathname, kind, content_type, size_bytes, duration_s, filename) values
     ('00000000-0000-0000-0000-0000000000a1', 'https://app.test/dev-media/fs1.mp4', 'fs1.mp4', 'video', 'video/mp4', 2048, 20, 'fs1.mp4'),
     ('00000000-0000-0000-0000-0000000000a2', 'https://app.test/dev-media/fs2.mp4', 'fs2.mp4', 'video', 'video/mp4', 2048, 20, 'fs2.mp4')`;
-  const mk = async (media, mins) => (await sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at)
-    values (${acct}, 'instagram', 'reel', 'Backup test', ${[media]}::uuid[], 'scheduled', now() + make_interval(mins => ${mins})) returning id`)[0].id;
+  const mk = async (media, mins) => (await sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at, approved_at)
+    values (${acct}, 'instagram', 'reel', 'Backup test', ${[media]}::uuid[], 'scheduled', now() + make_interval(mins => ${mins}), now()) returning id`)[0].id;
   const covered = await mk('00000000-0000-0000-0000-0000000000a1', 30);
   const uncovered = await mk('00000000-0000-0000-0000-0000000000a2', 30);
 
@@ -1431,4 +1433,42 @@ test('fail-safe: while the PC is alive the cloud does nothing; when it goes quie
   assert.equal(sign.signedUrl, 'https://sb.test/storage/v1/object/upload/sign/postroom-backup/abc-1.mp4?token=t1');
   assert.equal(sign.publicUrl, 'https://sb.test/storage/v1/object/public/postroom-backup/abc-1.mp4');
   assert.equal((await (await failsafe.handle(req('status', 'cron', {}), ctx)).json()).alive, true);
+});
+
+test('final yes: scheduled posts wait for the user\'s Approve; any edit needs it again; Claude cannot approve; Post now counts as yes', { skip }, async () => {
+  await sql`update postroom.accounts set status = 'active' where external_id in ('17841400000000001', '17841400000000002')`;
+  await sql`update postroom.posts set status = 'cancelled' where status in ('scheduled', 'draft')`;
+  state.ghost = null; state.igFail = null;
+  // scheduled from the app: waits, and the user is told once, about an hour before
+  const r = await posts.createPosts({ mode: 'schedule', scheduled_at: new Date(Date.now() + 30 * 60000).toISOString(),
+    media_ids: ['00000000-0000-0000-0000-0000000000f1'], caption: 'Gate test', targets: [{ account: 'instagram:brand.one' }, { account: 'instagram:brand.two' }] });
+  const ids = r.posts.map((x) => x.id);
+  const [g] = await sql`select count(*) filter (where approved_at is null)::int as waiting from postroom.posts where id = any(${ids}::uuid[])`;
+  assert.equal(g.waiting, 2);
+  assert.equal((await posts.getPost(ids[0])).needs_ok, true);
+  const before = (await sql`select count(*)::int as n from postroom.notifications where title like 'Needs your OK%'`)[0].n;
+  await publisher.tick({ budgetMs: 60000, publishOnly: true });
+  await publisher.tick({ budgetMs: 60000, publishOnly: true });
+  assert.equal((await sql`select count(*)::int as n from postroom.notifications where title like 'Needs your OK%'`)[0].n - before, 2, 'one nudge per post, not repeated');
+  // due, still not approved: nothing goes out
+  await sql`update postroom.posts set scheduled_at = now() - interval '1 minute' where id = any(${ids}::uuid[])`;
+  const t = await publisher.tick({ budgetMs: 60000, publishOnly: true });
+  assert.equal(t.claimed, 0);
+  // Claude has no way to approve
+  assert.ok(mcp.TOOLS.length > 20 && !mcp.TOOLS.some((x) => /approve/i.test(x.name)), 'no approve tool for Claude');
+  // the user approves the cross-post (both platforms at once)
+  assert.equal((await posts.approvePost(ids[0])).approved, 2);
+  // a Claude edit after approval needs the user's yes again
+  await posts.updatePost(ids[0], { caption: 'Gate test, edited' }, { by: 'claude' });
+  assert.equal((await posts.getPost(ids[0])).needs_ok, true);
+  assert.equal((await posts.getPost(ids[1])).needs_ok, false, 'the other platform keeps its own yes');
+  await posts.approvePost(ids[0], { group: false });
+  await drain();
+  for (const id of ids) { const [row] = await sql`select platform, status, error from postroom.posts where id = ${id}`; assert.equal(row.status, 'published', `${row.platform}: ${row.error}`); }
+  // "Post now" pressed in the app is the yes; the same from Claude is not
+  const now1 = await posts.createPosts({ mode: 'now', media_ids: ['00000000-0000-0000-0000-0000000000f1'], caption: 'Now from app', targets: [{ account: 'instagram:brand.one' }] });
+  assert.equal((await posts.getPost(now1.posts[0].id)).needs_ok, false);
+  const now2 = await posts.createPosts({ mode: 'now', media_ids: ['00000000-0000-0000-0000-0000000000f1'], caption: 'Now from Claude', targets: [{ account: 'instagram:brand.one' }] }, { createdBy: 'claude' });
+  assert.equal((await posts.getPost(now2.posts[0].id)).needs_ok, true);
+  await sql`update postroom.posts set status = 'cancelled' where id in (${now1.posts[0].id}, ${now2.posts[0].id})`;
 });

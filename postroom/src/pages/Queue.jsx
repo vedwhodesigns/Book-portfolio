@@ -23,7 +23,7 @@ export function PostRow({ p, onOpen }) {
         {p.status === 'processing' && p.progress != null && p.progress < 1 && <div class="progress" style={{ marginTop: 4, maxWidth: 200 }}><div style={{ width: `${Math.round(p.progress * 100)}%` }} /></div>}
       </div>
       {p.status === 'published' && p.metrics?.views != null && <div class="small num hide-sm" style={{ textAlign: 'right' }}><b>{fmtNum(p.metrics.views)}</b><div class="tiny faint">views</div></div>}
-      <StatusPill status={p.status} post={p} />
+      {p.needs_ok ? <span class="pill warn"><span class="dot" />Needs your OK</span> : <StatusPill status={p.status} post={p} />}
     </div>
   );
 }

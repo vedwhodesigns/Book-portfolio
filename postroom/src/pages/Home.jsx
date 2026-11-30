@@ -29,7 +29,7 @@ function groupUpcoming(list) {
   const byKey = new Map();
   for (const p of list) {
     const k = p.group_id || p.id;
-    if (byKey.has(k)) { byKey.get(k).platforms.push(p.platform); byKey.get(k).accounts.push(p.username); continue; }
+    if (byKey.has(k)) { const g = byKey.get(k); g.platforms.push(p.platform); g.accounts.push(p.username); g.needs_ok = g.needs_ok || p.needs_ok; continue; }
     const row = { ...p, platforms: [p.platform], accounts: [p.username] };
     byKey.set(k, row);
     out.push(row);
@@ -45,6 +45,7 @@ export default function Home() {
   const n = d.needs;
   const todo = [
     n.comments > 0 && { href: '#/comments', icon: 'inbox', tone: 'info', text: `${n.comments} comment repl${n.comments === 1 ? 'y' : 'ies'} to review` },
+    n.needs_ok > 0 && { href: '#/queue', icon: 'alert', tone: 'warn', text: `${n.needs_ok} scheduled post${n.needs_ok === 1 ? ' needs' : 's need'} your OK to go out` },
     n.failed > 0 && { href: '#/queue?tab=failed', icon: 'alert', tone: 'bad', text: `${n.failed} post${n.failed === 1 ? '' : 's'} failed` },
     n.reconnect > 0 && { href: '#/accounts', icon: 'alert', tone: 'bad', text: `${n.reconnect} account${n.reconnect === 1 ? ' needs' : 's need'} reconnecting` },
     n.approvals > 0 && { href: '#/plans', icon: 'sparkle', tone: 'info', text: `${n.approvals} plan${n.approvals === 1 ? '' : 's'} from Claude to approve` },
@@ -112,7 +113,7 @@ export default function Home() {
                 <button key={p.id} class="h-item" onClick={() => openPost(p.id)}>
                   <Thumb src={p.thumb} />
                   <span class="grow" style={{ minWidth: 0 }}>
-                    <span class="row" style={{ gap: 6 }}><b>{fmtTime(p.scheduled_at)}</b>{p.status === 'processing' && <span class="pill info">Posting…</span>}</span>
+                    <span class="row" style={{ gap: 6 }}><b>{fmtTime(p.scheduled_at)}</b>{p.status === 'processing' && <span class="pill info">Posting…</span>}{p.needs_ok && <span class="pill warn">Needs your OK</span>}</span>
                     <span class="ellipsis small">{p.title || '(no caption)'}</span>
                     <span class="tiny faint ellipsis">{p.brand || `@${p.username}`}</span>
                   </span>

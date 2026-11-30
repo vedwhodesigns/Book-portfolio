@@ -24,11 +24,12 @@ export async function tick({ budgetMs = TICK_BUDGET_MS, publishOnly = false } = 
   const sql = db();
 
   await failMissed();
+  await nudgeUnapproved().catch((e) => console.error('approval nudge failed', e.message));
 
   const claimed = await sql`update postroom.posts set locked_until = now() + interval '5 minutes'
     where id in (
       select id from postroom.posts
-      where ((status = 'scheduled' and scheduled_at <= now()) or status = 'processing')
+      where ((status = 'scheduled' and scheduled_at <= now() and approved_at is not null) or status = 'processing')
         and (next_attempt_at is null or next_attempt_at <= now())
         and (locked_until is null or locked_until < now())
       order by scheduled_at
@@ -64,9 +65,25 @@ export async function tick({ budgetMs = TICK_BUDGET_MS, publishOnly = false } = 
   return { claimed: claimed.length, results, maintenance, ms: Date.now() - started };
 }
 
+/** A post coming up without the user's final yes: tell them once, about an hour before (it won't go out without it). */
+async function nudgeUnapproved() {
+  const rows = await db()`update postroom.posts p set approve_nudged_at = now()
+    from postroom.accounts a
+    where a.id = p.account_id and p.status = 'scheduled' and p.approved_at is null and p.approve_nudged_at is null
+      and p.scheduled_at < now() + interval '65 minutes'
+    returning p.id, p.scheduled_at, p.kind, a.username,
+      coalesce(nullif(p.title, ''), split_part(p.caption, E'\n', 1)) as title`;
+  for (const r of rows) {
+    const at = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' }).format(new Date(r.scheduled_at));
+    await notify({ kind: 'reminder', postId: r.id, url: '/#/queue', title: `Needs your OK: ${KIND_LABEL[r.kind] || r.kind} at ${at} on @${r.username}`,
+      body: `${(r.title || '').slice(0, 80)}. It won't post until you open it and tap Approve.` });
+  }
+}
+
 async function failMissed() {
   const missed = await db()`update postroom.posts set status = 'failed',
-      error = ${`Missed its slot by more than ${MISSED_SLOT_HOURS}h (was the publisher down?). Retry to post now.`}, updated_at = now()
+      error = case when approved_at is null then ${`Not posted: it never got your OK. Retry to post it now.`}
+        else ${`Missed its slot by more than ${MISSED_SLOT_HOURS}h (was the publisher down?). Retry to post now.`} end, updated_at = now()
     where status = 'scheduled' and scheduled_at < now() - make_interval(hours => ${MISSED_SLOT_HOURS})
     returning id, account_id`;
   for (const p of missed) await logEvent({ postId: p.id, accountId: p.account_id, level: 'error', message: 'Missed its slot' });

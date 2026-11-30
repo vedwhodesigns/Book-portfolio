@@ -48,6 +48,7 @@ export default function PostDrawer({ id, onClose }) {
       }
       foot={
         <>
+          {p.needs_ok && <button class="btn primary" disabled={busy} onClick={() => act(() => api(`posts/${id}/approve`, { method: 'POST', body: {} }), p.group_id ? 'Approved on every platform: it will post on time' : 'Approved: it will post on time')}><Icon name="check" size={16} /> Approve{p.group_id ? ' all' : ''} to post</button>}
           {p.status === 'failed' && <button class="btn primary" disabled={busy} onClick={() => act(() => api(`posts/${id}/retry`, { method: 'POST' }).then(() => api('run', { method: 'POST' }).catch(() => {})), 'Retrying…')}><Icon name="refresh" size={16} /> Retry now</button>}
           {p.status === 'draft' && <button class="btn primary" disabled={busy} onClick={() => act(() => api(`posts/${id}/schedule`, { method: 'POST', body: {} }), p.group_id ? 'Scheduled on every platform' : 'Scheduled')}><Icon name="clock" size={16} /> Schedule{p.group_id ? ' all' : ''}</button>}
           {editable && !edit && <button class="btn" onClick={() => setEdit({ caption: p.caption, title: p.title || '', at: wallTime(p.scheduled_at) })}>Edit</button>}
@@ -71,6 +72,7 @@ export default function PostDrawer({ id, onClose }) {
         {p.status === 'processing' && p.progress != null && p.progress < 1 && (
           <div><div class="progress"><div style={{ width: `${Math.round(p.progress * 100)}%` }} /></div><span class="tiny faint">Uploading {Math.round(p.progress * 100)}%</span></div>
         )}
+        {p.needs_ok && <div class="notice warn"><Icon name="alert" size={16} /><span>This won't post until you tap <b>Approve</b>. Any later change (time, caption, video) needs your OK again.</span></div>}
         {p.error && <div class={`notice ${p.status === 'failed' ? 'bad' : 'warn'}`}><Icon name="alert" size={16} /><span>{p.error}{p.status !== 'failed' && ' (retrying automatically)'}</span></div>}
         {p.note && <div class="notice info"><Icon name="inbox" size={16} /><span>{p.note}</span></div>}
         {p.inbox && p.caption && (

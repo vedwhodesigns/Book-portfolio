@@ -41,7 +41,7 @@ const postInput = {
   targets: { type: 'array', items: target, description: 'One entry per account to post to (cross-posting).' },
 };
 
-const TOOLS = [
+export const TOOLS = [
   { name: 'list_accounts', description: 'List connected Instagram, YouTube and TikTok accounts with status, counts, brand kit (tone, audience, sign-off, hashtag sets, dos/don\'ts, defaults) and posting slots. Always follow an account\'s brand kit when writing its captions.', inputSchema: { type: 'object', properties: { platform: { type: 'string', enum: ['instagram', 'youtube', 'tiktok'] } } } },
   {
     name: 'update_brand_kit',
@@ -86,7 +86,7 @@ const TOOLS = [
   },
   {
     name: 'schedule_post',
-    description: 'Schedule a DRAFT post so it publishes automatically. By default every draft in the same cross-post (e.g. its Instagram and YouTube versions) is scheduled together. Use this instead of re-creating a post. To only change the time of an already-scheduled post, use update_post.',
+    description: 'Schedule a DRAFT post. It still only publishes once the user taps Approve in Postroom (their final yes; Claude cannot approve). Tell the user to approve it. By default every draft in the same cross-post (e.g. its Instagram and YouTube versions) is scheduled together. Use this instead of re-creating a post. To only change the time of an already-scheduled post, use update_post.',
     inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Any one post id of the draft' }, scheduled_at: { type: 'string', description: 'Optional new time (ISO with offset, wall-clock "YYYY-MM-DDTHH:mm" in the app time zone, or "next_slot"); omit to keep the draft\'s time.' }, group: { type: 'boolean', description: 'Also schedule the other drafts of the same cross-post (default true).' } }, required: ['id'] },
   },
   { name: 'archive_post', description: 'Archive a published YouTube video (it becomes Private; undo: true makes it Public again). Instagram does not let apps archive posts: tell the user to archive those in the Instagram app (post → ⋯ → Archive). Only do this when the user asks.', inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Postroom post id' }, undo: { type: 'boolean' } }, required: ['id'] } },
@@ -345,7 +345,7 @@ async function handleOne(msg) {
       protocolVersion: params?.protocolVersion || PROTOCOL,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: 'postroom', version: '2.0.0' },
-      instructions: `Postroom schedules posts to the user's Instagram, YouTube and TikTok accounts. Times are in ${TZ()} unless an offset is given. Always call check_posts before create_plan, and never invent facts in captions. Use the research_* tools to study competitors and niches; when drafting posts inspired by research, make original content — borrow structure and hooks, never copy someone else's words or media.`,
+      instructions: `Postroom schedules posts to the user's Instagram, YouTube and TikTok accounts. Times are in ${TZ()} unless an offset is given. Always call check_posts before create_plan, and never invent facts in captions. Nothing publishes without the user's final yes: scheduled posts wait for the user to tap Approve in Postroom, and any edit (time, caption, media) needs their OK again. You cannot approve posts. Use the research_* tools to study competitors and niches; when drafting posts inspired by research, make original content — borrow structure and hooks, never copy someone else's words or media.`,
     });
   }
   if (method === 'ping') return reply({});
