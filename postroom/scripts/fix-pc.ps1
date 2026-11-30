@@ -2,40 +2,40 @@
 #   irm https://raw.githubusercontent.com/vedwhodesigns/Book-portfolio/<commit>/postroom/scripts/fix-pc.ps1 | iex
 $ProgressPreference = 'SilentlyContinue'
 $Dir = Join-Path $env:USERPROFILE 'postroom-server'
-function H($m) { Write-Host "`n== $m" -ForegroundColor Cyan }
+function Section($m) { Write-Host "`n== $m" -ForegroundColor Cyan }
 
-H 'Tasks'
+Section 'Tasks'
 foreach ($n in 'Postroom server', 'Postroom updater', 'Postroom tunnel') {
   $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
   if (-not $t) { Write-Host "$n : (none)"; continue }
   $i = Get-ScheduledTaskInfo -TaskName $n
   Write-Host ("{0} : state={1} logon={2} last={3} result={4} run={5}" -f $n, $t.State, $t.Principal.LogonType, $i.LastRunTime, $i.LastTaskResult, ($t.Actions[0].Execute + ' ' + $t.Actions[0].Arguments).Substring(0, [Math]::Min(70, ($t.Actions[0].Execute + ' ' + $t.Actions[0].Arguments).Length)))
 }
-H 'Postroom processes'
+Section 'Postroom processes'
 $procs = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'serve\.mjs|run-server\.ps1|update\.ps1' }
 $procs | ForEach-Object { Write-Host ("pid {0} session {1} started {2}: {3}" -f $_.ProcessId, $_.SessionId, $_.CreationDate, ($_.CommandLine -replace '.*\\', '').Substring(0, [Math]::Min(60, ($_.CommandLine -replace '.*\\', '').Length))) }
-H 'Port 3000'
+Section 'Port 3000'
 Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "listening: pid $($_.OwningProcess)" }
-H 'server.log (last 25 lines)'
+Section 'server.log (last 25 lines)'
 Get-Content (Join-Path $Dir 'logs\server.log') -Tail 25 -ErrorAction SilentlyContinue
-H 'update.log (last 8 lines)'
+Section 'update.log (last 8 lines)'
 Get-Content (Join-Path $Dir 'logs\update.log') -Tail 8 -ErrorAction SilentlyContinue
 
-H 'Resetting Postroom to the known-good set-up and installing the latest version'
+Section 'Resetting Postroom to the known-good set-up and installing the latest version'
 # remove the start-with-Windows experiment and anything half-set-up, stop every copy, then run the normal installer,
 # which registers the tasks fresh, starts exactly one copy and records the version (so the updater leaves it alone)
 foreach ($n in 'Postroom server', 'Postroom updater') {
   Stop-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
   Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue
 }
-Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1|update\.ps1' -and $_.ProcessId -ne $PID } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1|update\.ps1' -and $_.ProcessId -ne $PID } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate -ErrorAction SilentlyContinue | Out-Null }
 Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
 Remove-Item Env:POSTROOM_AUTO -ErrorAction SilentlyContinue
 $sha = (Invoke-RestMethod -UseBasicParsing 'https://api.github.com/repos/vedwhodesigns/Book-portfolio/commits/claude/funny-newton-oa89cj' -Headers @{ 'User-Agent' = 'postroom-fix' }).sha
 $installer = Invoke-RestMethod -UseBasicParsing "https://raw.githubusercontent.com/vedwhodesigns/Book-portfolio/$sha/postroom/scripts/host-pc.ps1"
 & ([ScriptBlock]::Create($installer))
 
-H 'Check'
+Section 'Check'
 $count = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs' }).Count
 $up = $false
 try { $up = (Invoke-WebRequest -UseBasicParsing 'http://localhost:3000/api/health' -TimeoutSec 10).StatusCode -eq 200 } catch { }

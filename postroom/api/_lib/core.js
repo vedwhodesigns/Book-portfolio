@@ -43,6 +43,13 @@ export function parseDbUrl(url) {
   return { host: m[3], port: Number(m[4] || 5432), database: m[5] || 'postgres', username: decodeURIComponent(m[1]), password };
 }
 
+/** Drop every database connection and start fresh ones on the next query (used when the network stalled them). */
+export function resetDb() {
+  const old = _sql;
+  _sql = null;
+  if (old) old.end({ timeout: 2 }).catch(() => {});
+}
+
 export function db() {
   if (!_sql) {
     const common = {

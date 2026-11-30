@@ -8,6 +8,9 @@ $Dir = Join-Path $env:USERPROFILE 'postroom-server'
 $log = Join-Path $Dir 'logs\update.log'
 $verFile = Join-Path $Dir '.version'
 function Log($m) { "$(Get-Date -Format s) $m" | Add-Content $log }
+# only one updater at a time
+$__mx = New-Object System.Threading.Mutex($false, 'Global\PostroomUpdater')
+try { if (-not $__mx.WaitOne(0)) { return } } catch [System.Threading.AbandonedMutexException] { }
 
 try {
   # keep-alive: if Postroom isn't running (a crash, a failed update, a stopped task), start it again
@@ -50,7 +53,7 @@ try {
       Set-Content $verFile $latest
       # restart through the task (not by killing node and hoping): exactly one copy comes back
       Stop-ScheduledTask -TaskName 'Postroom server' -ErrorAction SilentlyContinue
-      Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+      Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate -ErrorAction SilentlyContinue | Out-Null }
       Start-Sleep -Seconds 1
       Start-ScheduledTask -TaskName 'Postroom server'
       $up = $false
@@ -73,7 +76,7 @@ try {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
   }
 } catch {
-  Log "update failed: $($_.Exception.Message)"
+  Log "update failed: $(($_ | Out-String).Trim() -replace '\s+', ' ')"
 } finally {
   $running = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1' }
   if (-not $running) { Log 'Postroom not running after the update check; starting it'; Start-ScheduledTask -TaskName 'Postroom server' -ErrorAction SilentlyContinue }

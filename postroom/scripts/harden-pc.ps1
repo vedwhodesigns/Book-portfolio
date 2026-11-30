@@ -27,7 +27,7 @@ $uAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfi
 $uSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -StartWhenAvailable -MultipleInstances IgnoreNew
 $uTriggers = @((New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 15)), (New-ScheduledTaskTrigger -AtStartup))
 # replace the old tasks; stop the running copy so the new task owns it
-Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate -ErrorAction SilentlyContinue | Out-Null }
 Register-ScheduledTask -TaskName 'Postroom server' -Action $sAction -Trigger $sTriggers -Settings $sSettings -Principal $principal -Force | Out-Null
 Register-ScheduledTask -TaskName 'Postroom updater' -Action $uAction -Trigger $uTriggers -Settings $uSettings -Principal $principal -Force | Out-Null
 Start-ScheduledTask -TaskName 'Postroom server'
@@ -70,7 +70,7 @@ else {
   # Never leave Postroom off: go back to the set-up that worked (starts when you log in) and show why the new one didn't.
   $info = Get-ScheduledTaskInfo -TaskName 'Postroom server' -ErrorAction SilentlyContinue
   Warn "The start-with-Windows set-up did not start Postroom (task result $($info.LastTaskResult)). Going back to start-at-login."
-  Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+  Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate -ErrorAction SilentlyContinue | Out-Null }
   $iAction = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$server`""
   $iUpd = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$upd`""
   Register-ScheduledTask -TaskName 'Postroom server' -Action $iAction -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME) -Settings $sSettings -User $me -Force | Out-Null

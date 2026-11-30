@@ -30,7 +30,7 @@ if ($LASTEXITCODE -ne 0) { throw 'ngrok did not accept the token. Copy it again 
 Write-Host 'OK  ngrok token saved' -ForegroundColor Green
 
 # 3. restart and check
-Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|ngrok(\.exe)?"? http|run-(server|tunnel)\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|ngrok(\.exe)?"? http|run-(server|tunnel)\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate -ErrorAction SilentlyContinue | Out-Null }
 Start-ScheduledTask -TaskName 'Postroom server'
 Start-ScheduledTask -TaskName 'Postroom tunnel'
 $domain = ((Get-Content $envFile -Raw) -replace '(?s).*POSTROOM_PUBLIC_URL="?https://([^"\r\n]+).*', '$1')

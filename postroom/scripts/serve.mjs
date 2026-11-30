@@ -35,7 +35,7 @@ const { default: handler } = await import('../api/router.js');
 const core = await import('../api/_lib/core.js');
 // load the settings saved in the database (encryption key, secrets) before anything runs; retry until the DB answers
 for (let i = 0; ; i++) {
-  try { await core.loadSettings({ force: true }); if (env.ENCRYPTION_KEY) break; } catch { /* retry */ }
+  try { await core.loadSettings({ force: true }); if (env.ENCRYPTION_KEY) break; } catch { core.resetDb(); /* fresh connections, retry */ }
   if (i === 0) console.log(`${new Date().toISOString()} waiting for the database / settings…`);
   await new Promise((r) => setTimeout(r, 5000));
 }
@@ -158,17 +158,21 @@ async function runLab() {
     labbing = false;
   }
 }
-// ---- watchdog: if the database stops answering (a connection dropped by the router or the pooler), restart cleanly.
-// The background task starts Postroom again within seconds, with fresh connections.
+// ---- watchdog: a home connection can silently stall database connections (queries then hang until the database's
+// 2-minute limit). When the database stops answering, open fresh connections right away; only if that keeps failing
+// for 5 minutes, restart Postroom (the background task starts it again within seconds).
 let dbFails = 0;
 async function watchdog() {
   const ok = await Promise.race([
     core.db()`select 1`.then(() => true, () => false),
-    new Promise((r) => setTimeout(() => r(false), 20000)),
+    new Promise((r) => setTimeout(() => r(false), 15000)),
   ]);
-  dbFails = ok ? 0 : dbFails + 1;
-  if (dbFails >= 2) {
-    console.error(`${new Date().toISOString()} database not answering; restarting Postroom`);
+  if (ok) { dbFails = 0; return; }
+  dbFails++;
+  console.error(`${new Date().toISOString()} database not answering (${dbFails}); reconnecting`);
+  core.resetDb();
+  if (dbFails >= 5) {
+    console.error(`${new Date().toISOString()} database still not answering; restarting Postroom`);
     process.exit(3);
   }
 }

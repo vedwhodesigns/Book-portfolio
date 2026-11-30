@@ -36,7 +36,7 @@ $lines = Get-Content $envFile | Where-Object { $_ -notmatch '^(POSTROOM_PUBLIC_U
 $lines + "POSTROOM_PUBLIC_URL=`"https://$host_`"" + 'POSTROOM_TUNNEL="tailscale"' | Set-Content -Encoding UTF8 $envFile
 Stop-ScheduledTask -TaskName 'Postroom tunnel' -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName 'Postroom tunnel' -Confirm:$false -ErrorAction SilentlyContinue
-Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'ngrok(\.exe)?"? http|run-tunnel\.ps1|scripts[\\/]serve\.mjs|run-server\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'ngrok(\.exe)?"? http|run-tunnel\.ps1|scripts[\\/]serve\.mjs|run-server\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate -ErrorAction SilentlyContinue | Out-Null }
 Start-ScheduledTask -TaskName 'Postroom server'
 $conf = Join-Path $env:USERPROFILE '.postroom.json'
 if (Test-Path $conf) { $c = Get-Content $conf -Raw | ConvertFrom-Json; $c | Add-Member -NotePropertyName url -NotePropertyValue "https://$host_" -Force; $c | ConvertTo-Json | Set-Content -Encoding UTF8 $conf }
