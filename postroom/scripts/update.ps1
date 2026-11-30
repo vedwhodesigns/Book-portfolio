@@ -45,14 +45,20 @@ try {
       Get-ChildItem $new -Force | Where-Object { $_.Name -notin @('.env.production', '.data', 'logs', 'node_modules', 'bin') } | ForEach-Object {
         Copy-Item $_.FullName -Destination $Dir -Recurse -Force
       }
-      # stop just the server; its background task starts it again within 5 seconds
-      Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+      # The new version is in place: record it now, so a slow restart can never make the next run install (and restart)
+      # the same version again.
+      Set-Content $verFile $latest
+      # restart through the task (not by killing node and hoping): exactly one copy comes back
+      Stop-ScheduledTask -TaskName 'Postroom server' -ErrorAction SilentlyContinue
+      Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+      Start-Sleep -Seconds 1
+      Start-ScheduledTask -TaskName 'Postroom server'
       $up = $false
       for ($i = 0; $i -lt 45 -and -not $up; $i++) {
         Start-Sleep -Seconds 2
         try { $up = (Invoke-WebRequest -UseBasicParsing 'http://localhost:3000/api/health' -TimeoutSec 5).StatusCode -eq 200 } catch { }
       }
-      if ($up) { Set-Content $verFile $latest; Log 'updated OK (quick restart)' } else { Log 'updated, but Postroom has not answered yet' }
+      Log ($(if ($up) { 'updated OK (quick restart)' } else { 'updated; Postroom not answering yet (the keep-alive will check again)' }))
       try { Copy-Item (Join-Path $Dir 'public\postroom.mjs') (Join-Path $env:USERPROFILE 'postroom\postroom.mjs') -Force } catch { }
     } else {
       # new packages: the full installer (Postroom is down for a few minutes while they install)

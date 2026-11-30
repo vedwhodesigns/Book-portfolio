@@ -21,17 +21,24 @@ Get-Content (Join-Path $Dir 'logs\server.log') -Tail 25 -ErrorAction SilentlyCon
 H 'update.log (last 8 lines)'
 Get-Content (Join-Path $Dir 'logs\update.log') -Tail 8 -ErrorAction SilentlyContinue
 
-H 'Restarting cleanly'
-foreach ($n in 'Postroom server') { Stop-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue }
-Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
-Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
-Start-Sleep -Seconds 2
-Start-ScheduledTask -TaskName 'Postroom server'
-$up = $false
-for ($i = 0; $i -lt 40 -and -not $up; $i++) {
-  Start-Sleep -Seconds 2
-  try { $up = (Invoke-WebRequest -UseBasicParsing 'http://localhost:3000/api/health' -TimeoutSec 5).StatusCode -eq 200 } catch { }
+H 'Resetting Postroom to the known-good set-up and installing the latest version'
+# remove the start-with-Windows experiment and anything half-set-up, stop every copy, then run the normal installer,
+# which registers the tasks fresh, starts exactly one copy and records the version (so the updater leaves it alone)
+foreach ($n in 'Postroom server', 'Postroom updater') {
+  Stop-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
+  Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue
 }
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1|update\.ps1' -and $_.ProcessId -ne $PID } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+Remove-Item Env:POSTROOM_AUTO -ErrorAction SilentlyContinue
+$sha = (Invoke-RestMethod -UseBasicParsing 'https://api.github.com/repos/vedwhodesigns/Book-portfolio/commits/claude/funny-newton-oa89cj' -Headers @{ 'User-Agent' = 'postroom-fix' }).sha
+$installer = Invoke-RestMethod -UseBasicParsing "https://raw.githubusercontent.com/vedwhodesigns/Book-portfolio/$sha/postroom/scripts/host-pc.ps1"
+& ([ScriptBlock]::Create($installer))
+
+H 'Check'
 $count = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs' }).Count
-if ($up) { Write-Host "`nOK  Postroom is running ($count copy)" -ForegroundColor Green } else { Write-Host "`n!!  Not answering yet. Send Claude a screenshot of this whole window." -ForegroundColor Yellow; Get-Content (Join-Path $Dir 'logs\server.log') -Tail 10 -ErrorAction SilentlyContinue }
-Write-Host 'Send Claude a screenshot of this window (scroll up if needed).' -ForegroundColor White
+$up = $false
+try { $up = (Invoke-WebRequest -UseBasicParsing 'http://localhost:3000/api/health' -TimeoutSec 10).StatusCode -eq 200 } catch { }
+if ($up -and $count -eq 1) { Write-Host "OK  Postroom is running (exactly one copy)" -ForegroundColor Green }
+else { Write-Host "!!  answering=$up copies=$count. Send Claude a screenshot of this whole window." -ForegroundColor Yellow; Get-Content (Join-Path $Dir 'logs\server.log') -Tail 10 -ErrorAction SilentlyContinue }
+Write-Host 'Send Claude a screenshot of this window (scroll up to include the Tasks / log sections).' -ForegroundColor White
