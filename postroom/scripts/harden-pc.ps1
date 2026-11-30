@@ -19,10 +19,11 @@ $me = "$env:USERDOMAIN\$env:USERNAME"
 $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType S4U -RunLevel Limited
 $server = Join-Path $Dir 'run-server.ps1'
 $upd = Join-Path $Dir 'scripts\update.ps1'
-$sAction = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$server`""
+# no conhost here: a task that runs without a login has no desktop, so PowerShell is started directly (never visible)
+$sAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$server`"" -WorkingDirectory $Dir
 $sSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable -MultipleInstances IgnoreNew
 $sTriggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME))
-$uAction = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$upd`""
+$uAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$upd`"" -WorkingDirectory $Dir
 $uSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -StartWhenAvailable -MultipleInstances IgnoreNew
 $uTriggers = @((New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 15)), (New-ScheduledTaskTrigger -AtStartup))
 # replace the old tasks; stop the running copy so the new task owns it
@@ -64,7 +65,26 @@ for ($i = 0; $i -lt 30 -and -not $up; $i++) {
   Start-Sleep -Seconds 2
   try { $up = (Invoke-WebRequest -UseBasicParsing 'http://localhost:3000/api/health' -TimeoutSec 5).StatusCode -eq 200 } catch { }
 }
-if ($up) { Ok 'Postroom is running' } else { Warn "Postroom has not answered yet; give it a minute. Log: $Dir\logs\server.log" }
+if ($up) { Ok 'Postroom is running (starts with Windows, no login needed)' }
+else {
+  # Never leave Postroom off: go back to the set-up that worked (starts when you log in) and show why the new one didn't.
+  $info = Get-ScheduledTaskInfo -TaskName 'Postroom server' -ErrorAction SilentlyContinue
+  Warn "The start-with-Windows set-up did not start Postroom (task result $($info.LastTaskResult)). Going back to start-at-login."
+  Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+  $iAction = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$server`""
+  $iUpd = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$upd`""
+  Register-ScheduledTask -TaskName 'Postroom server' -Action $iAction -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME) -Settings $sSettings -User $me -Force | Out-Null
+  Register-ScheduledTask -TaskName 'Postroom updater' -Action $iUpd -Trigger @((New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 15)), (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME)) -Settings $uSettings -User $me -Force | Out-Null
+  Start-ScheduledTask -TaskName 'Postroom server'
+  $up = $false
+  for ($i = 0; $i -lt 30 -and -not $up; $i++) {
+    Start-Sleep -Seconds 2
+    try { $up = (Invoke-WebRequest -UseBasicParsing 'http://localhost:3000/api/health' -TimeoutSec 5).StatusCode -eq 200 } catch { }
+  }
+  if ($up) { Ok 'Postroom is running again (starts when you log in). Send Claude a screenshot of this window.' }
+  else { Warn "Still not answering. Send Claude a screenshot, and the last lines of $Dir\logs\server.log" }
+  Get-Content (Join-Path $Dir 'logs\server.log') -Tail 8 -ErrorAction SilentlyContinue
+}
 Write-Host ''
 Write-Host 'Done. One more thing only you can do: in the PC''s BIOS/UEFI, set "Restore on AC power loss" to "Power On"' -ForegroundColor White
 Write-Host 'so the PC switches itself back on after a power cut. You can close this window.' -ForegroundColor Green
