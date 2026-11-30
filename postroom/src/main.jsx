@@ -1,4 +1,4 @@
-import { render } from 'preact';
+import { render, Component } from 'preact';
 import { useEffect, useState, useCallback, useMemo } from 'preact/hooks';
 import './styles.css';
 import { api, setTz } from './api.js';
@@ -228,4 +228,29 @@ function App() {
   );
 }
 
-render(<App />, document.getElementById('app'));
+// If anything on a screen crashes, show what happened and a way out instead of a blank page. The remembered screens
+// on this device are cleared first, because stale remembered data is the most likely cause.
+class Guard extends Component {
+  state = { error: null };
+  componentDidCatch(error) {
+    console.error(error);
+    clearScreenCache();
+    try { localStorage.removeItem('prc:boot'); } catch { /* private mode */ }
+    this.setState({ error });
+  }
+  render() {
+    const e = this.state.error;
+    if (!e) return this.props.children;
+    return (
+      <div class="login"><div class="card pad col" style={{ gap: 10, maxWidth: 420 }}>
+        <h2 style={{ margin: 0 }}>Postroom hit a snag</h2>
+        <span class="small muted">This screen crashed. Reloading usually fixes it. If it keeps happening, send Claude this:</span>
+        <code class="small" style={{ wordBreak: 'break-word' }}>{location.hash || '#/'} · {String(e.message || e).slice(0, 200)}</code>
+        <button class="btn primary" onClick={() => location.reload()}>Reload</button>
+      </div></div>
+    );
+  }
+}
+render(<Guard><App /></Guard>, document.getElementById('app'));
+window.__postroomStarted = true;
+try { sessionStorage.removeItem('pr-reloads'); } catch { /* private mode */ }

@@ -17,5 +17,19 @@
 <body>
   <div id="app"></div>
   <script type="module" src="/app.js"></script>
+  <script>
+    // If the app's code didn't load (the PC was restarting, or the connection dropped), try again by itself instead of
+    // leaving a blank page; after a few tries, say so and offer a button.
+    setTimeout(function () {
+      if (window.__postroomStarted) return;
+      var n = 0; try { n = Number(sessionStorage.getItem('pr-reloads') || 0); } catch (e) {}
+      if (n < 3) { try { sessionStorage.setItem('pr-reloads', String(n + 1)); } catch (e) {} location.reload(); return; }
+      try { sessionStorage.removeItem('pr-reloads'); } catch (e) {}
+      document.getElementById('app').innerHTML = '<div style="font:15px system-ui,sans-serif;padding:48px 20px;text-align:center;color:#aaa">' +
+        '<p style="font-size:18px;color:#eee;margin:0 0 8px">Postroom isn\'t answering</p>' +
+        '<p style="margin:0 0 18px">The PC that runs it may be restarting or offline. Scheduled posts are still covered by the cloud backup.</p>' +
+        '<button onclick="location.reload()" style="font:inherit;padding:10px 18px;border-radius:10px;border:0;background:#6d5efc;color:#fff">Try again</button></div>';
+    }, 15000);
+  </script>
 </body>
 </html>
