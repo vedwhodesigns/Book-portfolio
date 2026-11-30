@@ -24,12 +24,48 @@ try {
   if ($current -eq $latest) { return }
 
   Log "updating $current -> $latest"
-  $env:POSTROOM_AUTO = '1'   # the installer must never wait for typing when run from here
-  $script = Invoke-RestMethod -UseBasicParsing "https://raw.githubusercontent.com/vedwhodesigns/Book-portfolio/$latest/postroom/scripts/host-pc.ps1"
-  $out = & ([ScriptBlock]::Create($script)) *>&1 | Out-String
-  Add-Content $log $out
-  if ($out -match 'Postroom is live') { Set-Content $verFile $latest; Log 'updated OK' }
-  else { Log 'update finished but Postroom did not answer yet; will retry' }
+  $tmp = Join-Path $Dir ('.download-' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+  try {
+    $zip = Join-Path $tmp 'src.zip'
+    Invoke-WebRequest -UseBasicParsing "https://codeload.github.com/vedwhodesigns/Book-portfolio/zip/$latest" -OutFile $zip
+    Expand-Archive -Path $zip -DestinationPath $tmp -Force
+    $src = Get-ChildItem $tmp -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'postroom\package.json') } | Select-Object -First 1
+    if (-not $src) { throw 'download looked wrong' }
+    $new = Join-Path $src.FullName 'postroom'
+    $samePackages = (Get-FileHash (Join-Path $new 'package.json')).Hash -eq (Get-FileHash (Join-Path $Dir 'package.json')).Hash
+    if ($samePackages) {
+      # Quick update (the usual case): build the new version next to the running one, then swap and restart only the
+      # server. Postroom is down for about 10 seconds instead of minutes. If the build fails, nothing changes.
+      Push-Location $new
+      $buildOut = node build.mjs 2>&1 | Out-String
+      $built = $LASTEXITCODE -eq 0
+      Pop-Location
+      if (-not $built) { Add-Content $log $buildOut; throw 'build failed; the running version was kept' }
+      Get-ChildItem $new -Force | Where-Object { $_.Name -notin @('.env.production', '.data', 'logs', 'node_modules', 'bin') } | ForEach-Object {
+        Copy-Item $_.FullName -Destination $Dir -Recurse -Force
+      }
+      # stop just the server; its background task starts it again within 5 seconds
+      Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
+      $up = $false
+      for ($i = 0; $i -lt 45 -and -not $up; $i++) {
+        Start-Sleep -Seconds 2
+        try { $up = (Invoke-WebRequest -UseBasicParsing 'http://localhost:3000/api/health' -TimeoutSec 5).StatusCode -eq 200 } catch { }
+      }
+      if ($up) { Set-Content $verFile $latest; Log 'updated OK (quick restart)' } else { Log 'updated, but Postroom has not answered yet' }
+      try { Copy-Item (Join-Path $Dir 'public\postroom.mjs') (Join-Path $env:USERPROFILE 'postroom\postroom.mjs') -Force } catch { }
+    } else {
+      # new packages: the full installer (Postroom is down for a few minutes while they install)
+      $env:POSTROOM_AUTO = '1'   # the installer must never wait for typing when run from here
+      $script = Invoke-RestMethod -UseBasicParsing "https://raw.githubusercontent.com/vedwhodesigns/Book-portfolio/$latest/postroom/scripts/host-pc.ps1"
+      $out = & ([ScriptBlock]::Create($script)) *>&1 | Out-String
+      Add-Content $log $out
+      if ($out -match 'Postroom is live') { Set-Content $verFile $latest; Log 'updated OK (full install)' }
+      else { Log 'update finished but Postroom did not answer yet; will retry' }
+    }
+  } finally {
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  }
 } catch {
   Log "update failed: $($_.Exception.Message)"
 } finally {

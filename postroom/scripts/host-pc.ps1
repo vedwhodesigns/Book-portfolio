@@ -131,6 +131,9 @@ while (`$true) {
 $tasks = @(@{ Name = 'Postroom server'; File = $runServer })
 if (-not $UseTailscale) { $tasks += @{ Name = 'Postroom tunnel'; File = $runTunnel } }   # Tailscale Funnel runs inside Tailscale's own service
 foreach ($t in $tasks) {
+  # Already set up by harden-pc.ps1 to start with Windows (no login needed): keep that set-up as it is.
+  $prev = Get-ScheduledTask -TaskName $t.Name -ErrorAction SilentlyContinue
+  if ($prev -and $prev.Principal.LogonType -eq 'S4U') { continue }
   Stop-ScheduledTask -TaskName $t.Name -ErrorAction SilentlyContinue
   # conhost --headless: no window at all (Windows Terminal ignores -WindowStyle Hidden, and closing its window would stop Postroom)
   $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$($t.File)`""
@@ -141,7 +144,8 @@ foreach ($t in $tasks) {
 # auto-update + keep-alive every 15 minutes (installs new versions by itself, skips the posting windows, and starts
 # Postroom again if it isn't running). Not re-registered from inside an update: replacing a running task stops it.
 $upd = Join-Path $Dir 'scripts\update.ps1'
-if (-not $env:POSTROOM_AUTO) {
+$__prevUpd = Get-ScheduledTask -TaskName 'Postroom updater' -ErrorAction SilentlyContinue
+if (-not $env:POSTROOM_AUTO -and -not ($__prevUpd -and $__prevUpd.Principal.LogonType -eq 'S4U')) {
 $uAction = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$upd`""
 $uTriggers = @((New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(15) -RepetitionInterval (New-TimeSpan -Minutes 15)), (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME))
 $uSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -StartWhenAvailable -MultipleInstances IgnoreNew
