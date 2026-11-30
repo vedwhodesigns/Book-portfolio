@@ -291,17 +291,32 @@ export async function lookupInstagram({ username, limit = 50 }) {
   const [acc] = await db()`select * from postroom.accounts where platform = 'instagram' and status = 'active' order by (meta->>'login' = 'unified') desc nulls last, connected_at limit 1`;
   if (!acc) throw new HttpError(400, 'Connect an Instagram account first — lookups use its login.');
   const token = await accessToken(acc);
-  const n = Math.min(Number(limit) || 50, 100);
-  const fields = `business_discovery.username(${u}){username,name,biography,followers_count,media_count,profile_picture_url,media.limit(${n}){id,caption,media_type,media_product_type,like_count,comments_count,timestamp,permalink,thumbnail_url,media_url}}`;
+  // Instagram hands posts out a page at a time (newest first); follow the pages to reach older posts, up to 1,000.
+  const want = Math.min(Math.max(Number(limit) || 50, 1), 1000);
+  const page = Math.min(want, 50);
+  const MEDIA = 'id,caption,media_type,media_product_type,like_count,comments_count,timestamp,permalink,thumbnail_url,media_url';
   let bd;
-  try {
-    bd = (await igGet(acc.external_id, token, { fields }, acc)).business_discovery;
-  } catch (e) {
-    if (/not.*found|cannot be found|does not exist|Invalid user/i.test(e.message)) throw new HttpError(404, `@${u} isn't a public Instagram professional account (Instagram only shares Business and Creator accounts).`);
-    throw e;
+  const media = [];
+  let after = null;
+  for (let pageNo = 0; media.length < want && pageNo < 40; pageNo++) {
+    const sel = `media${after ? `.after(${after})` : ''}.limit(${page}){${MEDIA}}`;
+    const fields = `business_discovery.username(${u}){username,name,biography,followers_count,media_count,profile_picture_url,${sel}}`;
+    let got;
+    try {
+      got = (await igGet(acc.external_id, token, { fields }, acc)).business_discovery;
+    } catch (e) {
+      if (/not.*found|cannot be found|does not exist|Invalid user/i.test(e.message)) throw new HttpError(404, `@${u} isn't a public Instagram professional account (Instagram only shares Business and Creator accounts).`);
+      if (pageNo > 0) break; // keep what was read so far
+      throw e;
+    }
+    if (!got) break;
+    bd ||= got;
+    media.push(...(got.media?.data || []));
+    after = got.media?.paging?.cursors?.after || null;
+    if (!after || !got.media?.paging?.next) break;
   }
+  media.length = Math.min(media.length, want);
   if (!bd) throw new HttpError(404, `No data for @${u}.`);
-  const media = bd.media?.data || [];
   const project = await upsertProject({
     source: 'instagram-api',
     name: `@${bd.username}`,
