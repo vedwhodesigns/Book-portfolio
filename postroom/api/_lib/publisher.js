@@ -184,6 +184,8 @@ export async function handleError(post, e) {
 export async function housekeeping(deadline = Date.now() + 60000) {
   const out = {};
   out.tokens = await throttle('tokens', 3600, refreshTokens);
+  // posts made straight in Instagram / YouTube (not through Postroom) join the stats every hour
+  if (Date.now() < deadline - 30000) out.synced = await throttle('sync-posts', 3600, async () => (await import('./sync.js')).syncExternalPosts({ days: 14 })).catch((e) => ({ error: e.message }));
   // Instagram DMs every minute, comments every ~3 minutes (works while the Meta app is unpublished).
   out.inbox = await throttle('inbox-dms', 50, () => pollInbox({ dms: true, comments: false, deadline: deadline - 15000 }));
   if (Date.now() < deadline - 25000) out.comments = await throttle('inbox-comments', 170, () => pollInbox({ dms: false, comments: true, deadline: deadline - 15000 }));
@@ -226,7 +228,7 @@ export async function sendReminders() {
   const rows = await sql`select p.id, p.group_id, p.platform, p.kind, p.title, p.caption, p.scheduled_at, p.created_at, p.cover_media_id,
       p.reminded_day_at, p.reminded_soon_at, a.username,
       (select coalesce(c.url) from postroom.media c where c.id = p.cover_media_id and c.deleted_at is null) as cover_url,
-      (select coalesce(m.poster_url, case when m.kind = 'image' then m.url end) from postroom.media m where m.id = p.media_ids[1]) as thumb
+      coalesce((select coalesce(m.poster_url, case when m.kind = 'image' then m.url end) from postroom.media m where m.id = p.media_ids[1]), p.upload->>'thumb_url') as thumb
     from postroom.posts p join postroom.accounts a on a.id = p.account_id
     where p.status = 'scheduled' and p.scheduled_at > now() and p.scheduled_at <= now() + interval '24 hours'
       and (p.reminded_soon_at is null or p.reminded_day_at is null)

@@ -2,7 +2,7 @@
 // each brand's last 7 days, and what just went out with its live numbers.
 import { db } from './core.js';
 
-const thumbSql = (sql) => sql`coalesce((select c.url from postroom.media c where c.id = p.cover_media_id), m.poster_url, case when m.kind = 'image' then m.url end)`;
+const thumbSql = (sql) => sql`coalesce((select c.url from postroom.media c where c.id = p.cover_media_id), m.poster_url, case when m.kind = 'image' then m.url end, p.upload->>'thumb_url')`;
 
 export async function homeData() {
   const sql = db();

@@ -26,7 +26,7 @@ const firstLine = (s) => String(s || '').split('\n').map((x) => x.trim()).find(B
 export async function listHooks({ brand = null, account_id = null, days = 120 } = {}) {
   const rows = await db()`select p.id, p.platform, p.kind, p.title, p.caption, p.permalink, p.published_at, p.metrics, p.insights,
       a.username, a.brand->>'name' as brand, i.hook as idea_hook, i.title as idea_title, m.duration_s,
-      coalesce((select c.url from postroom.media c where c.id = p.cover_media_id), m.poster_url) as thumb
+      coalesce((select c.url from postroom.media c where c.id = p.cover_media_id), m.poster_url, p.upload->>'thumb_url') as thumb
     from postroom.posts p join postroom.accounts a on a.id = p.account_id
     left join postroom.plan_ideas i on i.id = p.idea_id
     left join postroom.media m on m.id = p.media_ids[1]

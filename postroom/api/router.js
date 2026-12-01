@@ -455,18 +455,20 @@ export default async function handler(req, res) {
 
     // analytics, AI, manual publish run
     if (p === 'analytics' && m === 'GET') return send(res, 200, await overview(query(req)));
+    if (p === 'posts/sync' && m === 'POST') return send(res, 200, await (await import('./_lib/sync.js')).syncExternalPosts({ days: Number((await body(req)).days) || 60 }));
     if (p === 'analytics/refresh' && m === 'POST') {
       // "Refresh now": pull the latest numbers from Instagram/YouTube immediately
       const b = await body(req);
       const ids = Array.isArray(b.post_ids) ? b.post_ids : b.post_id ? [b.post_id] : null;
       const { collectMetrics, collectFollowers } = await import('./_lib/publisher.js');
+      const synced = ids ? null : await (await import('./_lib/sync.js')).syncExternalPosts({ days: 60 }).catch((e) => ({ error: e.message }));
       const metrics = await collectMetrics({ force: true, postIds: ids, deadline: Date.now() + 200000 });
       const followers = ids ? null : await collectFollowers();
       const archive = ids ? null : await (await import('./_lib/posts.js')).syncInstagramArchive().catch((e) => ({ error: e.message }));
       const ins = await import('./_lib/insights.js');
       const deep = await ins.collectPostInsights({ postIds: ids, force: !ids, deadline: Date.now() + 120000 }).catch((e) => ({ error: e.message }));
       const accounts = ids ? null : await ins.collectAccountInsights({ kinds: ['daily', 'audience'] }).catch((e) => ({ error: e.message }));
-      return send(res, 200, { metrics, followers, archive, insights: deep, accounts });
+      return send(res, 200, { synced, metrics, followers, archive, insights: deep, accounts });
     }
     if (p === 'analytics/hooks' && m === 'GET') {
       const hk = await import('./_lib/hooks.js');

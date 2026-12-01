@@ -116,7 +116,7 @@ export async function weekData({ brand, start, end }) {
   const ids = accts.map((a) => a.id);
   const rows = await db()`select p.id, p.account_id, p.platform, p.kind, p.title, p.caption, p.permalink, p.published_at, p.metrics, p.insights,
       a.username, i.hook as idea_hook, s.name as series, m.duration_s,
-      coalesce((select c.url from postroom.media c where c.id = p.cover_media_id), m.poster_url, case when m.kind = 'image' then m.url end) as thumb,
+      coalesce((select c.url from postroom.media c where c.id = p.cover_media_id), m.poster_url, case when m.kind = 'image' then m.url end, p.upload->>'thumb_url') as thumb,
       (select pm.views from postroom.post_metrics pm where pm.post_id = p.id and pm.at <= p.published_at + interval '24 hours' order by pm.at desc limit 1) as views_24h,
       (select pm.views from postroom.post_metrics pm where pm.post_id = p.id and pm.at <= p.published_at + interval '6 hours' order by pm.at desc limit 1) as views_6h
     from postroom.posts p join postroom.accounts a on a.id = p.account_id

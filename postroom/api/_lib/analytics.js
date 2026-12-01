@@ -50,7 +50,7 @@ export async function overview({ days = 30, platform: pf = null, account_id = nu
 
   const top = await db()`select p.id, p.platform, p.kind, p.caption, p.title, p.permalink, p.published_at, p.metrics,
       a.username,
-      (select coalesce(m.poster_url, case when m.kind = 'image' then m.url end) from postroom.media m where m.id = p.media_ids[1]) as thumb
+      coalesce((select coalesce(m.poster_url, case when m.kind = 'image' then m.url end) from postroom.media m where m.id = p.media_ids[1]), p.upload->>'thumb_url') as thumb
     from postroom.posts p join postroom.accounts a on a.id = p.account_id
     where p.status = 'published' and p.archived_at is null and p.published_at >= ${since} ${filt()}
     order by coalesce((p.metrics->>'views')::bigint, 0) desc, p.published_at desc limit 10`;

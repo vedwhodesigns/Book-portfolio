@@ -47,6 +47,10 @@ async function fakeFetch(input, init = {}) {
     }
     if (p.endsWith('/replies') && method === 'POST') { state.publicReplies = (state.publicReplies || 0) + 1; return json({ id: 'reply1' }); }
     if (p === '17841400000000001/conversations') return json({ data: state.convs || [] });
+    if (p === '17841400000000001/media' && method === 'GET' && state.syncMedia && (url.searchParams.get('fields') || '').includes('media_product_type')) {
+      const after = url.searchParams.get('after');
+      return after ? json({ data: state.syncMedia.slice(2) }) : json({ data: state.syncMedia.slice(0, 2), paging: { cursors: { after: 'c2' }, next: 'https://graph.facebook.com/next' } });
+    }
     if (p === '17841400000000001/media' && method === 'GET' && state.ghost?.published) return json({ data: [{ id: 'fbghost1', caption: state.ghost.caption, timestamp: new Date().toISOString().replace('Z', '+0000') }, { id: 'pmedia1', caption: 'older', timestamp: '2026-11-01T00:00:00+0000' }] });
     if (p === '17841400000000001/media' && method === 'GET') return json({ data: [{ id: 'pmedia1', timestamp: '2026-11-01T00:00:00+0000', comments: { data: state.comments || [] } }] });
     if (/\/(conversations|media)$/.test(p) && method === 'GET') return json({ data: [] });
@@ -1471,4 +1475,30 @@ test('final yes: scheduled posts wait for the user\'s Approve; any edit needs it
   const now2 = await posts.createPosts({ mode: 'now', media_ids: ['00000000-0000-0000-0000-0000000000f1'], caption: 'Now from Claude', targets: [{ account: 'instagram:brand.one' }] }, { createdBy: 'claude' });
   assert.equal((await posts.getPost(now2.posts[0].id)).needs_ok, true);
   await sql`update postroom.posts set status = 'cancelled' where id in (${now1.posts[0].id}, ${now2.posts[0].id})`;
+});
+
+test('sync: reels posted straight in Instagram join Postroom once, with their picture and stats; old ones and known ones are left alone', { skip }, async () => {
+  const sync = await import('../api/_lib/sync.js');
+  await sql`update postroom.accounts set status = 'active' where external_id in ('17841400000000001')`;
+  await sql`update postroom.accounts set status = 'disconnected' where platform <> 'instagram' or external_id <> '17841400000000001'`;
+  const ts = (d) => new Date(Date.now() - d * 864e5).toISOString().replace('Z', '+0000');
+  const [known] = await sql`select external_id from postroom.posts where account_id = (select id from postroom.accounts where external_id = '17841400000000001') and external_id is not null limit 1`;
+  state.syncMedia = [
+    { id: 'man1', caption: 'Posted by hand', media_type: 'VIDEO', media_product_type: 'REELS', timestamp: ts(1), permalink: 'https://www.instagram.com/reel/man1/', thumbnail_url: 'https://cdn.test/man1.jpg' },
+    { id: known?.external_id || 'fbmedia1', caption: 'already in Postroom', media_type: 'VIDEO', media_product_type: 'REELS', timestamp: ts(2) },
+    { id: 'man2', caption: 'Carousel by hand', media_type: 'CAROUSEL_ALBUM', timestamp: ts(3), permalink: 'https://www.instagram.com/p/man2/', media_url: 'https://cdn.test/man2.jpg' },
+    { id: 'old1', caption: 'too old', media_type: 'IMAGE', timestamp: ts(90) },
+  ];
+  const r = await sync.syncExternalPosts({ days: 60 });
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.posts.map((x) => x.kind).sort(), ['carousel', 'reel']);
+  const rows = await sql`select kind, status, created_by, permalink, upload->>'thumb_url' as thumb, approved_at is not null as ok from postroom.posts where external_id in ('man1', 'man2') order by external_id`;
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((x) => [x.kind, x.status, x.created_by, x.ok]), [['reel', 'published', 'manual', true], ['carousel', 'published', 'manual', true]]);
+  assert.equal(rows[0].thumb, 'https://cdn.test/man1.jpg');
+  const listed = await posts.listPosts({ status: 'published' });
+  assert.equal(listed.find((x) => x.external_id === 'man1').thumb, 'https://cdn.test/man1.jpg');
+  assert.equal((await sync.syncExternalPosts({ days: 60 })).added, 0, 'added once only');
+  state.syncMedia = null;
+  await sql`update postroom.accounts set status = 'active' where status = 'disconnected'`;
 });

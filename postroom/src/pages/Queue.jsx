@@ -17,7 +17,7 @@ export function PostRow({ p, onOpen }) {
       <div class="when num">{fmtDateTime(p.status === 'published' ? p.published_at : p.scheduled_at)}<div class="tiny faint">{relTime(p.status === 'published' ? p.published_at : p.scheduled_at)}</div></div>
       <Avatar src={p.avatar} name={p.username} platform={p.platform} size={30} />
       <div class="grow">
-        <div class="row" style={{ gap: 6 }}><b class="small">@{p.username}</b><span class="tiny faint">{KIND[p.kind]}</span>{p.created_by === 'claude' && <Icon name="sparkle" size={12} class="faint" />}</div>
+        <div class="row" style={{ gap: 6 }}><b class="small">@{p.username}</b><span class="tiny faint">{KIND[p.kind]}</span>{p.created_by === 'claude' && <Icon name="sparkle" size={12} class="faint" />}{p.created_by === 'manual' && <span class="tiny faint">· posted in the app</span>}</div>
         <div class="small ellipsis">{p.title || p.caption || <span class="faint">No caption</span>}</div>
         {p.error && <div class="tiny ellipsis" style={{ color: p.status === 'failed' ? 'var(--bad)' : 'var(--warn)' }}>{p.error}</div>}
         {p.status === 'processing' && p.progress != null && p.progress < 1 && <div class="progress" style={{ marginTop: 4, maxWidth: 200 }}><div style={{ width: `${Math.round(p.progress * 100)}%` }} /></div>}
