@@ -41,8 +41,13 @@ try {
       # Quick update (the usual case): build the new version next to the running one, then swap and restart only the
       # server. Postroom is down for about 10 seconds instead of minutes. If the build fails, nothing changes.
       Push-Location $new
-      $buildOut = node build.mjs 2>&1 | Out-String
+      # The build prints its normal summary on the error stream; under 'Stop' Windows PowerShell treats that as a
+      # failure, so judge the build by its exit code only.
+      $prevEap = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      $buildOut = & node build.mjs 2>&1 | Out-String
       $built = $LASTEXITCODE -eq 0
+      $ErrorActionPreference = $prevEap
       Pop-Location
       if (-not $built) { Add-Content $log $buildOut; throw 'build failed; the running version was kept' }
       Get-ChildItem $new -Force | Where-Object { $_.Name -notin @('.env.production', '.data', 'logs', 'node_modules', 'bin') } | ForEach-Object {
