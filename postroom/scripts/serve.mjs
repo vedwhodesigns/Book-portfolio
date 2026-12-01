@@ -39,6 +39,11 @@ for (let i = 0; ; i++) {
   if (i === 0) console.log(`${new Date().toISOString()} waiting for the database / settings…`);
   await new Promise((r) => setTimeout(r, 5000));
 }
+// remember (or check) the encryption key, so a copy run with the wrong key can never flag accounts as needing reconnect
+try {
+  const ok = await (await import('../api/_lib/accounts.js')).ensureKeyCanary();
+  if (!ok) console.error(`${new Date().toISOString()} WARNING: this Postroom's ENCRYPTION_KEY doesn't match the one the saved logins use`);
+} catch (e) { console.error(`${new Date().toISOString()} key check failed: ${e.message}`); }
 const { LOCAL_DIR } = await import('../api/_lib/storage.js');
 const { tick } = await import('../api/_lib/publisher.js');
 const lab = await import('../api/_lib/labjobs.js');

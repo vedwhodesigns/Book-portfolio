@@ -136,12 +136,30 @@ export async function markNeedsReconnect(account, detail) {
 }
 
 /** Returns a valid access token, refreshing (and persisting) it when needed. */
+/**
+ * A small value saved encrypted with the real key (by the PC server when it starts). If this copy of Postroom can't read
+ * it back, its key is wrong (a script run by hand, a half-configured install), and an unreadable login says nothing
+ * about the account itself.
+ */
+const CANARY = 'postroom-key-ok';
+export async function ensureKeyCanary() {
+  const c = await kvGet('enc_canary');
+  if (!c) { await kvSet('enc_canary', encrypt(CANARY)); return true; }
+  return decrypt(c) === CANARY;
+}
+async function keyIsWrong() {
+  if (/^\[?SENSITIVE\]?$/i.test(String(process.env.ENCRYPTION_KEY || '').trim())) return true;
+  const c = await kvGet('enc_canary').catch(() => null);
+  return !!c && decrypt(c) !== CANARY;
+}
+
 export async function accessToken(account, { force = false } = {}) {
   const p = platform(account.platform);
   // Without the encryption key nothing can be read: that's a setup problem, never a reason to flag the account.
   if (!process.env.ENCRYPTION_KEY) throw new PlatformError('Postroom is still starting (settings not loaded yet). Try again in a minute.', { transient: true });
   const access = decrypt(account.access_token_enc);
   if (!access) {
+    if (await keyIsWrong()) throw new PlatformError('This copy of Postroom has the wrong encryption key, so it can\'t read saved logins (the accounts are fine).', { transient: true });
     await markNeedsReconnect(account, 'Stored login is from the old Postroom version — reconnect once.');
     throw new PlatformError(`Reconnect @${account.username} (${p.label}) in Accounts.`, { tokenInvalid: true });
   }

@@ -1502,3 +1502,23 @@ test('sync: reels posted straight in Instagram join Postroom once, with their pi
   state.syncMedia = null;
   await sql`update postroom.accounts set status = 'active' where status = 'disconnected'`;
 });
+
+test('a copy of Postroom with the wrong encryption key never flags accounts (the saved key check catches it)', { skip }, async () => {
+  const acc = await import('../api/_lib/accounts.js');
+  assert.equal(await acc.ensureKeyCanary(), true);
+  const [a] = await sql`select * from postroom.accounts where external_id = '17841400000000001'`;
+  await sql`update postroom.accounts set status = 'active' where id = ${a.id}`;
+  const real = process.env.ENCRYPTION_KEY;
+  process.env.ENCRYPTION_KEY = 'some-other-key';
+  try {
+    await assert.rejects(acc.accessToken({ ...a }), (e) => e.transient && /wrong encryption key/.test(e.message));
+    process.env.ENCRYPTION_KEY = '[SENSITIVE]';
+    await assert.rejects(acc.accessToken({ ...a }), (e) => e.transient);
+  } finally { process.env.ENCRYPTION_KEY = real; }
+  assert.equal((await sql`select status from postroom.accounts where id = ${a.id}`)[0].status, 'active', 'still active');
+  // with the right key, a login that really can't be read is still flagged
+  await sql`update postroom.accounts set access_token_enc = 'garbage' where id = ${a.id}`;
+  await assert.rejects(acc.accessToken({ ...a, access_token_enc: 'garbage' }), (e) => e.tokenInvalid);
+  assert.equal((await sql`select status from postroom.accounts where id = ${a.id}`)[0].status, 'needs_reconnect');
+  await sql`update postroom.accounts set access_token_enc = ${a.access_token_enc}, status = 'active', status_detail = null where id = ${a.id}`;
+});
