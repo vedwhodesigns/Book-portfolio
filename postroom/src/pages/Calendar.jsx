@@ -11,7 +11,7 @@ export function groupPosts(posts) {
   const out = [];
   const byKey = new Map();
   for (const p of posts) {
-    const k = p.group_id ? `${p.group_id}|${new Date(p.scheduled_at).toISOString().slice(0, 16)}` : p.id;
+    const k = p.group_id ? `${p.group_id}|${String(p.scheduled_at || '').slice(0, 16)}` : p.id;
     if (!byKey.has(k)) {
       const g = { key: k, posts: [], at: p.scheduled_at };
       byKey.set(k, g);

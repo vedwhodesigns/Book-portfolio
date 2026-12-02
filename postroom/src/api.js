@@ -112,18 +112,22 @@ let TZ = 'Asia/Kolkata';
 export const setTz = (tz) => { TZ = tz || TZ; };
 export const getTz = () => TZ;
 
+// A date that can't be read (missing, or in an unexpected form) must never crash a screen: it just shows as blank.
+const okDate = (d) => { const t = d instanceof Date ? d : new Date(d); return d != null && d !== '' && !Number.isNaN(t.getTime()) ? t : null; };
 export function partsInTz(date) {
+  if (!okDate(date)) { console.warn('Postroom: unreadable date', date); date = new Date(); }
   const p = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short' }).formatToParts(new Date(date));
   const g = (t) => p.find((x) => x.type === t)?.value;
   return { y: +g('year'), m: +g('month'), d: +g('day'), hh: g('hour'), mm: g('minute'), wd: g('weekday') };
 }
 export const dayKey = (date) => { const p = partsInTz(date); return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`; };
 export const wallTime = (date) => { const p = partsInTz(date); return `${dayKey(date)}T${p.hh}:${p.mm}`; };
-export const fmtTime = (d) => new Intl.DateTimeFormat('en-IN', { timeZone: TZ, hour: 'numeric', minute: '2-digit' }).format(new Date(d));
-export const fmtDate = (d, o = { day: 'numeric', month: 'short' }) => new Intl.DateTimeFormat('en-IN', { timeZone: TZ, ...o }).format(new Date(d));
-export const fmtDateTime = (d) => new Intl.DateTimeFormat('en-IN', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(d));
+export const fmtTime = (d) => (okDate(d) ? new Intl.DateTimeFormat('en-IN', { timeZone: TZ, hour: 'numeric', minute: '2-digit' }).format(okDate(d)) : '');
+export const fmtDate = (d, o = { day: 'numeric', month: 'short' }) => (okDate(d) ? new Intl.DateTimeFormat('en-IN', { timeZone: TZ, ...o }).format(okDate(d)) : '');
+export const fmtDateTime = (d) => (okDate(d) ? new Intl.DateTimeFormat('en-IN', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(okDate(d)) : '');
 export function relTime(d) {
-  const s = (new Date(d) - Date.now()) / 1000;
+  if (!okDate(d)) return '';
+  const s = (okDate(d) - Date.now()) / 1000;
   const a = Math.abs(s);
   const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
   if (a < 60) return rtf.format(Math.round(s), 'second');
@@ -133,9 +137,9 @@ export function relTime(d) {
 }
 /** Calendar arithmetic on "YYYY-MM-DD" keys (timezone-free). */
 export function addDays(key, n) {
-  const [y, m, d] = key.split('-').map(Number);
+  const [y, m, d] = String(key || '').split('-').map(Number);
   const t = new Date(Date.UTC(y, m - 1, d + n));
-  return t.toISOString().slice(0, 10);
+  return Number.isNaN(t.getTime()) ? String(key || '') : t.toISOString().slice(0, 10);
 }
 export const weekdayOf = (key) => new Date(`${key}T12:00:00Z`).getUTCDay(); // 0 = Sunday
 export const todayKey = () => dayKey(new Date());
