@@ -247,7 +247,7 @@ const fmtWhen = (d) => new Intl.DateTimeFormat('en-IN', { timeZone: process.env.
 export async function sendReminders() {
   const sql = db();
   const rows = await sql`select p.id, p.group_id, p.platform, p.kind, p.title, p.caption, p.scheduled_at, p.created_at, p.cover_media_id,
-      p.reminded_day_at, p.reminded_soon_at, a.username,
+      (p.approved_at is null) as needs_ok, p.reminded_day_at, p.reminded_soon_at, a.username,
       (select coalesce(c.url) from postroom.media c where c.id = p.cover_media_id and c.deleted_at is null) as cover_url,
       coalesce((select coalesce(m.poster_url, case when m.kind = 'image' then m.url end) from postroom.media m where m.id = p.media_ids[1]), p.upload->>'thumb_url') as thumb
     from postroom.posts p join postroom.accounts a on a.id = p.account_id
@@ -270,7 +270,11 @@ export async function sendReminders() {
     const image = list.find((r) => r.thumb)?.thumb || list.find((r) => r.cover_url)?.cover_url || null;
     const ids = list.map((r) => r.id);
     if (mins <= 11 && list.some((r) => !r.reminded_soon_at)) {
-      await notify({ kind: 'soon', postId: first.id, url: '/#/queue', image, title: `Posting in ${Math.max(1, Math.round(mins))} min: ${what}`, body: where });
+      // never promise a post that won't go out: without the user's OK it says so instead
+      const waiting = list.some((r) => r.needs_ok);
+      await notify({ kind: 'soon', postId: first.id, url: '/#/queue', image,
+        title: waiting ? `Needs your OK in ${Math.max(1, Math.round(mins))} min: ${what}` : `Posting in ${Math.max(1, Math.round(mins))} min: ${what}`,
+        body: waiting ? `${where}. It won't post until you open it and tap Approve.` : where });
       await sql`update postroom.posts set reminded_soon_at = now(), reminded_day_at = coalesce(reminded_day_at, now()) where id = any(${ids})`;
       sent++;
     } else if (mins > 60 && list.some((r) => !r.reminded_day_at)) {

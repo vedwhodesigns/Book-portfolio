@@ -723,8 +723,14 @@ test('reminders: one heads-up ~1 day before and one 10 minutes before, per cross
   await publisher.sendReminders();
   assert.equal(await count('soon'), 1, '10-minute reminder');
   const [n] = (await notify.listNotifications({ limit: 1 })).items;
-  assert.match(n.title, /^Posting in \d+ min: Reminder me/);
+  // not approved yet: the 10-minute reminder says it needs the user's OK instead of promising a post
+  assert.match(n.title, /^Needs your OK in \d+ min: Reminder me/);
+  assert.match(n.body, /won't post until you open it and tap Approve/);
   assert.match(n.body, /IG @brand\.one \+ YT @crimearchivesyt|YT @crimearchivesyt \+ IG @brand\.one/);
+  // approved: it really is posting
+  await sql`update postroom.posts set approved_at = now(), reminded_soon_at = null where id = any(${ids})`;
+  await publisher.sendReminders();
+  assert.match((await notify.listNotifications({ limit: 1 })).items[0].title, /^Posting in \d+ min: Reminder me/);
   // a post scheduled just now for in 3 hours gets no day-before ping
   const fresh = await posts.createPosts({ mode: 'schedule', scheduled_at: new Date(Date.now() + 3 * 3600e3).toISOString(), media_ids: media, caption: 'fresh', targets: [{ account: 'instagram:brand.one' }] });
   await publisher.sendReminders();
