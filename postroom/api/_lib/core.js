@@ -248,11 +248,25 @@ export function redirect(res, location, headers = {}) {
 }
 
 /** fetch with a timeout; network failures become transient PlatformErrors. */
+// A home connection drops for a second now and then (Wi-Fi, DNS). Those requests are tried again quietly: reads always,
+// and anything else only when the request never left this computer (so nothing can be posted twice).
+const NEVER_SENT = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+const resendable = (body) => body == null || typeof body === 'string' || body instanceof URLSearchParams || body instanceof Uint8Array || body instanceof ArrayBuffer || (typeof Blob !== 'undefined' && body instanceof Blob);
 export async function fetchT(url, init = {}, timeoutMs = 60000) {
-  try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
-  } catch (e) {
-    throw new PlatformError(`Network error reaching ${new URL(url).host} (${e.message})`, { transient: true });
+  const method = String(init.method || 'GET').toUpperCase();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    } catch (e) {
+      const code = e.cause?.code || e.code;
+      const safe = method === 'GET' || method === 'HEAD' || NEVER_SENT.has(code);
+      const network = e instanceof TypeError || !!code; // fetch's own "couldn't connect" errors, not program errors
+      if (attempt < 2 && network && safe && resendable(init.body) && e.name !== 'TimeoutError') {
+        await sleep(attempt === 0 ? 1000 : 4000);
+        continue;
+      }
+      throw new PlatformError(`Network error reaching ${new URL(url).host} (${e.message}${code ? `: ${code}` : ''})`, { transient: true });
+    }
   }
 }
 export async function readJson(res) {
