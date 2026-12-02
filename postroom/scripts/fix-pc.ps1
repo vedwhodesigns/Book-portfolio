@@ -24,6 +24,16 @@ Get-Content (Join-Path $Dir 'logs\update.log') -Tail 8 -ErrorAction SilentlyCont
 Section 'Resetting Postroom to the known-good set-up and installing the latest version'
 # remove the start-with-Windows experiment and anything half-set-up, stop every copy, then run the normal installer,
 # which registers the tasks fresh, starts exactly one copy and records the version (so the updater leaves it alone)
+# get the latest installer FIRST: if GitHub can't be reached, stop here and leave the running set-up alone
+$sha = $null; $installer = $null
+try {
+  $sha = (Invoke-RestMethod -UseBasicParsing 'https://api.github.com/repos/vedwhodesigns/Book-portfolio/commits/claude/funny-newton-oa89cj' -Headers @{ 'User-Agent' = 'postroom-fix' }).sha
+  $installer = Invoke-RestMethod -UseBasicParsing "https://raw.githubusercontent.com/vedwhodesigns/Book-portfolio/$sha/postroom/scripts/host-pc.ps1"
+} catch { }
+if (-not $sha -or -not $installer -or $installer -notmatch 'Postroom') {
+  Write-Host '!!  Could not download the installer (no internet, or GitHub is busy). Nothing was changed. Try again in a few minutes.' -ForegroundColor Yellow
+  return
+}
 foreach ($n in 'Postroom server', 'Postroom updater') {
   Stop-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
   Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue
@@ -31,8 +41,6 @@ foreach ($n in 'Postroom server', 'Postroom updater') {
 Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1|update\.ps1' -and $_.ProcessId -ne $PID } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate -ErrorAction SilentlyContinue | Out-Null }
 Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
 Remove-Item Env:POSTROOM_AUTO -ErrorAction SilentlyContinue
-$sha = (Invoke-RestMethod -UseBasicParsing 'https://api.github.com/repos/vedwhodesigns/Book-portfolio/commits/claude/funny-newton-oa89cj' -Headers @{ 'User-Agent' = 'postroom-fix' }).sha
-$installer = Invoke-RestMethod -UseBasicParsing "https://raw.githubusercontent.com/vedwhodesigns/Book-portfolio/$sha/postroom/scripts/host-pc.ps1"
 & ([ScriptBlock]::Create($installer))
 
 Section 'Check'

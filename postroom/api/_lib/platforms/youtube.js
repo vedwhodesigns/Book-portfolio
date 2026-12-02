@@ -262,7 +262,7 @@ export default {
       if (!res.ok) throw ytError(await readJson(res), res.status);
       const loc = res.headers.get('location');
       if (!loc) throw new PlatformError('YouTube: no upload session returned.', { transient: true });
-      await save({ session_uri: loc, offset: 0, started_at: Date.now() });
+      await save({ session_uri: loc, offset: 0, started_at: Date.now(), total });
       upload.session_uri = loc;
       upload.offset = 0;
     }

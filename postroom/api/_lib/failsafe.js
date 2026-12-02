@@ -21,9 +21,10 @@ export async function heartbeat(host = 'pc') {
 }
 
 export async function hostStatus() {
-  const hb = await kvGet(HB_KEY);
-  const age = hb?.at ? Date.now() - Date.parse(hb.at) : Infinity;
-  return { alive: age < STALE_MS, age_s: Number.isFinite(age) ? Math.round(age / 1000) : null, last: hb?.at || null };
+  // measured by the database's own clock (when the row was written), so a PC clock that's off can't fool it
+  const [row] = await db()`select value, updated_at, extract(epoch from now() - updated_at) * 1000 as age_ms from postroom.kv where key = ${HB_KEY}`;
+  const age = row ? Number(row.age_ms) : Infinity;
+  return { alive: age < STALE_MS, age_s: Number.isFinite(age) ? Math.round(age / 1000) : null, last: row ? new Date(row.updated_at).toISOString() : null };
 }
 
 const hhmm = (d) => new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' }).format(new Date(d));
@@ -80,12 +81,13 @@ async function fnUrl() {
 export async function backupUpcomingMedia({ limit = 4, fetchImpl = fetch } = {}) {
   const url = await fnUrl();
   if (!url) return { skipped: 'no failsafe function configured' };
-  const rows = await db()`select distinct m.* from postroom.media m
+  const rows = await db()`select m.*, min(p.scheduled_at) as due from postroom.media m
     join postroom.posts p on m.id = any(p.media_ids) or m.id = p.cover_media_id
-    where p.status in ('scheduled', 'draft') and (p.scheduled_at is null or p.scheduled_at < now() + interval '7 days')
+    where (p.status = 'scheduled' or (p.status = 'draft' and p.scheduled_at > now()))
+      and p.scheduled_at < now() + interval '7 days'
       and m.deleted_at is null and m.backup_url is null
-      and (m.backup_error is null or m.backup_at is null or m.backup_at < now() - interval '1 hour')
-    order by m.created_at limit ${limit}`;
+      and (m.backup_error is null or (m.backup_error not like 'permanent:%' and (m.backup_at is null or m.backup_at < now() - interval '1 hour')))
+    group by m.id order by due limit ${limit}`;
   const out = [];
   for (const m of rows) {
     try {
@@ -111,14 +113,19 @@ async function readMediaFile(m, dir) {
 }
 
 /** Make a video fit the 50 MB cloud limit (only the backup copy; the original stays as it is). */
-function shrinkVideo(file, dir, durationS) {
-  const { spawnSync } = require_cp();
+async function shrinkVideo(file, dir, durationS) {
+  // runs in the background (never freezes the server, whose heartbeat must keep going)
+  const { spawn } = require_cp();
   const ffmpeg = env('FFMPEG_PATH') || 'ffmpeg';
   const seconds = Math.max(1, Number(durationS) || 60);
   const videoKbps = Math.max(300, Math.floor(((MAX_BACKUP_BYTES * 0.92 * 8) / seconds) / 1000) - 128);
   const out = path.join(dir, 'small.mp4');
-  const r = spawnSync(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', '-i', file, '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', `${videoKbps}k`, '-maxrate', `${videoKbps}k`, '-bufsize', `${videoKbps * 2}k`, '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out], { windowsHide: true });
-  if (r.status !== 0 || !fs.existsSync(out)) throw new Error('could not make a smaller copy for the cloud');
+  const code = await new Promise((resolve) => {
+    const p = spawn(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', '-i', file, '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', `${videoKbps}k`, '-maxrate', `${videoKbps}k`, '-bufsize', `${videoKbps * 2}k`, '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out], { windowsHide: true, stdio: 'ignore' });
+    p.on('error', () => resolve(-1));
+    p.on('close', resolve);
+  });
+  if (code !== 0 || !fs.existsSync(out)) throw new Error('could not make a smaller copy for the cloud');
   return out;
 }
 let _cp = null;
@@ -134,7 +141,9 @@ async function backupOne(m, url, fetchImpl) {
     let file = await readMediaFile(m, dir);
     if (fs.statSync(file).size > MAX_BACKUP_BYTES) {
       if (m.kind !== 'video') throw new Error('image is over 48 MB');
-      file = shrinkVideo(file, dir, m.duration_s);
+      // the smallest copy is about 430 kbps: a video too long for that can never fit, so don't try (or retry) it
+      if ((Number(m.duration_s) || 0) * 428000 / 8 > MAX_BACKUP_BYTES) throw new Error('permanent: video is too long for a cloud copy (only posts from the PC)');
+      file = await shrinkVideo(file, dir, m.duration_s);
       if (fs.statSync(file).size > MAX_BACKUP_BYTES) throw new Error('still over 48 MB after shrinking');
     }
     const ext = path.extname(file) || (m.kind === 'video' ? '.mp4' : '.jpg');

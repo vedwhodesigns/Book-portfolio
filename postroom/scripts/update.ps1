@@ -8,6 +8,7 @@ $Dir = Join-Path $env:USERPROFILE 'postroom-server'
 $log = Join-Path $Dir 'logs\update.log'
 $verFile = Join-Path $Dir '.version'
 function Log($m) { "$(Get-Date -Format s) $m" | Add-Content $log }
+if ((Test-Path $log) -and (Get-Item $log).Length -gt 5MB) { Move-Item $log "$log.1" -Force }
 # only one updater at a time
 $__mx = New-Object System.Threading.Mutex($false, 'Global\PostroomUpdater')
 try { if (-not $__mx.WaitOne(0)) { return } } catch [System.Threading.AbandonedMutexException] { }
@@ -36,7 +37,9 @@ try {
     $src = Get-ChildItem $tmp -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'postroom\package.json') } | Select-Object -First 1
     if (-not $src) { throw 'download looked wrong' }
     $new = Join-Path $src.FullName 'postroom'
-    $samePackages = (Get-FileHash (Join-Path $new 'package.json')).Hash -eq (Get-FileHash (Join-Path $Dir 'package.json')).Hash
+    $hashOf = { param($f) if (Test-Path $f) { (Get-FileHash $f).Hash } else { '' } }
+    $samePackages = ((& $hashOf (Join-Path $new 'package.json')) -eq (& $hashOf (Join-Path $Dir 'package.json'))) -and
+      ((& $hashOf (Join-Path $new 'package-lock.json')) -eq (& $hashOf (Join-Path $Dir 'package-lock.json')))
     if ($samePackages) {
       # Quick update (the usual case): build the new version next to the running one, then swap and restart only the
       # server. Postroom is down for about 10 seconds instead of minutes. If the build fails, nothing changes.

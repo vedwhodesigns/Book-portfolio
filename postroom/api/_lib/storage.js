@@ -1,5 +1,6 @@
 // Media storage: Vercel Blob in production, local disk for `npm run dev`.
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
 import { env, APP_URL, fetchT, PlatformError, HttpError } from './core.js';
 
@@ -39,7 +40,27 @@ export async function deleteFile(url) {
 }
 
 /** Read bytes [start, end] (inclusive) of a stored file. */
+/** A file this PC stores itself (…/dev-media/<name>, whatever address it was saved under): read it from disk. */
+function localFileFor(url) {
+  if (storageMode() !== 'local') return null;
+  const m = /\/dev-media\/([^/?#]+)$/.exec(String(url || ''));
+  if (!m) return null;
+  const file = path.join(LOCAL_DIR(), path.basename(decodeURIComponent(m[1])));
+  return fsSync.existsSync(file) ? file : null;
+}
+
 export async function fetchRange(url, start, end) {
+  const local = localFileFor(url);
+  if (local) {
+    const fh = await fs.open(local, 'r');
+    try {
+      const size = (await fh.stat()).size;
+      const last = Math.min(end, size - 1);
+      const buf = Buffer.alloc(Math.max(0, last - start + 1));
+      await fh.read(buf, 0, buf.length, start);
+      return buf;
+    } finally { await fh.close(); }
+  }
   const res = await fetchT(url, { headers: { range: `bytes=${start}-${end}` } }, 120000);
   if (res.status === 206) return Buffer.from(await res.arrayBuffer());
   if (res.status === 200) {
@@ -51,6 +72,8 @@ export async function fetchRange(url, start, end) {
 }
 
 export async function fetchWhole(url) {
+  const local = localFileFor(url);
+  if (local) return fs.readFile(local);
   const res = await fetchT(url, {}, 120000);
   if (!res.ok) throw new PlatformError(`Couldn't read the media file (HTTP ${res.status}).`, { transient: res.status >= 500 });
   return Buffer.from(await res.arrayBuffer());

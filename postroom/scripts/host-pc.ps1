@@ -66,9 +66,15 @@ Get-ChildItem (Join-Path $src.FullName 'postroom') -Force | Where-Object { $_.Na
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 Set-Location $Dir
 Step 'Installing packages (a few minutes the first time)'
-npm install --no-audit --no-fund --loglevel=error | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'npm install failed. Run it again; if it keeps failing, send me the output of: cd ~\postroom-server; npm install' }
-node build.mjs | Out-Null
+# npm and the build print normal progress on the error stream; Windows PowerShell must judge them by exit code only
+$__eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+$npmOut = & npm install --no-audit --no-fund --loglevel=error 2>&1 | Out-String
+$npmOk = $LASTEXITCODE -eq 0
+$buildOut = & node build.mjs 2>&1 | Out-String
+$buildOk = $LASTEXITCODE -eq 0
+$ErrorActionPreference = $__eap
+if (-not $npmOk) { Write-Host $npmOut; throw 'npm install failed. Run it again; if it keeps failing, send Claude the lines above.' }
+if (-not $buildOk) { Write-Host $buildOut; throw 'The app build failed. Send Claude the lines above.' }
 Ok "Postroom is in $Dir"
 
 # ---- 3. settings: the secrets come straight from your Vercel project (they never pass through chat) ----
@@ -121,6 +127,8 @@ $runTunnel = Join-Path $Dir 'run-tunnel.ps1'
 try { if (-not `$m.WaitOne(0)) { exit } } catch [System.Threading.AbandonedMutexException] { }
 Set-Location '$Dir'
 while (`$true) {
+  # keep the log from growing forever: over 20 MB it's moved aside (one old copy kept)
+  if ((Test-Path '$Logs\server.log') -and (Get-Item '$Logs\server.log').Length -gt 20MB) { Move-Item '$Logs\server.log' '$Logs\server.log.1' -Force }
   & node --env-file=.env.production scripts/serve.mjs *>> '$Logs\server.log'
   Start-Sleep -Seconds 5
 }
@@ -163,6 +171,7 @@ if (-not $UseTailscale) { Start-ScheduledTask -TaskName 'Postroom tunnel' }
   if ($__serverWasStopped -and (Get-ScheduledTask -TaskName 'Postroom server' -ErrorAction SilentlyContinue)) {
     Write-Host '!!  Something above failed; starting the version already on this PC again so Postroom stays up.' -ForegroundColor Yellow
     Start-ScheduledTask -TaskName 'Postroom server' -ErrorAction SilentlyContinue
+    if (Get-ScheduledTask -TaskName 'Postroom tunnel' -ErrorAction SilentlyContinue) { Start-ScheduledTask -TaskName 'Postroom tunnel' -ErrorAction SilentlyContinue }
   }
 }
 Ok 'Postroom and the tunnel run in the background (no window) and start by themselves when you log in to Windows'

@@ -230,6 +230,12 @@ async function mustGet(id) {
   return p;
 }
 
+/** Starting over must never repost: keep the upload's state once the platform already has the post or video. */
+function keepProgress(upload) {
+  const u = upload || {};
+  return u.video_id || u.media_id || u.publish_id || u.stage === 'published' ? u : {};
+}
+
 export async function updatePost(id, patch, { by = 'app' } = {}) {
   const p = await mustGet(id);
   if (!EDITABLE.includes(p.status)) throw new HttpError(409, `This post is ${p.status} and can't be edited.`);
@@ -256,7 +262,7 @@ export async function updatePost(id, patch, { by = 'app' } = {}) {
       options = ${db().json(next.options)}, media_ids = ${next.media_ids}, cover_media_id = ${next.cover_media_id},
       scheduled_at = ${next.scheduled_at}, status = ${status},
       error = ${status === 'scheduled' ? null : p.error}, attempts = ${status === 'scheduled' && p.status === 'failed' ? 0 : p.attempts},
-      upload = ${status === 'scheduled' && p.status === 'failed' ? db().json({}) : db().json(p.upload || {})},
+      upload = ${status === 'scheduled' && p.status === 'failed' ? db().json(keepProgress(p.upload)) : db().json(p.upload || {})},
       approved_at = ${contentChanged ? null : p.approved_at}, approve_nudged_at = ${contentChanged ? null : p.approve_nudged_at},
       updated_at = now()
     where id = ${id} returning *`;
@@ -309,7 +315,7 @@ export async function retryPost(id) {
   const p = await mustGet(id);
   if (p.status !== 'failed') throw new HttpError(409, 'Only failed posts can be retried.');
   await db()`update postroom.posts set status = 'scheduled', scheduled_at = now(), attempts = 0, error = null, approved_at = now(),
-      upload = '{}', next_attempt_at = null, locked_until = null, processing_started_at = null, updated_at = now()
+      upload = ${db().json(keepProgress(p.upload))}, next_attempt_at = null, locked_until = null, processing_started_at = null, updated_at = now()
     where id = ${id}`;
   await logEvent({ postId: id, accountId: p.account_id, message: 'Retry requested' });
   return { ok: true };

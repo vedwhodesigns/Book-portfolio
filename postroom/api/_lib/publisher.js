@@ -1,7 +1,7 @@
 // The publisher. Supabase pg_cron calls /api/cron/tick every minute.
 // Each due post advances through its platform's steps (upload → processing → published),
 // as far as the time budget allows, and picks up where it left off on the next tick.
-import { db, logEvent, throttle, PlatformError, loadSettings } from './core.js';
+import { db, logEvent, throttle, PlatformError, loadSettings, fetchT } from './core.js';
 import { platform, KIND_LABEL } from './platforms/index.js';
 import { accessToken } from './accounts.js';
 import { loadMedia } from './media.js';
@@ -90,6 +90,7 @@ async function failMissed() {
   const stuck = await db()`update postroom.posts set status = 'failed',
       error = 'Upload took too long and was stopped. Retry to start again.', locked_until = null, updated_at = now()
     where status = 'processing' and processing_started_at < now() - make_interval(hours => ${PROCESSING_TIMEOUT_HOURS})
+      and (next_attempt_at is null or next_attempt_at <= now()) -- waiting on purpose (e.g. YouTube's daily limit) isn't stuck
     returning id, account_id`;
   for (const p of stuck) await logEvent({ postId: p.id, accountId: p.account_id, level: 'error', message: 'Processing timed out' });
 }
@@ -113,7 +114,17 @@ export async function advance(post, deadline) {
   const upload = { ...(post.upload || {}) };
   // A YouTube upload started from one copy of the file (PC or cloud) can't be finished from the other: start it again.
   const src = process.env.POSTROOM_FAILSAFE === '1' ? 'cloud' : 'pc';
-  if (upload.session_uri && !upload.video_id && (upload.src || 'pc') !== src) Object.assign(upload, { session_uri: null, offset: 0 });
+  if (upload.session_uri && !upload.video_id && (upload.src || 'pc') !== src) {
+    // First ask YouTube whether the other copy already finished (the PC may have sent the last piece and then gone
+    // quiet before saving it): if so, keep that video instead of uploading a second one.
+    if (post.platform === 'youtube' && upload.total) {
+      try {
+        const q = await fetchT(upload.session_uri, { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-length': '0', 'content-range': `bytes */${upload.total}` } }, 30000);
+        if (q.status === 200 || q.status === 201) { const v = await q.json().catch(() => ({})); if (v.id) upload.video_id = v.id; }
+      } catch { /* can't tell: start again */ }
+    }
+    if (!upload.video_id) Object.assign(upload, { session_uri: null, offset: 0 });
+  }
   upload.src = src;
   const save = async (patch) => {
     Object.assign(upload, patch);
@@ -160,6 +171,8 @@ export async function handleError(post, e) {
     return 'waiting for the PC';
   }
   console.error('publish error', post.id, msg);
+  // A dropped database connection (or similar) says nothing about the post: try again, keeping its progress.
+  if (!(e instanceof PlatformError) && !e.status && (/^(08|57P|53)/.test(String(e.code || '')) || /CONNECTION|ECONN|EPIPE|ETIMEDOUT|terminat/i.test(`${e.code} ${msg}`))) e.transient = true;
   if (e.tokenInvalid) {
     await sql`update postroom.posts set status = 'failed', error = ${msg}, attempts = ${attempts}, locked_until = null, updated_at = now() where id = ${post.id}`;
     await logEvent({ postId: post.id, accountId: post.account_id, level: 'error', message: msg });
@@ -180,6 +193,22 @@ export async function handleError(post, e) {
   return 'failed';
 }
 
+/** Jobs that take minutes. Each one only starts if its time fits. */
+export async function longJobs(deadline = Date.now() + 240000) {
+  const out = {};
+  const cr = await import('./commentreplies.js');
+  if (Date.now() < deadline - 60000) out.ytComments = await throttle('yt-comments', 5 * 60, () => cr.pollYoutubeComments()).catch((e) => ({ error: e.message }));
+  if (Date.now() < deadline - 60000) out.commentDrafts = await throttle('comment-drafts', 3 * 60, () => cr.draftCommentReplies()).catch((e) => ({ error: e.message }));
+  // Weekly report (Monday 10:00 IST onward): about 2 minutes per brand.
+  if (Date.now() < deadline - 150000) {
+    out.weekly = await throttle('weekly-reports', 9 * 60, async () => {
+      const { runWeeklyReports } = await import('./reports.js');
+      return runWeeklyReports({ deadline });
+    }).catch((e) => ({ error: e.message }));
+  }
+  return out;
+}
+
 // ---------- housekeeping: token refresh, analytics, cleanup ----------
 export async function housekeeping(deadline = Date.now() + 60000) {
   const out = {};
@@ -196,25 +225,17 @@ export async function housekeeping(deadline = Date.now() + 60000) {
   if (Date.now() < deadline - 25000) out.postInsights = await throttle('post-insights', 3 * 3600, () => collectPostInsights({ deadline }));
   if (Date.now() < deadline - 25000) out.daily = await throttle('account-daily', 3 * 3600, () => collectAccountInsights({ kinds: ['daily'] }));
   if (Date.now() < deadline - 25000) out.audience = await throttle('account-audience', 12 * 3600, () => collectAccountInsights({ kinds: ['audience'] }));
-  // Comment replies (review first): YouTube comments every 5 min; Claude drafts replies every 3 min
-  if (Date.now() < deadline - 60000) {
-    const cr = await import('./commentreplies.js');
-    out.ytComments = await throttle('yt-comments', 5 * 60, () => cr.pollYoutubeComments()).catch((e) => ({ error: e.message }));
-    if (Date.now() < deadline - 60000) out.commentDrafts = await throttle('comment-drafts', 3 * 60, () => cr.draftCommentReplies()).catch((e) => ({ error: e.message }));
-  }
   out.reminders = await sendReminders().catch((e) => ({ error: e.message }));
-  // Weekly report (Monday 10:00 IST onward): needs ~2 minutes per brand, so only when the tick has room.
-  if (Date.now() < deadline - 150000) {
-    out.weekly = await throttle('weekly-reports', 9 * 60, async () => {
-      const { runWeeklyReports } = await import('./reports.js');
-      return runWeeklyReports({ deadline });
-    }).catch((e) => ({ error: e.message }));
-  }
+  // The slow jobs (YouTube comments, Claude's reply drafts, weekly reports) need minutes: where the tick is long
+  // enough they run here; on the PC they have their own timer (scripts/serve.mjs → longJobs).
+  if (Date.now() < deadline - 60000 && !process.env.POSTROOM_HOST) Object.assign(out, await longJobs(deadline));
   out.lab = await throttle('lab-kick', 50, async () => { const lj = await import('./labjobs.js'); return (await lj.hasOpenJobs()) ? lj.kick() : false; }).catch((e) => ({ error: e.message }));
   out.cleanup = await throttle('media-cleanup', 6 * 3600, cleanupMedia);
   out.prune = await throttle('prune', 86400, async () => {
     const r = await db()`delete from postroom.events where at < now() - interval '90 days'`;
-    return { events: r.count };
+    const m = await db()`delete from postroom.post_metrics where at < now() - interval '180 days'`;
+    const n = await db()`delete from postroom.notifications where created_at < now() - interval '60 days'`;
+    return { events: r.count, metrics: m.count, notifications: n.count };
   });
   return out;
 }
@@ -313,7 +334,8 @@ export async function collectMetrics({ deadline = Date.now() + 120000, force = f
         else interval '12 hours' end)`}
     order by published_at desc limit 150`;
   const byAccount = new Map();
-  for (const p of posts) byAccount.set(p.account_id, [...(byAccount.get(p.account_id) || []), p]);
+  // at most 25 posts per account per run (newest first): the rest follow on the next run, so posting never waits long
+  for (const p of posts) { const l = byAccount.get(p.account_id) || []; if (l.length < 25) byAccount.set(p.account_id, [...l, p]); }
   let updated = 0;
   for (const [accountId, list] of byAccount) {
     if (Date.now() > deadline - 15000) break;

@@ -1398,7 +1398,7 @@ test('fail-safe: while the PC is alive the cloud does nothing; when it goes quie
   assert.equal(notes.length, 0);
 
   // the PC goes quiet for 4 minutes: the cloud posts what it has a copy of, and says so
-  await core.kvSet('host_heartbeat', { at: new Date(Date.now() - 4 * 60000).toISOString(), host: 'pc' });
+  await sql`update postroom.kv set updated_at = now() - interval '4 minutes' where key = 'host_heartbeat'`;
   state.igStatusPolls = 5;
   try {
     for (let i = 0; i < 4; i++) {
@@ -1521,4 +1521,29 @@ test('a copy of Postroom with the wrong encryption key never flags accounts (the
   await assert.rejects(acc.accessToken({ ...a, access_token_enc: 'garbage' }), (e) => e.tokenInvalid);
   assert.equal((await sql`select status from postroom.accounts where id = ${a.id}`)[0].status, 'needs_reconnect');
   await sql`update postroom.accounts set access_token_enc = ${a.access_token_enc}, status = 'active', status_detail = null where id = ${a.id}`;
+});
+
+test('reliability: a dropped database connection is retried (not failed); Retry never reposts something already live; own files are read from disk', { skip }, async () => {
+  const [acct] = await sql`select id from postroom.accounts where username = 'brand.one'`;
+  const [p] = await sql`insert into postroom.posts (account_id, platform, kind, caption, scheduled_at, status, approved_at)
+    values (${acct.id}, 'instagram', 'reel', 'db hiccup', now(), 'processing', now()) returning *`;
+  const dbErr = Object.assign(new Error('write CONNECTION_DESTROYED aws-0-ap-south-1.pooler.supabase.com:6543'), { code: 'CONNECTION_DESTROYED' });
+  assert.match(await publisher.handleError(p, dbErr), /retry/);
+  assert.equal((await sql`select status from postroom.posts where id = ${p.id}`)[0].status, 'processing');
+  // a failed post that Instagram already published: Retry keeps that, so it can't go out twice
+  await sql`update postroom.posts set status = 'failed', upload = ${sql.json({ stage: 'published', media_id: 'live1', container_id: 'c1' })} where id = ${p.id}`;
+  await posts.retryPost(p.id);
+  const [r] = await sql`select upload from postroom.posts where id = ${p.id}`;
+  assert.equal(r.upload.media_id, 'live1');
+  // nothing published yet: Retry starts clean
+  await sql`update postroom.posts set status = 'failed', upload = ${sql.json({ container_id: 'c2' })} where id = ${p.id}`;
+  await posts.retryPost(p.id);
+  assert.deepEqual((await sql`select upload from postroom.posts where id = ${p.id}`)[0].upload, {});
+  await sql`update postroom.posts set status = 'cancelled' where id = ${p.id}`;
+  // the PC reads its own media from disk (not back through the public tunnel), whatever address it was saved under
+  const storage = await import('../api/_lib/storage.js');
+  fs.mkdirSync('/var/tmp/pr-test-media', { recursive: true });
+  fs.writeFileSync('/var/tmp/pr-test-media/disk1.mp4', Buffer.from('0123456789'));
+  assert.equal((await storage.fetchRange('https://old-address.example/dev-media/disk1.mp4', 2, 5)).toString(), '2345');
+  assert.equal((await storage.fetchWhole('https://app.test/dev-media/disk1.mp4')).toString(), '0123456789');
 });

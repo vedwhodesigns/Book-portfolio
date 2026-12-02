@@ -218,6 +218,17 @@ beat();
 setInterval(beat, 30000);
 setTimeout(runBackup, 15000);
 setInterval(runBackup, 120000);
+// ---- slow jobs (YouTube comments, Claude's reply drafts, weekly reports) on their own timer, so posting never waits
+let longRunning = false;
+async function runLong() {
+  if (longRunning) return;
+  longRunning = true;
+  try { await (await import('../api/_lib/publisher.js')).longJobs(Date.now() + 240000); }
+  catch (e) { console.error(`${new Date().toISOString()} slow jobs failed: ${e.message}`); }
+  finally { longRunning = false; }
+}
+setTimeout(runLong, 90000);
+setInterval(runLong, 3 * 60000);
 lab.setLocalRunner(runLab);
 setTimeout(runTick, 5000);
 setInterval(runTick, 60000);

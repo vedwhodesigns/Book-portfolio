@@ -97,6 +97,7 @@ export async function findPublished({ uid, token, account, post }) {
   const since = new Date(post.processing_started_at || post.scheduled_at || 0).getTime() - 10 * 60e3;
   const want = capKey(post.caption);
   const recent = (r.data || []).filter((m) => !m.timestamp || new Date(String(m.timestamp).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')).getTime() >= since);
+  if (post.kind === 'story') return null; // stories aren't in this list: never mistake a feed post for one
   return (recent.find((m) => want && capKey(m.caption) === want) || (want ? null : recent[0]))?.id || null;
 }
 
