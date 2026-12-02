@@ -73,7 +73,8 @@ export async function linkPreview(url) {
       const j = await getJson(`https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`);
       Object.assign(out, { title: j.title, author: j.author_name, thumb_url: j.thumbnail_url });
     } else {
-      const r = await fetchT(url, { headers: { 'user-agent': 'Mozilla/5.0 (compatible; facebookexternalhit/1.1)', accept: 'text/html' } }, 10000);
+      const { fetchPublic } = await import('./netguard.js');
+      const r = await fetchPublic(url, { headers: { 'user-agent': 'Mozilla/5.0 (compatible; facebookexternalhit/1.1)', accept: 'text/html' } }, 10000);
       if (r.ok) {
         const html = (await r.text()).slice(0, 400000);
         out.title = meta(html, 'og:title') || (/<title>([^<]*)<\/title>/i.exec(html) || [])[1] || null;

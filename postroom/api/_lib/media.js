@@ -5,6 +5,8 @@ import { putFile, deleteFile, storageMode, fetchWhole } from './storage.js';
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
 const VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
 export const ALLOWED_TYPES = [...IMAGE_TYPES, ...VIDEO_TYPES];
+const EXT_FOR = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/heic': 'heic', 'image/heif': 'heif',
+  'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/x-m4v': 'm4v' };
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024 * 1024;
 
 export function mediaRow(m) {
@@ -95,14 +97,17 @@ export async function importFromUrl({ url, filename = null }) {
     throw new HttpError(400, 'That is not a valid URL.');
   }
   if (!/^https?:$/.test(u.protocol)) throw new HttpError(400, 'Only http(s) links can be imported.');
-  const res = await fetchT(u.href, { redirect: 'follow' }, 240000);
+  const { fetchPublic } = await import('./netguard.js');
+  const res = await fetchPublic(u.href, {}, 240000);
   if (!res.ok) throw new HttpError(400, `Couldn't download that link (HTTP ${res.status}).`);
   const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   if (!ALLOWED_TYPES.includes(type)) throw new HttpError(400, `That link is ${type || 'an unknown type'}, not an image or video file. Use a direct file link.`);
   const len = Number(res.headers.get('content-length') || 0);
   if (len > 500 * 1024 * 1024) throw new HttpError(400, 'Files over 500 MB must be uploaded in the app instead.');
   const buf = Buffer.from(await res.arrayBuffer());
-  const name = filename || decodeURIComponent(u.pathname.split('/').pop() || 'import') || 'import';
+  // the stored name always ends in the extension of the checked file type (never .html, .svg …)
+  const base = String(filename || decodeURIComponent(u.pathname.split('/').pop() || '') || 'import').replace(/\.[^.]*$/, '').slice(0, 80) || 'import';
+  const name = `${base}.${EXT_FOR[type] || 'bin'}`;
   const stored = await putFile(`media/${name}`, buf, type);
   return registerMedia({ url: stored.url, pathname: stored.pathname, content_type: type, size_bytes: buf.length, filename: name, source: 'url' });
 }

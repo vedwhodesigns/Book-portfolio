@@ -381,6 +381,9 @@ export async function archivePost(id, { undo = false, by = 'app' } = {}) {
   const [p] = await db()`select * from postroom.posts where id = ${id}`;
   if (!p) throw new HttpError(404, 'Post not found.');
   if (p.status !== 'published' || !p.external_id) throw new HttpError(400, 'Only published posts can be archived.');
+  if (undo && !p.archived_at) throw new HttpError(400, 'This post isn\'t archived in Postroom, so there is nothing to undo.');
+  // Making a video public again is publishing it: only the owner, in the app, can do that.
+  if (undo && by === 'claude') throw new HttpError(403, 'Only you can make an archived post public again (open it in Postroom → Unarchive).');
   if (p.platform !== 'youtube') {
     // Instagram doesn't let apps archive posts (and its API keeps listing archived ones): mark it here so analytics
     // leaves it out; the person archives it in the Instagram app.

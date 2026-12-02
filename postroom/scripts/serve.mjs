@@ -49,7 +49,9 @@ const { tick } = await import('../api/_lib/publisher.js');
 const lab = await import('../api/_lib/labjobs.js');
 
 const PORT = Number(env.PORT || 3000);
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webmanifest': 'application/manifest+json', '.md': 'text/markdown; charset=utf-8', '.ps1': 'text/plain; charset=utf-8', '.sh': 'text/plain; charset=utf-8', '.json': 'application/json' };
+const TYPES = { '.gif': 'image/gif', '.webm': 'video/webm', '.m4v': 'video/x-m4v', '.heic': 'image/heic', '.heif': 'image/heif', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webmanifest': 'application/manifest+json', '.md': 'text/markdown; charset=utf-8', '.ps1': 'text/plain; charset=utf-8', '.sh': 'text/plain; charset=utf-8', '.json': 'application/json' };
+const MAX_JSON = 5 * 1024 * 1024;
+const MEDIA_EXT = /\.(jpe?g|png|webp|gif|heic|heif|mp4|mov|m4v|webm)$/i;
 const NO_CACHE = new Set(['index.html', 'app.js', 'app.css', 'sw.js', 'manifest.webmanifest']);
 
 // Text files are sent gzip-compressed (about 4× smaller through the tunnel) with an ETag, so a phone that already has
@@ -94,8 +96,15 @@ const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x');
     if (u.pathname.startsWith('/api/')) {
       if (u.pathname !== '/api/media/local-upload' && /json/.test(req.headers['content-type'] || '')) {
+        // nobody needs to send more than a few MB of JSON; refuse bigger bodies before reading them into memory
+        if (Number(req.headers['content-length'] || 0) > MAX_JSON) { res.writeHead(413, { 'content-type': 'application/json' }); return res.end('{"error":"Too large"}'); }
         const chunks = [];
-        for await (const c of req) chunks.push(c);
+        let size = 0;
+        for await (const c of req) {
+          size += c.length;
+          if (size > MAX_JSON) { res.writeHead(413, { 'content-type': 'application/json' }); res.end('{"error":"Too large"}'); req.destroy(); return; }
+          chunks.push(c);
+        }
         req.body = Buffer.concat(chunks).toString('utf8') || undefined;
       }
       req.query = { ...Object.fromEntries(u.searchParams), __p: u.pathname.replace(/^\/api\//, '') };
@@ -118,7 +127,13 @@ const server = http.createServer(async (req, res) => {
     }
     res.setHeader('x-frame-options', 'DENY');
     res.setHeader('referrer-policy', 'strict-origin-when-cross-origin');
-    if (u.pathname.startsWith('/dev-media/')) return serveFile(req, res, path.join(LOCAL_DIR(), path.basename(decodeURIComponent(u.pathname))), { cache: true });
+    if (u.pathname.startsWith('/dev-media/')) {
+      // only picture and video files, never pages or scripts, and nothing they contain may run
+      const name = path.basename(decodeURIComponent(u.pathname));
+      if (!MEDIA_EXT.test(name)) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
+      res.setHeader('content-security-policy', "default-src 'none'; sandbox");
+      return serveFile(req, res, path.join(LOCAL_DIR(), name), { cache: true });
+    }
     const rel = u.pathname === '/' ? 'index.html' : decodeURIComponent(u.pathname.slice(1));
     const safe = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
     return serveFile(req, res, path.join(ROOT, 'public', safe), { cache: !NO_CACHE.has(safe) && /\.(png|svg|jpg)$/.test(safe) });

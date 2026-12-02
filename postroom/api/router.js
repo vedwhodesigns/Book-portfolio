@@ -51,19 +51,31 @@ function requireAuth(req) {
   if (!isAuthed(req)) throw new HttpError(401, 'Sign in to Postroom first.');
 }
 
-const loginAttempts = new Map();
+// Login guessing: only failed attempts count. Per address (pruned), plus a cap for everyone together, because the
+// address can be faked through the tunnel. A correct password always resets the caller's count.
+const loginFails = new Map();
+let globalFails = [];
+const WINDOW = 15 * 60e3;
+function clientKey(req) {
+  return String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',').pop().trim() || 'unknown';
+}
 function rateLimitLogin(req) {
-  const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
   const now = Date.now();
-  const rec = (loginAttempts.get(ip) || []).filter((t) => now - t < 15 * 60e3);
-  if (rec.length >= 10) throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
-  rec.push(now);
-  loginAttempts.set(ip, rec);
+  globalFails = globalFails.filter((t) => now - t < WINDOW);
+  for (const [k, v] of loginFails) { const keep = v.filter((t) => now - t < WINDOW); if (keep.length) loginFails.set(k, keep); else loginFails.delete(k); }
+  if ((loginFails.get(clientKey(req)) || []).length >= 10 || globalFails.length >= 40) throw new HttpError(429, 'Too many wrong passwords. Try again in 15 minutes.');
+}
+function recordLoginFail(req) {
+  const now = Date.now();
+  globalFails.push(now);
+  const k = clientKey(req);
+  if (loginFails.size < 5000 || loginFails.has(k)) loginFails.set(k, [...(loginFails.get(k) || []), now]);
 }
 
 function parseSignedRequest(sr) {
   const [sig, payload] = String(sr || '').split('.');
   if (!sig || !payload) throw new HttpError(400, 'Bad signed_request');
+  if (!env('IG_APP_SECRET')) throw new HttpError(404, 'Not found'); // never accept a signature made with an empty key
   const expected = crypto.createHmac('sha256', env('IG_APP_SECRET')).update(payload).digest('base64url');
   if (!safeEqual(sig, expected)) throw new HttpError(400, 'Bad signature');
   return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
@@ -121,7 +133,8 @@ export default async function handler(req, res) {
       rateLimitLogin(req);
       const { password } = await body(req);
       if (!env('APP_PASSWORD')) throw new HttpError(500, 'APP_PASSWORD is not set in Vercel.');
-      if (!safeEqual(String(password || ''), env('APP_PASSWORD'))) throw new HttpError(401, 'Wrong password.');
+      if (!safeEqual(String(password || ''), env('APP_PASSWORD'))) { recordLoginFail(req); throw new HttpError(401, 'Wrong password.'); }
+      loginFails.delete(clientKey(req));
       return send(res, 200, { ok: true }, { 'set-cookie': sessionCookie() });
     }
     if (p === 'logout') return send(res, 200, { ok: true }, { 'set-cookie': clearCookie() });
@@ -131,6 +144,8 @@ export default async function handler(req, res) {
         await db()`select 1`;
         return send(res, 200, { ok: true });
       } catch (e) {
+        // Details only for the signed-in owner; outsiders just learn it's down.
+        if (!isAuthed(req)) return send(res, 503, { ok: false, error: 'Database not reachable' });
         // Shape of the connection settings only — never values.
         const h = env('DB_HOST');
         return send(res, 500, {
