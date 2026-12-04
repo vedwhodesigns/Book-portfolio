@@ -172,7 +172,7 @@ export async function handleError(post, e) {
   }
   console.error('publish error', post.id, msg);
   // A dropped database connection (or similar) says nothing about the post: try again, keeping its progress.
-  if (!(e instanceof PlatformError) && !e.status && (/^(08|57P|53)/.test(String(e.code || '')) || /CONNECTION|ECONN|EPIPE|ETIMEDOUT|terminat/i.test(`${e.code} ${msg}`))) e.transient = true;
+  if (!(e instanceof PlatformError) && !e.status && (/^(08|57|53|40001|40P01)/.test(String(e.code || '')) || /CONNECTION|ECONN|EPIPE|ETIMEDOUT|terminat|statement timeout|canceling statement|timeout/i.test(`${e.code} ${msg}`))) e.transient = true;
   if (e.tokenInvalid) {
     await sql`update postroom.posts set status = 'failed', error = ${msg}, attempts = ${attempts}, locked_until = null, updated_at = now() where id = ${post.id}`;
     await logEvent({ postId: post.id, accountId: post.account_id, level: 'error', message: msg });

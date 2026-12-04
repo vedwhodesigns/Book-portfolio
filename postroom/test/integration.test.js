@@ -1536,6 +1536,9 @@ test('reliability: a dropped database connection is retried (not failed); Retry 
   const dbErr = Object.assign(new Error('write CONNECTION_DESTROYED aws-0-ap-south-1.pooler.supabase.com:6543'), { code: 'CONNECTION_DESTROYED' });
   assert.match(await publisher.handleError(p, dbErr), /retry/);
   assert.equal((await sql`select status from postroom.posts where id = ${p.id}`)[0].status, 'processing');
+  // the database cancelling a slow query (statement timeout, code 57014) is the same kind of hiccup
+  const timeout = Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
+  assert.match(await publisher.handleError({ ...p, attempts: 0 }, timeout), /retry/);
   // a failed post that Instagram already published: Retry keeps that, so it can't go out twice
   await sql`update postroom.posts set status = 'failed', upload = ${sql.json({ stage: 'published', media_id: 'live1', container_id: 'c1' })} where id = ${p.id}`;
   await posts.retryPost(p.id);
