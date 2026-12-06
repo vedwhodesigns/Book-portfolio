@@ -216,6 +216,14 @@ export async function housekeeping(deadline = Date.now() + 60000) {
   // posts made straight in Instagram / YouTube (not through Postroom) join the stats every hour
   if (Date.now() < deadline - 30000) out.synced = await throttle('sync-posts', 3600, async () => (await import('./sync.js')).syncExternalPosts({ days: 14 })).catch((e) => ({ error: e.message }));
   // Instagram DMs every minute, comments every ~3 minutes (works while the Meta app is unpublished).
+  // DMs stored without their contents (shared reels before 'shares' were read): re-read those conversations, hourly
+  if (Date.now() < deadline - 35000) out.dmFill = await throttle('dm-backfill', 3600, async () => {
+    const inbox = await import('./inbox.js');
+    const threads = await db()`select distinct thread_id from postroom.dm_messages where text is null and attachments is null limit 3`;
+    const r = [];
+    for (const t of threads) r.push(await inbox.backfillThread(t.thread_id, { maxPages: 10 }).catch((e) => ({ error: e.message })));
+    return r;
+  }).catch((e) => ({ error: e.message }));
   out.inbox = await throttle('inbox-dms', 50, () => pollInbox({ dms: true, comments: false, deadline: deadline - 15000 }));
   if (Date.now() < deadline - 25000) out.comments = await throttle('inbox-comments', 170, () => pollInbox({ dms: false, comments: true, deadline: deadline - 15000 }));
   // Stats: checked every ~10 min; each post is refreshed on an age-based schedule (see collectMetrics).
