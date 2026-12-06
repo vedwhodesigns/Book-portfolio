@@ -1556,3 +1556,19 @@ test('reliability: a dropped database connection is retried (not failed); Retry 
   assert.equal((await storage.fetchRange('https://old-address.example/dev-media/disk1.mp4', 2, 5)).toString(), '2345');
   assert.equal((await storage.fetchWhole('https://app.test/dev-media/disk1.mp4')).toString(), '0123456789');
 });
+
+test('DMs: reels shared in a conversation are kept (the inbox check returns them as "shares"); empty ones get filled in; Claude can list them', { skip }, async () => {
+  const inbox = await import('../api/_lib/inbox.js');
+  const atts = inbox.msgAttachments({ shares: { data: [{ link: 'https://www.instagram.com/reel/ABC123/', name: 'Caption of the reel' }] } });
+  assert.deepEqual(atts, [{ type: 'ig_reel', payload: { url: 'https://www.instagram.com/reel/ABC123/', title: 'Caption of the reel' } }]);
+  assert.equal(inbox.msgAttachments({}), null);
+  const [acct] = await sql`select * from postroom.accounts where external_id = '17841400000000001'`;
+  // stored empty first (the old way), then the same message again with its reel: filled in, not duplicated
+  await inbox._storeMessage(acct, 'igsid-share', { mid: 'mid-share-1', direction: 'out', text: null, attachments: null, at: new Date(), source: 'sync' });
+  await inbox._storeMessage(acct, 'igsid-share', { mid: 'mid-share-1', direction: 'out', text: null, attachments: atts, at: new Date(), source: 'sync' });
+  const rows = await sql`select m.attachments, m.thread_id from postroom.dm_messages m where m.mid = 'mid-share-1'`;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].attachments[0].payload.url, 'https://www.instagram.com/reel/ABC123/');
+  const links = await inbox.sharedLinks(rows[0].thread_id);
+  assert.deepEqual(links.map((l) => [l.type, l.url, l.from]), [['ig_reel', 'https://www.instagram.com/reel/ABC123/', 'us']]);
+});

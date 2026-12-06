@@ -168,6 +168,7 @@ export const TOOLS = [
   { name: 'post_insights', description: 'One published post: its stats over time (growth curve), watch metrics (avg watch time, skip rate / hold at 3 s, avg % viewed, subs gained) and, for YouTube, the audience retention curve.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
   // ---- Instagram DMs ----
   { name: 'inbox_threads', description: 'List Instagram DM conversations across the connected accounts (newest first), with unread counts and whether a reply is still allowed (Instagram only allows replies within 24h of their last message).', inputSchema: { type: 'object', properties: { account_id: { type: 'string' }, q: { type: 'string', description: 'Search username or last message' } } } },
+  { name: 'dm_shared_reels', description: 'Every reel and post link shared in an Instagram DM conversation (e.g. reels the user sends between their own accounts as references), newest first, with the caption. Re-reads the whole conversation first so nothing is missing. Feed the links to analyze_link (Video Lab) or save_reference.', inputSchema: { type: 'object', properties: { with: { type: 'string', description: 'The other person, e.g. parikhvedant' }, account: { type: 'string', description: 'Our account, e.g. bharatin8bit' }, refresh: { type: 'boolean', description: 'Re-read the conversation from Instagram first (default true)' }, limit: { type: 'number' } }, required: ['with'] } },
   { name: 'inbox_thread', description: 'Read one DM conversation (messages oldest → newest).', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
   { name: 'draft_dm_reply', description: 'Save a suggested reply on a DM conversation. It is NOT sent: the user reviews and sends it from Postroom → Inbox. Keep it brief, in their language, and never invent prices, dates or links.', inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Conversation id from inbox_threads' }, text: { type: 'string' } }, required: ['id', 'text'] } },
   { name: 'comment_replies', description: 'Comments on our Instagram and YouTube posts with Claude\'s suggested public replies waiting for review (status draft or needs_you, with a note why). Replies are only posted when the owner approves them in Postroom → Inbox → Comments.', inputSchema: { type: 'object', properties: { all: { type: 'boolean', description: 'Include already handled comments too' } } } },
@@ -319,7 +320,17 @@ async function callTool(name, a = {}) {
     case 'schedule_post': return schedulePost(a.id, { scheduled_at: a.scheduled_at || null, group: a.group !== false, by: 'claude' });
     case 'get_analytics': return overview(a);
     case 'inbox_threads': return (await inbox.listThreads(a)).map((t) => ({ id: t.id, account: `@${t.account_username}`, with: t.username ? `@${t.username}` : t.igsid, last: t.last_text, last_at: t.last_message_at, unread: t.unread, can_reply: t.can_reply, has_draft: !!t.draft_text }));
-    case 'inbox_thread': { const t = await inbox.getThread(a.id, { markRead: false }); return { id: t.id, account: `@${t.account_username}`, with: t.username ? `@${t.username}` : t.igsid, can_reply: t.can_reply, window_ends_at: t.window_ends_at, messages: t.messages.map((m) => ({ from: m.direction === 'in' ? 'them' : 'us', text: m.text, at: m.created_at })) }; }
+    case 'inbox_thread': { const t = await inbox.getThread(a.id, { markRead: false }); return { id: t.id, account: `@${t.account_username}`, with: t.username ? `@${t.username}` : t.igsid, can_reply: t.can_reply, window_ends_at: t.window_ends_at, messages: t.messages.map((m) => ({ from: m.direction === 'in' ? 'them' : 'us', text: m.text, shared: (Array.isArray(m.attachments) ? m.attachments : []).map((x) => x.payload?.url).filter(Boolean), at: m.created_at })) }; }
+    case 'dm_shared_reels': {
+      const acct = String(a.account || '').replace(/^@/, '');
+      const who = String(a.with || '').replace(/^@/, '');
+      const [t] = await db()`select t.id from postroom.dm_threads t join postroom.accounts a on a.id = t.account_id
+        where t.username = ${who} ${acct ? db()`and a.username = ${acct}` : db()``} order by t.last_message_at desc nulls last limit 1`;
+      if (!t) throw new HttpError(404, `No DM conversation with @${who}${acct ? ` on @${acct}` : ''}.`);
+      const refreshed = a.refresh === false ? null : await inbox.backfillThread(t.id).catch((e) => ({ error: e.message }));
+      const links = await inbox.sharedLinks(t.id, { limit: Math.min(Number(a.limit) || 300, 1000) });
+      return { thread_id: t.id, refreshed, count: links.length, items: links };
+    }
     case 'draft_dm_reply': await inbox.saveDraft(a.id, a.text, 'claude'); return { saved: true, next: 'Draft saved. The user reviews and sends it in Postroom → Inbox.' };
     case 'list_automations': return inbox.listRules();
     case 'create_automation': {

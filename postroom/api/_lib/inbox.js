@@ -53,8 +53,25 @@ async function upsertThread(account, igsid, patch = {}) {
 /** The ID family of a Meta message ID (first 4 characters of its base64). */
 export const midFamily = (mid) => String(mid || '').slice(0, 4);
 
+/** A message's files and shared posts/reels. The inbox check returns shared reels under "shares", not "attachments". */
+export function msgAttachments(m) {
+  const out = [...(m.attachments?.data || [])];
+  for (const sh of m.shares?.data || []) {
+    if (!sh?.link) continue;
+    out.push({ type: /\/reels?\//.test(sh.link) ? 'ig_reel' : 'share', payload: { url: sh.link, title: sh.name || sh.description || null } });
+  }
+  return out.length ? out : null;
+}
+
 async function storeMessage(account, igsid, { mid, direction, text, attachments, at, source = 'webhook', ruleId = null }) {
   const thread = await upsertThread(account, igsid);
+  // a message stored earlier without its contents (e.g. a shared reel before shares were read) gets them filled in
+  if (mid && (text || attachments)) {
+    const filled = await db()`update postroom.dm_messages set text = coalesce(text, ${text || null}),
+        attachments = coalesce(attachments, ${attachments ? db().json(attachments) : null})
+      where mid = ${mid} and text is null and attachments is null returning id`;
+    if (filled.length) return { inserted: false, thread };
+  }
   const created = at ? new Date(at) : new Date();
   // Meta gives one message two IDs: webhooks send "aWdf…" (ig_message_item), the conversations API "bmV3…"
   // (new_ig_dm_item), and a reply we send may come back under either. Same thread, same direction, same text within
@@ -353,7 +370,7 @@ export async function syncConversations(accountId, { limit = 25 } = {}) {
   const token = await accessToken(account);
   const convs = await igGet(`${account.external_id}/conversations`, token, {
     platform: 'instagram', limit,
-    fields: 'participants,updated_time,messages.limit(20){id,message,from,to,created_time,attachments}',
+    fields: 'participants,updated_time,messages.limit(20){id,message,from,to,created_time,attachments,shares{link,name,description}}',
   }, account);
   let messages = 0;
   for (const c of convs.data || []) {
@@ -364,12 +381,46 @@ export async function syncConversations(accountId, { limit = 25 } = {}) {
       const out = String(m.from?.id) === String(account.external_id);
       const r = await storeMessage(account, other.id, {
         mid: m.id, direction: out ? 'out' : 'in', text: m.message || null,
-        attachments: m.attachments?.data || null, at: m.created_time, source: 'sync',
+        attachments: msgAttachments(m), at: m.created_time, source: 'sync',
       });
       if (r.inserted) messages++;
     }
   }
   return { conversations: (convs.data || []).length, messages };
+}
+
+/** Re-read a whole conversation (all pages) to fill in messages stored without their contents. */
+export async function backfillThread(threadId, { maxPages = 20 } = {}) {
+  const [t] = await db()`select t.*, a.id as acc_id from postroom.dm_threads t join postroom.accounts a on a.id = t.account_id where t.id = ${threadId}`;
+  if (!t) throw new HttpError(404, 'Conversation not found.');
+  const account = await igAccount(t.acc_id);
+  const token = await accessToken(account);
+  const convs = await igGet(`${account.external_id}/conversations`, token, { platform: 'instagram', user_id: t.igsid, fields: 'id' }, account);
+  const conv = convs.data?.[0];
+  if (!conv) return { pages: 0, filled: 0 };
+  let after = null, pages = 0, seen = 0;
+  const before = (await db()`select count(*)::int as n from postroom.dm_messages where thread_id = ${threadId} and text is null and attachments is null`)[0].n;
+  for (; pages < maxPages; pages++) {
+    const r = await igGet(`${conv.id}/messages`, token, { fields: 'id,message,from,created_time,attachments,shares{link,name,description}', limit: 50, ...(after ? { after } : {}) }, account);
+    for (const m of r.data || []) {
+      seen++;
+      await storeMessage(account, t.igsid, { mid: m.id, direction: String(m.from?.id) === String(account.external_id) ? 'out' : 'in',
+        text: m.message || null, attachments: msgAttachments(m), at: m.created_time, source: 'sync' });
+    }
+    after = r.paging?.cursors?.after;
+    if (!after || !r.paging?.next) { pages++; break; }
+  }
+  const left = (await db()`select count(*)::int as n from postroom.dm_messages where thread_id = ${threadId} and text is null and attachments is null`)[0].n;
+  return { pages, messages: seen, filled: before - left, still_empty: left };
+}
+
+/** Every reel/post link shared in a conversation, newest first. */
+export async function sharedLinks(threadId, { limit = 500 } = {}) {
+  const rows = await db()`select m.direction, m.created_at, a as att from postroom.dm_messages m,
+      jsonb_array_elements(case when jsonb_typeof(m.attachments) = 'array' then m.attachments else '[]'::jsonb end) a
+    where m.thread_id = ${threadId} order by m.created_at desc limit ${limit}`;
+  return rows.map((r) => ({ type: r.att.type, url: r.att.payload?.url || null, title: r.att.payload?.title ? String(r.att.payload.title).slice(0, 200) : null,
+    from: r.direction === 'out' ? 'us' : 'them', at: r.created_at })).filter((x) => x.url);
 }
 
 // ---------- polling ----------
@@ -391,7 +442,7 @@ async function pollBaseline(account) {
 async function pollDMs(account, token, since, automate) {
   const convs = await igGet(`${account.external_id}/conversations`, token, {
     platform: 'instagram', limit: 10,
-    fields: 'participants,updated_time,messages.limit(10){id,message,from,to,created_time,attachments}',
+    fields: 'participants,updated_time,messages.limit(10){id,message,from,to,created_time,attachments,shares{link,name,description}}',
   }, account);
   let fresh = 0;
   let autos = 0;
@@ -407,7 +458,7 @@ async function pollDMs(account, token, since, automate) {
       const at = metaDate(m.created_time);
       const r = await storeMessage(account, other.id, {
         mid: m.id, direction: out ? 'out' : 'in', text: m.message || null,
-        attachments: m.attachments?.data || null, at, source: out ? 'sync' : at >= since ? 'poll' : 'sync',
+        attachments: msgAttachments(m), at, source: out ? 'sync' : at >= since ? 'poll' : 'sync',
       });
       thread = r.thread || thread;
       if (r.inserted && !out && at >= since) { fresh++; lastNew = { text: m.message || null, at }; }
