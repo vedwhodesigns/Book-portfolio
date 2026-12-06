@@ -76,7 +76,7 @@ const fmtNum = (v) => (v == null ? '?' : Number(v).toLocaleString('en'));
 const ist = (d) => (d ? new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(d)) : '?');
 
 const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-const ALIASES = { c8: 'curiousin8bit', curious: 'curiousin8bit', '8bit': 'curiousin8bit', hic: 'howitclicks', clicks: 'howitclicks', tca: 'thecrimearchives', crime: 'thecrimearchives', crimearchives: 'thecrimearchives' };
+const ALIASES = { b8: 'bharatin8bit', bharat: 'bharatin8bit', c8: 'bharatin8bit', curious: 'bharatin8bit', curiousin8bit: 'bharatin8bit', '8bit': 'bharatin8bit', hic: 'howitclicks', clicks: 'howitclicks', tca: 'thecrimearchives', crime: 'thecrimearchives', crimearchives: 'thecrimearchives' };
 
 /** Our channel names (from brand kits). */
 export async function brandNames() {
@@ -84,7 +84,7 @@ export async function brandNames() {
   return rows.map((r) => r.name);
 }
 
-/** "curious in 8bit", "C8", "@curiousin8bit" → "Curious in 8bit". Throws 400 with the options when it doesn't match one. */
+/** "curious in 8bit", "C8", "@bharatin8bit" → "Bharat in 8bit". Throws 400 with the options when it doesn't match one. */
 export async function resolveBrand(input) {
   const names = await brandNames();
   const want = ALIASES[norm(input)] || norm(input);

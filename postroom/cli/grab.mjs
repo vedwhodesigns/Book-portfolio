@@ -7,7 +7,7 @@
 //   · sound: earshot (if installed) listens to the soundtrack: tags, instruments, tempo/key, sections, sync with cuts
 //   · words: the captions, or Whisper on this computer when there are none (if installed)
 //
-//   node postroom.mjs grab <link or video file> --brand "Curious in 8bit" [--top 3] [--cookies-from firefox] [--cookies cookies.txt]
+//   node postroom.mjs grab <link or video file> --brand "Bharat in 8bit" [--top 3] [--cookies-from firefox] [--cookies cookies.txt]
 //                                 [--only-download] [--no-analyze] [--no-earshot]
 import fs from 'node:fs';
 import os from 'node:os';
@@ -143,9 +143,9 @@ export function frameTimes(m) {
   return { hook, shots: mids, overview };
 }
 
-/** Our channel names, matched like the server does ("c8", "curious in 8bit", "@curiousin8bit" → "Curious in 8bit"). */
+/** Our channel names, matched like the server does ("c8", "curious in 8bit", "@bharatin8bit" → "Bharat in 8bit"). */
 const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-const ALIASES = { c8: 'curiousin8bit', curious: 'curiousin8bit', '8bit': 'curiousin8bit', hic: 'howitclicks', clicks: 'howitclicks', tca: 'thecrimearchives', crime: 'thecrimearchives', crimearchives: 'thecrimearchives' };
+const ALIASES = { b8: 'bharatin8bit', bharat: 'bharatin8bit', c8: 'bharatin8bit', curious: 'bharatin8bit', curiousin8bit: 'bharatin8bit', '8bit': 'bharatin8bit', hic: 'howitclicks', clicks: 'howitclicks', tca: 'thecrimearchives', crime: 'thecrimearchives', crimearchives: 'thecrimearchives' };
 export function matchBrand(input, names) {
   const want = ALIASES[norm(input)] || norm(input);
   if (!want) return null;
@@ -386,7 +386,7 @@ export async function grab(args, ctx) {
     else if (a === '--no-earshot') opts.noEarshot = true;
     else links.push(a);
   }
-  if (!links.length) ctx.die('Usage: node postroom.mjs grab <youtube/instagram link or channel> … --brand "Curious in 8bit" [--top 3] [--cookies-from firefox] [--only-download] [--no-analyze] [--no-earshot]');
+  if (!links.length) ctx.die('Usage: node postroom.mjs grab <youtube/instagram link or channel> … --brand "Bharat in 8bit" [--top 3] [--cookies-from firefox] [--only-download] [--no-analyze] [--no-earshot]');
   if (opts.analyze && !opts.onlyDownload) {
     const names = await ctx.api('research/brands');
     const hit = matchBrand(opts.brand, names);

@@ -1032,23 +1032,23 @@ test('Video Lab: grabbed video is stored with 12 fps frames; read per block; lea
   const vl = await import('../api/_lib/videolab.js');
   // two of our channels
   const accts = await sql`select id from postroom.accounts where status <> 'disconnected' order by id limit 2`;
-  await sql`update postroom.accounts set brand = ${sql.json({ name: 'Curious in 8bit', tone: 'fun Hinglish' })} where id = ${accts[0].id}`;
+  await sql`update postroom.accounts set brand = ${sql.json({ name: 'Bharat in 8bit', tone: 'fun Hinglish' })} where id = ${accts[0].id}`;
   await sql`update postroom.accounts set brand = ${sql.json({ name: 'How It Clicks', tone: 'calm explainer' })} where id = ${accts[1].id}`;
-  assert.equal(await vl.resolveBrand('c8'), 'Curious in 8bit');
+  assert.equal(await vl.resolveBrand('c8'), 'Bharat in 8bit');
   assert.equal(await vl.resolveBrand('how it clicks'), 'How It Clicks');
-  await assert.rejects(vl.resolveBrand(''), /Which channel is this for\? Choose one: Curious in 8bit, How It Clicks/);
+  await assert.rejects(vl.resolveBrand(''), /Which channel is this for\? Choose one: Bharat in 8bit, How It Clicks/);
 
   const seconds = Array.from({ length: 23 }, (_, i) => ({ url: `https://blob.test/s${i}.jpg`, start: i, end: i + 1, fps: 12 }));
   const frames = { hook: 'https://blob.test/h.jpg', shots: 'https://blob.test/s.jpg', overview: 'https://blob.test/o.jpg', hook_times: [0, 0.25], shot_times: [1, 2.8], overview_times: [0.3], seconds };
   const sound = { tool: 'earshot', describe: 'synth pad, 120 BPM, A minor (z +3.4)', timeline: '0:00 riser; 0:02 hit lands on the cut' };
   const r = await research.ingest({
     project: { name: 'Video Lab', source: 'video-lab', niche: 'Videos sent for analysis' },
-    posts: [{ postId: 'vid123', platform: 'youtube', url: 'https://youtu.be/vid123', author: '@someone', type: 'short', caption: 'Why X happens', viewsNum: 50000, likesNum: 2000, transcript: '[00:00] Hello', brand: 'Curious in 8bit', measure: { shot_count: 4, cuts: [2, 3.5], cuts_per_10_seconds: 3.3, frames, motion: [0.1, 0.5], sound, transcript_source: 'captions' } }],
+    posts: [{ postId: 'vid123', platform: 'youtube', url: 'https://youtu.be/vid123', author: '@someone', type: 'short', caption: 'Why X happens', viewsNum: 50000, likesNum: 2000, transcript: '[00:00] Hello', brand: 'Bharat in 8bit', measure: { shot_count: 4, cuts: [2, 3.5], cuts_per_10_seconds: 3.3, frames, motion: [0.1, 0.5], sound, transcript_source: 'captions' } }],
   });
   const id = r.ids.vid123;
   assert.ok(id, 'ingest returns the research post id');
   let row = await research.getResearchPost(id);
-  assert.equal(row.brand, 'Curious in 8bit');
+  assert.equal(row.brand, 'Bharat in 8bit');
   assert.deepEqual(vl.missingBlocks(row), [0, 20]);
 
   // the 12 fps sheets are read in blocks of 20
@@ -1068,7 +1068,7 @@ test('Video Lab: grabbed video is stored with 12 fps frames; read per block; lea
   const fakeVideo = async (content, schema) => {
     if (schema === vl.SECONDS_SCHEMA) return fakeSeconds(content, schema);
     if (schema === vl.LESSONS_SCHEMA) {
-      assert.match(content.at(-1).text, /YOUR TASK: what Curious in 8bit should learn/);
+      assert.match(content.at(-1).text, /YOUR TASK: what Bharat in 8bit should learn/);
       return { model: 'test', out: {
         lessons: [{ area: 'scripting', lesson: 'Open on a question', evidence: '0:00 "Hello"', how_to_apply: 'Start with a Hinglish question' }, { area: 'music_and_sound', lesson: 'Hit on every cut', evidence: '0:02', how_to_apply: 'Place a hit on each cut' }],
         for_brand: { next_video_idea: 'How a jet lands on a carrier', hook_line: 'Ye kaise?', script_outline: ['Question', 'Answer'], visual_plan: 'pixel art', music_plan: 'chiptune, 120 BPM', do: ['short lines'], dont: ['long intro'] },
@@ -1086,8 +1086,8 @@ test('Video Lab: grabbed video is stored with 12 fps frames; read per block; lea
   await assert.rejects(vl.analyzeVideo(id, { ask: fakeVideo }), /Which channel/);
   const a = await vl.analyzeVideo(id, { brand: 'curious', ask: fakeVideo, auto: true });
   assert.deepEqual(blockCalls, [20, 3], 'auto reads the missing block before writing');
-  assert.equal(a.brand, 'Curious in 8bit');
-  assert.equal(a.teardown.for_brand.brand, 'Curious in 8bit');
+  assert.equal(a.brand, 'Bharat in 8bit');
+  assert.equal(a.teardown.for_brand.brand, 'Bharat in 8bit');
   assert.equal(a.model, 'claude:test');
   assert.deepEqual(seen.filter((c) => c.type === 'image').map((c) => c.source.url), [frames.hook, frames.shots, frames.overview]);
   const text = seen.find((c) => c.type === 'text').text;
@@ -1099,16 +1099,16 @@ test('Video Lab: grabbed video is stored with 12 fps frames; read per block; lea
   assert.match(text, /earshot/);
   assert.match(text, /120 BPM, A minor/);
   assert.match(text, /Motion energy per second/);
-  assert.match(text, /for our channel Curious in 8bit/);
+  assert.match(text, /for our channel Bharat in 8bit/);
   assert.match(text, /Tone: fun Hinglish/);
-  assert.match(a.handoff, /# Video Lab → Curious in 8bit/);
+  assert.match(a.handoff, /# Video Lab → Bharat in 8bit/);
   assert.match(a.handoff, /### Scripting\n- \*\*Open on a question\*\*/);
   assert.match(a.handoff, /→ Place a hit on each cut/);
-  assert.match(a.handoff, /## For Curious in 8bit: next video/);
+  assert.match(a.handoff, /## For Bharat in 8bit: next video/);
   assert.match(a.handoff, /120 BPM, A minor/);
   // everything learned for a channel, for that channel's chat
   const L = await vl.brandLearnings({ brand: 'C8' });
-  assert.equal(L.brand, 'Curious in 8bit');
+  assert.equal(L.brand, 'Bharat in 8bit');
   assert.equal(L.videos, 1);
   assert.match(L.markdown, /Open on a question/);
   assert.equal((await vl.brandLearnings({ brand: 'How It Clicks' })).videos, 0);
@@ -1240,7 +1240,7 @@ test('Video Lab from a link (Vercel): job downloads, saves the video, reads 12 f
   const { spawnSync } = await import('node:child_process');
   if (spawnSync('ffmpeg', ['-version']).status !== 0) return;
   const accts = await sql`select id from postroom.accounts where status <> 'disconnected' order by id limit 1`;
-  await sql`update postroom.accounts set brand = ${sql.json({ name: 'Curious in 8bit' })} where id = ${accts[0].id}`;
+  await sql`update postroom.accounts set brand = ${sql.json({ name: 'Bharat in 8bit' })} where id = ${accts[0].id}`;
   const src = '/tmp/postroom-lab-job.mp4';
   spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=red:s=360x640:d=2', '-f', 'lavfi', '-i', 'testsrc2=s=360x640:d=3', '-f', 'lavfi', '-i', 'sine=f=440:d=5',
     '-filter_complex', '[0][1]concat=n=2:v=1:a=0[v]', '-map', '[v]', '-map', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', src]);
@@ -1251,7 +1251,7 @@ test('Video Lab from a link (Vercel): job downloads, saves the video, reads 12 f
   await assert.rejects(lj.createJob({ url: 'https://www.instagram.com/someaccount/', brand: 'c8' }), /whole channel/);
   await assert.rejects(lj.createJob({ url: 'https://www.instagram.com/reel/ABC123/', brand: '' }), /Which channel/);
   const job = await lj.createJob({ url: 'https://www.instagram.com/reel/ABC123/?igsh=1', brand: 'c8' });
-  assert.equal(job.brand, 'Curious in 8bit');
+  assert.equal(job.brand, 'Bharat in 8bit');
   assert.equal((await lj.createJob({ url: 'https://www.instagram.com/reel/ABC123/', brand: 'C8' })).id, job.id, 'same link + channel in progress → same job');
 
   // picking files: one file with sound if there is one, else video + audio
@@ -1278,10 +1278,10 @@ test('Video Lab from a link (Vercel): job downloads, saves the video, reads 12 f
   assert.equal(done.status, 'done');
   assert.equal(done.topic, 'Ships');
   assert.match(done.video_url, /ABC123\.mp4$/, 'the video file is saved');
-  assert.match(done.handoff, /# Video Lab → Curious in 8bit/);
+  assert.match(done.handoff, /# Video Lab → Bharat in 8bit/);
   assert.match(done.handoff, /Open on colour/);
   const [r] = await sql`select brand, measure from postroom.research_posts where id = ${done.research_post_id}`;
-  assert.equal(r.brand, 'Curious in 8bit');
+  assert.equal(r.brand, 'Bharat in 8bit');
   assert.equal(r.measure.frames.seconds.length, 5);
   assert.equal(r.measure.grabbed_by, 'vercel');
 

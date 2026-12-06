@@ -1,15 +1,15 @@
 ---
 name: video-lab
-description: Download and analyse any YouTube, Instagram or TikTok video, or a whole channel/account, with Postroom's Video Lab, for one of our channels (Curious in 8bit, How It Clicks, The Crime Archives, BONBEC). Frames at 12 fps, music heard by earshot, words from captions or Whisper; returns learnings for scripting, visuals, music, editing, hook and packaging to hand to that channel's chat. Use whenever the user pastes a YouTube/Instagram/TikTok link (video, Short, reel, @channel or profile) and wants it downloaded, broken down, compared or studied ("analyse this", "why did this go viral", "full channel analysis", "download this").
+description: Download and analyse any YouTube, Instagram or TikTok video, or a whole channel/account, with Postroom's Video Lab, for one of our channels (Bharat in 8bit, How It Clicks, The Crime Archives, BONBEC). Frames at 12 fps, music heard by earshot, words from captions or Whisper; returns learnings for scripting, visuals, music, editing, hook and packaging to hand to that channel's chat. Use whenever the user pastes a YouTube/Instagram/TikTok link (video, Short, reel, @channel or profile) and wants it downloaded, broken down, compared or studied ("analyse this", "why did this go viral", "full channel analysis", "download this").
 ---
 
 # Video Lab: paste a link → which channel? → learnings for that channel
 
 ## First: ask which channel it's for
 
-Every analysis is written for ONE of our channels: **Curious in 8bit**, **How It Clicks**, **The Crime Archives** or **BONBEC**.
+Every analysis is written for ONE of our channels: **Bharat in 8bit**, **How It Clicks**, **The Crime Archives** or **BONBEC**.
 If the user didn't say, ask in one short line before running anything:
-"Which channel is this for: Curious in 8bit, How It Clicks, The Crime Archives or BONBEC?"
+"Which channel is this for: Bharat in 8bit, How It Clicks, The Crime Archives or BONBEC?"
 Short answers are fine ("c8", "8bit", "hic", "tca", "crime").
 
 ## Two ways to run it
@@ -34,7 +34,7 @@ The command is `node "$HOME/postroom/postroom.mjs"`. In PowerShell, use `node "$
 
 | What the user sent | Run |
 |---|---|
-| One video, Short or reel | `grab <link> --brand "Curious in 8bit"` |
+| One video, Short or reel | `grab <link> --brand "Bharat in 8bit"` |
 | A video file on this computer (e.g. our own draft) | `grab "C:\\path\\video.mp4" --brand "…"` |
 | Several videos | `grab <link1> <link2> … --brand "…"` |
 | A channel or account (`youtube.com/@name`, `instagram.com/name/`) | `grab <link> --brand "…"`: reads every post's numbers through the official API, breaks down the top 3 videos, then analyses the whole channel. Add `--top 5` for more videos. |

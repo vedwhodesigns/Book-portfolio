@@ -128,9 +128,9 @@ test('Video Lab: 12 fps sheet plan, motion parsing, channel names', async () => 
   assert.equal(long.filter((x) => x.fps === 12).length, 60, 'past 3 minutes: first minute at 12 fps');
   assert.deepEqual(long.filter((x) => x.fps === 1)[0], { start: 60, end: 72, fps: 1 });
   assert.deepEqual(parseMotion('pts_time:0\nlavfi.scene_score=0.2\npts_time:0.5\nlavfi.scene_score=0.4\npts_time:1.2\nlavfi.scene_score=0.1'), [0.3, 0.1]);
-  const names = ['BONBEC', 'Curious in 8bit', 'How It Clicks', 'The Crime Archives'];
-  assert.equal(matchBrand('curious in 8bit', names), 'Curious in 8bit');
-  assert.equal(matchBrand('C8', names), 'Curious in 8bit');
+  const names = ['BONBEC', 'Bharat in 8bit', 'How It Clicks', 'The Crime Archives'];
+  assert.equal(matchBrand('curious in 8bit', names), 'Bharat in 8bit');
+  assert.equal(matchBrand('C8', names), 'Bharat in 8bit');
   assert.equal(matchBrand('tca', names), 'The Crime Archives');
   assert.equal(matchBrand('bonbec', names), 'BONBEC');
   assert.equal(matchBrand('', names), null);
