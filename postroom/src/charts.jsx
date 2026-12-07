@@ -14,10 +14,11 @@ export function niceMax(v) {
  * series: [{ key, label, color, points: [{ x: number, y: number|null }] }]
  * xFmt(x) → axis/tooltip label; yFmt(y) → value label. One y-axis only.
  */
-export function LineChart({ series, xFmt = String, yFmt = fmtNum, height = 200, yMax = null, ariaLabel, area = false, refLine = null, width = 720 }) {
+export function LineChart({ series, xFmt = String, yFmt = fmtNum, height = 200, yMax = null, ariaLabel, area = false, refLine = null, width = 720, markers = null, band = null }) {
   const [hover, setHover] = useState(null);
   const W = width, H = height, L = 46, R = 14, B = 24, T = 10;
   const xs = [...new Set(series.flatMap((s) => s.points.map((p) => p.x)))].sort((a, b) => a - b);
+  const main = series.filter((s) => !s.ghost);
   if (xs.length < 2) return <p class="small muted" style={{ margin: 0 }}>Not enough data points yet.</p>;
   const x0 = xs[0], x1 = xs[xs.length - 1];
   const vmax = yMax ?? niceMax(Math.max(1, ...series.flatMap((s) => s.points.map((p) => p.y || 0))));
@@ -43,12 +44,20 @@ export function LineChart({ series, xFmt = String, yFmt = fmtNum, height = 200, 
           {xt.map((x, i) => <text key={i} x={sx(x)} y={H - 6} text-anchor={i === 0 ? 'start' : i === xt.length - 1 ? 'end' : 'middle'}>{xFmt(x)}</text>)}
         </g>
         {refLine != null && <line x1={L} x2={W - R} y1={sy(refLine.y)} y2={sy(refLine.y)} stroke="var(--text-3)" stroke-width="1" stroke-dasharray="0" opacity="0.6" />}
+        {band && <rect x={L} width={W - L - R} y={sy(band.hi)} height={Math.max(0, sy(band.lo) - sy(band.hi))} fill="var(--text-3)" opacity="0.1"><title>{band.label}</title></rect>}
         {series.map((s) => (
           <g key={s.key}>
-            {area && series.length === 1 && <path d={`${path(s.points)} L${sx(s.points[s.points.length - 1].x)},${sy(0)} L${sx(s.points[0].x)},${sy(0)} Z`} fill={s.color} opacity="0.1" />}
-            <path d={path(s.points)} fill="none" stroke={s.color} stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+            {area && main.length === 1 && !s.ghost && <path d={`${path(s.points)} L${sx(s.points[s.points.length - 1].x)},${sy(0)} L${sx(s.points[0].x)},${sy(0)} Z`} fill={s.color} opacity="0.1" />}
+            <path d={path(s.points)} fill="none" stroke={s.color} stroke-width={s.ghost ? 1.5 : 2} stroke-dasharray={s.dashed ? '4 4' : undefined} opacity={s.ghost ? 0.45 : 1} stroke-linejoin="round" stroke-linecap="round" />
           </g>
         ))}
+        {markers?.length > 0 && (
+          <g class="markers">
+            {markers.filter((m) => m.x >= x0 && m.x <= x1).map((m, i) => (
+              <g key={i}><line x1={sx(m.x)} x2={sx(m.x)} y1={H - B - 6} y2={H - B} stroke="var(--text-2)" stroke-width="2" stroke-linecap="round" /><title>{m.label}</title></g>
+            ))}
+          </g>
+        )}
         {hx != null && <line x1={sx(hx)} x2={sx(hx)} y1={T} y2={H - B} stroke="var(--text-3)" stroke-width="1" />}
         {hx != null && series.map((s) => {
           const p = s.points.find((q) => q.x === hx);
@@ -58,6 +67,7 @@ export function LineChart({ series, xFmt = String, yFmt = fmtNum, height = 200, 
       {hx != null && (
         <div class="chart-tip" style={{ left: `${(sx(hx) / W) * 100}%`, top: `${(T / H) * 100}%`, transform: 'translate(-50%, -100%)' }}>
           <b>{xFmt(hx, true)}</b>
+          {markers?.filter((m) => xFmt(m.x, true) === xFmt(hx, true)).map((m, i) => <div key={`m${i}`} class="faint" style={{ maxWidth: 220 }}>● {m.label}</div>)}
           {series.map((s) => {
             const p = s.points.find((q) => q.x === hx);
             return p?.y != null ? <div key={s.key} class="row" style={{ gap: 6 }}>{series.length > 1 && <span class="dot" style={{ background: s.color, width: 8, height: 8, borderRadius: 99, display: 'inline-block' }} />}{series.length > 1 ? `${s.label}: ` : ''}{yFmt(p.y)}</div> : null;
@@ -66,7 +76,7 @@ export function LineChart({ series, xFmt = String, yFmt = fmtNum, height = 200, 
       )}
       {series.length > 1 && (
         <div class="row wrap tiny" style={{ gap: 12, marginTop: 6 }}>
-          {series.map((s) => <span key={s.key} class="row" style={{ gap: 5 }}><span style={{ width: 12, height: 2, background: s.color, display: 'inline-block', borderRadius: 2 }} />{s.label}</span>)}
+          {series.map((s) => <span key={s.key} class="row" style={{ gap: 5 }}><span style={{ width: 12, height: 0, borderTop: `2px ${s.dashed ? 'dashed' : 'solid'} ${s.color}`, opacity: s.ghost ? 0.5 : 1, display: 'inline-block' }} />{s.label}</span>)}
         </div>
       )}
     </div>
