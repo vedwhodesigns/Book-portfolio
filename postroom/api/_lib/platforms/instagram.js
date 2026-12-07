@@ -93,11 +93,17 @@ function extras(kind, o = {}) {
 const capKey = (c) => String(c || '').replace(/\s+/g, ' ').trim().slice(0, 80).toLowerCase();
 /** Find the account's live post for this Postroom post (by caption, newest first) after a publish that errored. */
 export async function findPublished({ uid, token, account, post }) {
-  const r = await igGet(`${uid}/media`, token, { fields: 'id,caption,timestamp', limit: 12 }, account);
   const since = new Date(post.processing_started_at || post.scheduled_at || 0).getTime() - 10 * 60e3;
+  const at = (t) => new Date(String(t).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')).getTime();
+  if (post.kind === 'story') {
+    // stories have their own list; the newest one since this post started is it (stories carry no caption)
+    const st = await igGet(`${uid}/stories`, token, { fields: 'id,timestamp', limit: 10 }, account);
+    const fresh = (st.data || []).filter((m) => m.timestamp && at(m.timestamp) >= since);
+    return fresh.length === 1 ? fresh[0].id : fresh.sort((a, b) => at(a.timestamp) - at(b.timestamp))[0]?.id || null;
+  }
+  const r = await igGet(`${uid}/media`, token, { fields: 'id,caption,timestamp', limit: 25 }, account);
   const want = capKey(post.caption);
-  const recent = (r.data || []).filter((m) => !m.timestamp || new Date(String(m.timestamp).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')).getTime() >= since);
-  if (post.kind === 'story') return null; // stories aren't in this list: never mistake a feed post for one
+  const recent = (r.data || []).filter((m) => !m.timestamp || at(m.timestamp) >= since);
   return (recent.find((m) => want && capKey(m.caption) === want) || (want ? null : recent[0]))?.id || null;
 }
 
@@ -330,6 +336,13 @@ export default {
       }
       const s = await status(upload.container_id);
       if (s.status_code === 'ERROR' || s.status_code === 'EXPIRED') {
+        // Often Instagram just couldn't fetch the file (the PC went offline, the link dropped, or it took too long):
+        // build a fresh container from the file as it's reachable now, twice, before calling it a real failure.
+        const resets = Number(upload.container_resets || 0);
+        if (resets < 2) {
+          await save({ stage: null, container_id: null, children: [], container_resets: resets + 1 });
+          throw new PlatformError(`Instagram couldn't process the media (${s.status || s.status_code}); trying again with a fresh upload.`, { transient: true, retryAfterSec: 60 });
+        }
         throw new PlatformError(`Instagram couldn't process the media: ${s.status || s.status_code}. Check the format (H.264/AAC MP4, ≤300 MB) and try again.`);
       }
       // Instagram sometimes publishes and still answers with an error; the container then reads PUBLISHED.

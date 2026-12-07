@@ -299,6 +299,11 @@ export default {
       if (res.status >= 500) {
         // ask YouTube how much it has, then carry on next tick
         const q = await fetchT(upload.session_uri, { method: 'PUT', headers: authed(token, { 'content-length': '0', 'content-range': `bytes */${total}` }) });
+        if (q.status === 200 || q.status === 201) {
+          // YouTube had in fact received everything: keep that video, don't send the file again
+          const v = await readJson(q);
+          if (v.id) { await save({ video_id: v.id, offset: total }); upload.video_id = v.id; return this.afterUpload({ post, account, token, cover, upload, save }); }
+        }
         const range = q.headers.get('range');
         await save({ offset: q.status === 308 && range ? Number(range.split('-')[1]) + 1 : 0 });
       }

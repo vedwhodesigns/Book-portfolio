@@ -190,7 +190,7 @@ before(async () => {
   if (skip) return;
   sql = postgres(URL_, { onnotice: () => {}, transform: { undefined: null } });
   await sql.unsafe('drop schema if exists postroom cascade');
-  for (const f of ['001_base.sql', '002_multiplatform.sql', '003_research.sql', '004_inbox.sql', '005_alerts_brand.sql', '006_planning.sql', '007_insights.sql', '008_reports.sql', '009_videolab.sql', '010_comment_replies.sql', '011_report_share.sql', '012_archived.sql', '013_videolab_brand.sql', '014_lab_jobs.sql', '015_follow_gate.sql', '016_failsafe_test.sql', '017_final_yes.sql', '018_facebook_pages.sql']) await sql.unsafe(fs.readFileSync(new URL(`../db/${f}`, import.meta.url), 'utf8'));
+  for (const f of ['001_base.sql', '002_multiplatform.sql', '003_research.sql', '004_inbox.sql', '005_alerts_brand.sql', '006_planning.sql', '007_insights.sql', '008_reports.sql', '009_videolab.sql', '010_comment_replies.sql', '011_report_share.sql', '012_archived.sql', '013_videolab_brand.sql', '014_lab_jobs.sql', '015_follow_gate.sql', '016_failsafe_test.sql', '017_final_yes.sql', '018_facebook_pages.sql', '019_lock_owner.sql']) await sql.unsafe(fs.readFileSync(new URL(`../db/${f}`, import.meta.url), 'utf8'));
   globalThis.fetch = fakeFetch;
   core = await import('../api/_lib/core.js');
   posts = await import('../api/_lib/posts.js');
@@ -1656,6 +1656,7 @@ test('fail-safe alerts: a short blip with nothing due stays quiet; a long one na
   await failsafe.failsafeTick({ notifyFn });
   const back = notes.find((n) => /back online/.test(n.title));
   assert.match(back.body, /because the PC was asleep/);
+  delete process.env.POSTROOM_FAILSAFE;
 });
 
 test('database: a dropped connection is retried on fresh connections; a real query error is not', { skip }, async () => {
@@ -1669,4 +1670,56 @@ test('database: a dropped connection is retried on fresh connections; a real que
   assert.equal(m, 1, 'not retried');
   assert.ok(core2.isNetBlip(new Error('Network error reaching graph.facebook.com (fetch failed: ECONNRESET)')));
   assert.ok(!core2.isNetBlip(new Error('Instagram: The user cannot be accessed')));
+});
+
+test('publishing locks: a run that lost its lock can neither undo nor overwrite the run that took over; waits and edits are safe', { skip }, async () => {
+  const [acct] = await sql`select id from postroom.accounts where username = 'brand.one'`;
+  await sql`update postroom.accounts set status = 'active' where id = ${acct.id}`;
+  const mk = async (extra = {}) => (await sql`insert into postroom.posts ${sql({ account_id: acct.id, platform: 'instagram', kind: 'reel', caption: 'lock test',
+    media_ids: ['00000000-0000-0000-0000-0000000000f1'], status: 'processing', scheduled_at: new Date(), approved_at: new Date(), processing_started_at: new Date(), ...extra })} returning *`)[0];
+
+  // 1. the cloud took the post over (its lock): the PC's late error handling changes nothing
+  const p1 = await mk({ lock_owner: 'cloud-run', locked_until: new Date(Date.now() + 5 * 60e3) });
+  const out = await publisher.handleError({ ...p1, lock_owner: 'pc-run' }, Object.assign(new Error('fetch failed'), { transient: true }));
+  assert.equal(out, 'handed over');
+  const [r1] = await sql`select lock_owner, locked_until, attempts from postroom.posts where id = ${p1.id}`;
+  assert.equal(r1.lock_owner, 'cloud-run');
+  assert.ok(r1.locked_until, 'the cloud keeps its lock');
+  assert.equal(r1.attempts, 0);
+
+  // 2. a run whose lock was taken mid-upload stops at its next save instead of writing over the other's progress
+  const p2 = await mk({ lock_owner: 'someone-else', locked_until: new Date(Date.now() + 5 * 60e3) });
+  await assert.rejects(publisher.advance({ ...p2, lock_owner: 'stale-run' }, Date.now() + 60000), (e) => e.lockLost === true);
+
+  // 3. stuck = no progress for 6 hours: a long deliberate wait that just ended is not stuck; a silent one is
+  const old = new Date(Date.now() - 8 * 3600e3);
+  const waited = await mk({ processing_started_at: old, next_attempt_at: new Date(Date.now() + 3600e3) });
+  const stuck = await mk({ processing_started_at: old });
+  await sql`update postroom.posts set updated_at = ${old} where id in (${waited.id}, ${stuck.id})`;
+  await publisher.tick({ budgetMs: 1000, publishOnly: true });
+  assert.equal((await sql`select status from postroom.posts where id = ${waited.id}`)[0].status, 'processing');
+  assert.equal((await sql`select status from postroom.posts where id = ${stuck.id}`)[0].status, 'failed');
+
+  // 4. an edit can't land while the publisher holds the post
+  const p4 = (await sql`insert into postroom.posts ${sql({ account_id: acct.id, platform: 'instagram', kind: 'reel', caption: 'edit race',
+    media_ids: ['00000000-0000-0000-0000-0000000000f1'], status: 'scheduled', scheduled_at: new Date(Date.now() + 3600e3), approved_at: new Date(),
+    locked_until: new Date(Date.now() + 5 * 60e3), lock_owner: 'pc-run' })} returning *`)[0];
+  await assert.rejects(posts.updatePost(p4.id, { caption: 'new words' }), (e) => e.status === 409);
+  assert.equal((await sql`select caption from postroom.posts where id = ${p4.id}`)[0].caption, 'edit race');
+
+  // 5. Retry keeps an Instagram container that may already be live (the "published" reply was lost)
+  const p5 = await mk({ status: 'failed', upload: sql.json({ stage: 'processing', container_id: 'cont-lost', src: 'pc' }) });
+  await posts.retryPost(p5.id);
+  const [r5] = await sql`select upload from postroom.posts where id = ${p5.id}`;
+  assert.equal(r5.upload.container_id, 'cont-lost', 'checked again, not posted twice');
+
+  await sql`update postroom.posts set status = 'cancelled', locked_until = null where id in (${p1.id}, ${p2.id}, ${waited.id}, ${p4.id}, ${p5.id})`;
+});
+
+test('typical range: a post is judged against the middle half of its format on the same page', { skip }, async () => {
+  const an = await import('../api/_lib/analytics.js');
+  assert.equal(an.vsTypical(5000, { n: 3, p25: 1, p50: 2, p75: 3 }), null, 'needs 5 earlier posts');
+  assert.deepEqual(an.vsTypical(9000, { n: 12, p25: 2000, p50: 3000, p75: 4000 }), { ratio: 3, band: 'above' });
+  assert.equal(an.vsTypical(3500, { n: 12, p25: 2000, p50: 3000, p75: 4000 }).band, 'typical');
+  assert.equal(an.vsTypical(900, { n: 12, p25: 2000, p50: 3000, p75: 4000 }).band, 'below');
 });

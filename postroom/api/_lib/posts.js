@@ -233,7 +233,11 @@ async function mustGet(id) {
 /** Starting over must never repost: keep the upload's state once the platform already has the post or video. */
 function keepProgress(upload) {
   const u = upload || {};
-  return u.video_id || u.media_id || u.publish_id || u.stage === 'published' ? u : {};
+  // an Instagram container may already be live (the "published" reply got lost): keep it so the retry checks it
+  // instead of posting a second copy
+  if (u.video_id || u.media_id || u.publish_id || u.stage === 'published') return u;
+  if (u.container_id && u.stage === 'processing') return { stage: 'processing', container_id: u.container_id, children: u.children || [], src: u.src };
+  return {};
 }
 
 export async function updatePost(id, patch, { by = 'app' } = {}) {
@@ -265,7 +269,9 @@ export async function updatePost(id, patch, { by = 'app' } = {}) {
       upload = ${status === 'scheduled' && p.status === 'failed' ? db().json(keepProgress(p.upload)) : db().json(p.upload || {})},
       approved_at = ${contentChanged ? null : p.approved_at}, approve_nudged_at = ${contentChanged ? null : p.approve_nudged_at},
       updated_at = now()
-    where id = ${id} returning *`;
+    where id = ${id} and status = ${p.status} and (locked_until is null or locked_until < now()) returning *`;
+  // the publisher picked it up (or it changed) while this edit was being made: don't overwrite its work
+  if (!row) throw new HttpError(409, 'This post is being published right now, so it can\'t be edited. Check it again in a minute.');
   const changed = Object.keys(patch).filter((k) => k !== 'status').join(', ');
   await logEvent({ postId: id, accountId: p.account_id, message: `Edited (${changed || 'status'}) by ${by}${status !== p.status ? `; now ${status}` : ''}` });
   return postRow(row);

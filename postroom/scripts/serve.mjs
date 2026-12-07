@@ -60,8 +60,17 @@ const zipCache = new Map(); // file → { mtime, etag, gz }
 const COMPRESS = /^(text\/|application\/(json|manifest|javascript))|svg/;
 const wantsGzip = (req) => /\bgzip\b/.test(req.headers['accept-encoding'] || '');
 
+// a file that changes or vanishes mid-request (an update replacing app.js, a media file being cleaned up) must only
+// fail that one request, never the whole server
+const stream = (res, file, opts) => fs.createReadStream(file, opts).on('error', () => res.destroy()).pipe(res);
 function serveFile(req, res, file, { cache = false } = {}) {
-  fs.stat(file, (err, st) => {
+  fs.stat(file, (err, st) => { try { serveStat(req, res, file, cache, err, st); } catch (e) {
+    console.error(`${new Date().toISOString()} serving ${path.basename(file)} failed: ${e.message}`);
+    if (!res.headersSent) { res.writeHead(503, { 'content-type': 'text/plain', 'retry-after': '2' }); res.end('Try again'); } else res.destroy();
+  } });
+}
+function serveStat(req, res, file, cache, err, st) {
+  {
     if (err || !st.isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
     const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
     if (COMPRESS.test(type) && st.size < 20 * 1024 * 1024 && !req.headers.range) {
@@ -84,11 +93,11 @@ function serveFile(req, res, file, { cache = false } = {}) {
       const end = range[1] && range[2] ? Math.min(Number(range[2]), st.size - 1) : st.size - 1;
       if (start >= st.size) { res.writeHead(416, { 'content-range': `bytes */${st.size}` }); return res.end(); }
       res.writeHead(206, { ...base, 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${st.size}` });
-      return req.method === 'HEAD' ? res.end() : fs.createReadStream(file, { start, end }).pipe(res);
+      return req.method === 'HEAD' ? res.end() : stream(res, file, { start, end });
     }
     res.writeHead(200, { ...base, 'content-length': st.size });
-    return req.method === 'HEAD' ? res.end() : fs.createReadStream(file).pipe(res);
-  });
+    return req.method === 'HEAD' ? res.end() : stream(res, file);
+  }
 }
 
 const server = http.createServer(async (req, res) => {
@@ -160,7 +169,19 @@ async function runTick() {
     console.error(`${new Date().toISOString()} tick failed: ${e.message}`);
   } finally {
     ticking = false;
+    writeBusy().catch(() => {});
   }
+}
+// The updater reads this file: it never restarts Postroom while a post is going out or one is due within 20 minutes.
+async function writeBusy() {
+  const [r] = await core.db()`select
+      count(*) filter (where status = 'processing')::int as going,
+      count(*) filter (where status = 'scheduled' and approved_at is not null and scheduled_at < now() + interval '20 minutes')::int as soon
+    from postroom.posts where status in ('processing', 'scheduled')`;
+  const why = r.going ? `${r.going} going out` : r.soon ? `${r.soon} due within 20 min` : '';
+  const file = path.join(ROOT, '.data', 'busy.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ written: Date.now(), until: why ? Date.now() + 5 * 60000 : 0, why }));
 }
 // ---- Video Lab jobs (download + analyse links pasted from anywhere) ----
 let labbing = false;
@@ -339,4 +360,9 @@ setInterval(runTick, 60000);
 setInterval(runLab, 30000);
 
 process.on('unhandledRejection', (e) => console.error('unhandled', e));
+process.on('uncaughtException', (e) => {
+  console.error(`${new Date().toISOString()} crashed: ${e?.stack || e}`);
+  exitReason = `crashed: ${String(e?.message || e).slice(0, 120)}`;
+  process.exit(1);
+});
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { console.log('stopping'); exitReason = 'stopped for an update or by Windows'; server.close(); process.exit(0); });

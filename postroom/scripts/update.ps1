@@ -1,6 +1,6 @@
 # Postroom auto-update + keep-alive (every 15 minutes in the background, no window): starts Postroom if it isn't running,
 # and if there's a newer version on GitHub, installs it.
-# Skips the 8:30 pm posting window so an update never restarts Postroom while posts go out.
+# Never restarts Postroom while a post is going out or one is due within 20 minutes (Postroom writes .data\busy.json).
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Branch = 'claude/funny-newton-oa89cj'
@@ -20,7 +20,14 @@ try {
 
   $ist = [System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'India Standard Time')
   $mins = $ist.Hour * 60 + $ist.Minute
-  if (($mins -ge (20 * 60 + 10) -and $mins -le (20 * 60 + 50)) -or ($mins -ge (12 * 60 + 40) -and $mins -le (13 * 60 + 20))) { Log 'posting window, skipping'; return }
+  # Postroom says when it's busy (a post going out, or one due within 20 minutes); an old version without that file
+  # falls back to the usual posting windows
+  $busyFile = Join-Path $Dir '.data\busy.json'
+  if (Test-Path $busyFile) {
+    try { $busy = Get-Content $busyFile -Raw | ConvertFrom-Json } catch { $busy = $null }
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    if ($busy -and $busy.until -gt $nowMs -and $busy.written -gt ($nowMs - 10 * 60 * 1000)) { Log "posting in progress or due soon ($($busy.why)); skipping"; return }
+  } elseif (($mins -ge (20 * 60 + 10) -and $mins -le (20 * 60 + 50)) -or ($mins -ge (12 * 60 + 40) -and $mins -le (13 * 60 + 20))) { Log 'posting window, skipping'; return }
 
   $latest = (Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/vedwhodesigns/Book-portfolio/commits/$Branch" -Headers @{ 'User-Agent' = 'postroom-updater' }).sha
   if (-not $latest) { Log 'no version from GitHub'; return }
@@ -53,16 +60,27 @@ try {
       $ErrorActionPreference = $prevEap
       Pop-Location
       if (-not $built) { Add-Content $log $buildOut; throw 'build failed; the running version was kept' }
-      Get-ChildItem $new -Force | Where-Object { $_.Name -notin @('.env.production', '.data', 'logs', 'node_modules', 'bin') } | ForEach-Object {
-        Copy-Item $_.FullName -Destination $Dir -Recurse -Force
-      }
-      # The new version is in place: record it now, so a slow restart can never make the next run install (and restart)
-      # the same version again.
-      Set-Content $verFile $latest
-      # restart through the task (not by killing node and hoping): exactly one copy comes back
+      # Stop first, then swap the files, then start: the running copy never sees half-old, half-new files. The old
+      # files are kept aside and put back if copying fails, so a broken copy can't leave Postroom unable to start.
       Stop-ScheduledTask -TaskName 'Postroom server' -ErrorAction SilentlyContinue
       Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'scripts[\\/]serve\.mjs|run-server\.ps1' } | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate -ErrorAction SilentlyContinue | Out-Null }
       Start-Sleep -Seconds 1
+      $items = Get-ChildItem $new -Force | Where-Object { $_.Name -notin @('.env.production', '.data', 'logs', 'node_modules', 'bin') }
+      $bak = Join-Path $tmp 'previous'
+      New-Item -ItemType Directory -Force -Path $bak | Out-Null
+      foreach ($it in $items) { $cur = Join-Path $Dir $it.Name; if (Test-Path $cur) { Copy-Item $cur -Destination $bak -Recurse -Force } }
+      try {
+        foreach ($it in $items) { Copy-Item $it.FullName -Destination $Dir -Recurse -Force }
+        # The new version is in place: record it now, so a slow restart can never make the next run install (and
+        # restart) the same version again.
+        Set-Content $verFile $latest
+      } catch {
+        Log "copy failed, putting the previous version back: $($_.Exception.Message)"
+        Get-ChildItem $bak -Force | ForEach-Object { Copy-Item $_.FullName -Destination $Dir -Recurse -Force -ErrorAction SilentlyContinue }
+        Start-ScheduledTask -TaskName 'Postroom server'
+        throw
+      }
+      # restart through the task (not by killing node and hoping): exactly one copy comes back
       Start-ScheduledTask -TaskName 'Postroom server'
       $up = $false
       for ($i = 0; $i -lt 45 -and -not $up; $i++) {

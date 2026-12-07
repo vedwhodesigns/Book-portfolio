@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 // The publisher. Supabase pg_cron calls /api/cron/tick every minute.
 // Each due post advances through its platform's steps (upload → processing → published),
 // as far as the time budget allows, and picks up where it left off on the next tick.
@@ -26,10 +27,14 @@ export async function tick({ budgetMs = TICK_BUDGET_MS, publishOnly = false } = 
   await failMissed();
   await nudgeUnapproved().catch((e) => console.error('approval nudge failed', e.message));
 
-  const claimed = await sql`update postroom.posts set locked_until = now() + interval '5 minutes'
+  // Each claim is stamped with its own owner id: every later write checks it, so if this run stalls past the lock and
+  // another (the cloud backup, or the next tick) takes over, this one can't overwrite or undo the other's work.
+  const owner = crypto.randomUUID();
+  const claimed = await sql`update postroom.posts set locked_until = now() + interval '5 minutes', lock_owner = ${owner}
     where id in (
       select id from postroom.posts
-      where ((status = 'scheduled' and scheduled_at <= now() and approved_at is not null) or status = 'processing')
+      where status in ('scheduled', 'processing') and approved_at is not null
+        and (status = 'processing' or scheduled_at <= now())
         and (next_attempt_at is null or next_attempt_at <= now())
         and (locked_until is null or locked_until < now())
       order by scheduled_at
@@ -42,7 +47,7 @@ export async function tick({ budgetMs = TICK_BUDGET_MS, publishOnly = false } = 
     const post = claimed[i];
     const remaining = deadline - Date.now();
     if (remaining < 40000) {
-      await sql`update postroom.posts set locked_until = null where id = ${post.id}`;
+      await sql`update postroom.posts set locked_until = null where id = ${post.id} and lock_owner = ${owner}`;
       continue;
     }
     // Share the remaining time fairly between the posts still to go.
@@ -50,7 +55,9 @@ export async function tick({ budgetMs = TICK_BUDGET_MS, publishOnly = false } = 
     try {
       results.push({ id: post.id, outcome: await advance(post, Date.now() + share) });
     } catch (e) {
-      results.push({ id: post.id, outcome: await handleError(post, e) });
+      // lost the lock (this run stalled and another took over): leave the post to it
+      if (e.lockLost) { results.push({ id: post.id, outcome: 'handed over' }); continue; }
+      results.push({ id: post.id, outcome: await handleError(post, e).catch((e2) => `error handling failed: ${e2.message}`) });
     }
   }
 
@@ -89,8 +96,11 @@ async function failMissed() {
   for (const p of missed) await logEvent({ postId: p.id, accountId: p.account_id, level: 'error', message: 'Missed its slot' });
   const stuck = await db()`update postroom.posts set status = 'failed',
       error = 'Upload took too long and was stopped. Retry to start again.', locked_until = null, updated_at = now()
-    where status = 'processing' and processing_started_at < now() - make_interval(hours => ${PROCESSING_TIMEOUT_HOURS})
-      and (next_attempt_at is null or next_attempt_at <= now()) -- waiting on purpose (e.g. YouTube's daily limit) isn't stuck
+    where status = 'processing'
+      -- stuck = no progress for 6 hours: counted from the last save or the end of a deliberate wait (YouTube's daily
+      -- limit can be most of a day), never while a run holds the lock
+      and greatest(processing_started_at, coalesce(next_attempt_at, processing_started_at), updated_at) < now() - make_interval(hours => ${PROCESSING_TIMEOUT_HOURS})
+      and (locked_until is null or locked_until < now())
     returning id, account_id`;
   for (const p of stuck) await logEvent({ postId: p.id, accountId: p.account_id, level: 'error', message: 'Processing timed out' });
 }
@@ -105,8 +115,10 @@ export async function advance(post, deadline) {
   // Read the files first: when the cloud backup is posting and a file has no cloud copy, this stops before anything starts.
   const media = await loadMedia(post.media_ids);
   const cover = post.cover_media_id ? (await loadMedia([post.cover_media_id]))[0] : null;
+  const owner = post.lock_owner;
+  const mine = async (q) => { const r = await q; if (!r.length) throw Object.assign(new Error('Another run took over this post'), { lockLost: true }); return r; };
   if (post.status === 'scheduled') {
-    await sql`update postroom.posts set status = 'processing', processing_started_at = now(), updated_at = now() where id = ${post.id}`;
+    await mine(sql`update postroom.posts set status = 'processing', processing_started_at = now(), updated_at = now() where id = ${post.id} and lock_owner = ${owner} returning id`);
     post.status = 'processing';
     await logEvent({ postId: post.id, accountId: account.id, message: `Started publishing ${KIND_LABEL[post.kind]} to ${p.label} @${account.username}` });
   }
@@ -126,9 +138,17 @@ export async function advance(post, deadline) {
     if (!upload.video_id) Object.assign(upload, { session_uri: null, offset: 0 });
   }
   upload.src = src;
+  // every save also renews the lock (so a long upload keeps it) and, when the upload moved forward, clears the count of
+  // failed tries: only blips in a row should fail a post, not six harmless ones spread over a long upload
   const save = async (patch) => {
+    const before = { offset: upload.offset, stage: upload.stage, n: (upload.children || []).length };
     Object.assign(upload, patch);
-    await sql`update postroom.posts set upload = ${sql.json(upload)}, updated_at = now() where id = ${post.id}`;
+    const progressed = (patch.offset != null && Number(patch.offset) > Number(before.offset || 0)) || (patch.stage && patch.stage !== before.stage)
+      || (patch.children && patch.children.length > before.n) || !!patch.video_id || !!patch.container_id;
+    await mine(sql`update postroom.posts set upload = ${sql.json(upload)}, updated_at = now(), locked_until = now() + interval '5 minutes',
+        attempts = case when ${progressed} then 0 else attempts end
+      where id = ${post.id} and lock_owner = ${owner} returning id`);
+    if (progressed) post.attempts = 0;
   };
 
   for (let guard = 0; guard < 50; guard++) {
@@ -137,8 +157,8 @@ export async function advance(post, deadline) {
       await sql`update postroom.posts set status = 'published', published_at = now(), external_id = ${r.externalId},
           ig_media_id = ${post.platform === 'instagram' ? r.externalId : null},
           permalink = ${r.permalink || null}, note = ${r.note || null}, error = null, locked_until = null,
-          next_attempt_at = null, upload = ${sql.json({ ...upload, progress: 1 })}, updated_at = now()
-        where id = ${post.id}`;
+          next_attempt_at = null, upload = ${sql.json({ ...upload, progress: 1 })}, lock_owner = null, updated_at = now()
+        where id = ${post.id} and status <> 'published'`; // it is live: record it even if this run's lock lapsed
       await logEvent({ postId: post.id, accountId: account.id, message: `Published${r.permalink ? `: ${r.permalink}` : ''}${r.note ? ` — ${r.note}` : ''}` });
       await ideaPublished(post).catch(() => {});
       await notify({
@@ -150,14 +170,14 @@ export async function advance(post, deadline) {
       return 'published';
     }
     if (r.waitSec) {
-      await sql`update postroom.posts set next_attempt_at = now() + make_interval(secs => ${r.waitSec}), locked_until = null, updated_at = now()
-        where id = ${post.id}`;
+      await mine(sql`update postroom.posts set next_attempt_at = now() + make_interval(secs => ${r.waitSec}), locked_until = null, updated_at = now()
+        where id = ${post.id} and lock_owner = ${owner} returning id`);
       return `waiting ${r.waitSec}s`;
     }
     if (r.progress != null) await save({ progress: r.progress });
     if (Date.now() > deadline - 30000) break;
   }
-  await sql`update postroom.posts set locked_until = null where id = ${post.id}`;
+  await sql`update postroom.posts set locked_until = null where id = ${post.id} and lock_owner = ${owner}`;
   return 'continuing next tick';
 }
 
@@ -167,27 +187,27 @@ export async function handleError(post, e) {
   const msg = e.message || String(e);
   if (e.waitForHost) {
     // only the PC has this file: try again in a minute, without counting it as a failed attempt
-    await sql`update postroom.posts set next_attempt_at = now() + interval '1 minute', locked_until = null, updated_at = now() where id = ${post.id}`;
+    if (!(await sql`update postroom.posts set next_attempt_at = now() + interval '1 minute', locked_until = null, updated_at = now() where id = ${post.id} and lock_owner is not distinct from ${post.lock_owner ?? null} returning id`).length) return 'handed over';
     return 'waiting for the PC';
   }
   console.error('publish error', post.id, msg);
   // A dropped database connection (or similar) says nothing about the post: try again, keeping its progress.
   if (!(e instanceof PlatformError) && !e.status && (/^(08|57|53|40001|40P01)/.test(String(e.code || '')) || /CONNECTION|ECONN|EPIPE|ETIMEDOUT|terminat|statement timeout|canceling statement|timeout/i.test(`${e.code} ${msg}`))) e.transient = true;
   if (e.tokenInvalid) {
-    await sql`update postroom.posts set status = 'failed', error = ${msg}, attempts = ${attempts}, locked_until = null, updated_at = now() where id = ${post.id}`;
+    if (!(await sql`update postroom.posts set status = 'failed', error = ${msg}, attempts = ${attempts}, locked_until = null, updated_at = now() where id = ${post.id} and lock_owner is not distinct from ${post.lock_owner ?? null} returning id`).length) return 'handed over';
     await logEvent({ postId: post.id, accountId: post.account_id, level: 'error', message: msg });
     await notify({ kind: 'reconnect', postId: post.id, accountId: post.account_id, url: '/#/accounts', title: 'Post failed: account needs reconnecting', body: msg.slice(0, 200) });
     return 'failed: reconnect needed';
   }
   if ((e.transient || e.retryAfterSec) && attempts < MAX_ATTEMPTS) {
     const wait = e.retryAfterSec || Math.min(60 * 2 ** attempts, 3600);
-    await sql`update postroom.posts set attempts = ${attempts}, error = ${msg},
+    if (!(await sql`update postroom.posts set attempts = ${attempts}, error = ${msg},
         next_attempt_at = now() + make_interval(secs => ${wait}), locked_until = null, updated_at = now()
-      where id = ${post.id}`;
+      where id = ${post.id} and lock_owner is not distinct from ${post.lock_owner ?? null} returning id`).length) return 'handed over';
     await logEvent({ postId: post.id, accountId: post.account_id, level: 'warn', message: `${msg} — retrying in ${Math.round(wait / 60)} min` });
     return `retry in ${wait}s`;
   }
-  await sql`update postroom.posts set status = 'failed', error = ${msg}, attempts = ${attempts}, locked_until = null, updated_at = now() where id = ${post.id}`;
+  if (!(await sql`update postroom.posts set status = 'failed', error = ${msg}, attempts = ${attempts}, locked_until = null, updated_at = now() where id = ${post.id} and lock_owner is not distinct from ${post.lock_owner ?? null} returning id`).length) return 'handed over';
   await logEvent({ postId: post.id, accountId: post.account_id, level: 'error', message: `Failed: ${msg}` });
   await notify({ kind: 'failed', postId: post.id, accountId: post.account_id, url: '/#/queue', title: 'A post failed', body: msg.slice(0, 200) });
   return 'failed';

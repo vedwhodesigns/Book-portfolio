@@ -120,7 +120,7 @@ async function readMediaFile(m, dir) {
   const file = path.join(dir, 'in' + (path.extname(new URL(m.url).pathname) || ''));
   if (local) fs.copyFileSync(path.join(env('LOCAL_MEDIA_DIR', path.resolve('.data/media')), path.basename(new URL(m.url).pathname)), file);
   else {
-    const r = await fetch(m.url);
+    const r = await fetch(m.url, { signal: AbortSignal.timeout(5 * 60000) });
     if (!r.ok) throw new Error(`couldn't read the file (HTTP ${r.status})`);
     fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
   }
@@ -164,11 +164,11 @@ async function backupOne(m, url, fetchImpl) {
     const ext = path.extname(file) || (m.kind === 'video' ? '.mp4' : '.jpg');
     const objectPath = `${m.id}${ext}`;
     const secret = env('CRON_SECRET');
-    const s = await fetchImpl(`${url}/sign`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-postroom-secret': secret }, body: JSON.stringify({ path: objectPath }) });
+    const s = await fetchImpl(`${url}/sign`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-postroom-secret': secret }, body: JSON.stringify({ path: objectPath }), signal: AbortSignal.timeout(30000) });
     const signed = await s.json().catch(() => ({}));
     if (!s.ok || !signed.signedUrl) throw new Error(`couldn't get an upload slot (${signed.error || s.status})`);
     const contentType = m.content_type || (m.kind === 'video' ? 'video/mp4' : 'image/jpeg');
-    const put = await fetchImpl(signed.signedUrl, { method: 'PUT', headers: { 'content-type': contentType, 'x-upsert': 'true' }, body: fs.readFileSync(file) });
+    const put = await fetchImpl(signed.signedUrl, { method: 'PUT', headers: { 'content-type': contentType, 'x-upsert': 'true' }, body: fs.readFileSync(file), signal: AbortSignal.timeout(10 * 60000) }); // one stalled upload must not hold up the others
     if (!put.ok) throw new Error(`upload failed (HTTP ${put.status}: ${(await put.text().catch(() => '')).slice(0, 120)})`);
     await db()`update postroom.media set backup_url = ${signed.publicUrl}, backup_path = ${objectPath}, backup_bytes = ${fs.statSync(file).size},
         backup_at = now(), backup_error = null where id = ${m.id}`;
@@ -184,7 +184,7 @@ export async function deleteBackup(m) {
   const url = await fnUrl();
   if (!url) return;
   try {
-    await fetch(`${url}/delete`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-postroom-secret': env('CRON_SECRET') }, body: JSON.stringify({ path: m.backup_path }) });
+    await fetch(`${url}/delete`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-postroom-secret': env('CRON_SECRET') }, body: JSON.stringify({ path: m.backup_path }), signal: AbortSignal.timeout(30000) });
   } catch { /* the bucket is cleaned by retention anyway */ }
 }
 
