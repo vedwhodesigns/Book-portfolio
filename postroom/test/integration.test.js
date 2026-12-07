@@ -1629,3 +1629,44 @@ test('Facebook Page (stats only): connects on the Instagram address, brings in i
     await sql`update postroom.accounts set status = 'disconnected' where platform = 'facebook'`;
   }
 });
+
+test('fail-safe alerts: a short blip with nothing due stays quiet; a long one names the cause when the PC is back', { skip }, async () => {
+  const failsafe = await import('../api/_lib/failsafe.js');
+  const core2 = await import('../api/_lib/core.js');
+  await sql`update postroom.posts set status = 'cancelled' where status in ('scheduled', 'processing')`;
+  await core2.kvSet('failsafe_state', { offline: false });
+  const notes = [];
+  const notifyFn = async (n) => { notes.push(n); };
+  // 4 minutes quiet, nothing due: logged, no phone alert, and none when it's back
+  await sql`update postroom.kv set updated_at = now() - interval '4 minutes' where key = 'host_heartbeat'`;
+  assert.equal((await failsafe.failsafeTick({ notifyFn })).host, 'offline');
+  assert.equal(notes.length, 0, 'no alert for a 4-minute blip');
+  await failsafe.heartbeat('pc');
+  await failsafe.failsafeTick({ notifyFn });
+  assert.equal(notes.length, 0, 'no back-online alert either');
+  const [ev] = await sql`select message from postroom.events where message like 'PC back online%' order by at desc limit 1`;
+  assert.ok(ev, 'but it is logged');
+  // 12 minutes quiet: one alert; back online names the cause the PC saved
+  await sql`update postroom.kv set updated_at = now() - interval '12 minutes' where key = 'host_heartbeat'`;
+  await failsafe.failsafeTick({ notifyFn });
+  await failsafe.failsafeTick({ notifyFn });
+  assert.equal(notes.filter((n) => /offline/.test(n.title)).length, 1);
+  await core2.kvSet('pc_outage', { since: new Date(Date.now() - 12 * 60e3).toISOString(), until: new Date().toISOString(), cause: 'the PC was asleep' });
+  await failsafe.heartbeat('pc');
+  await failsafe.failsafeTick({ notifyFn });
+  const back = notes.find((n) => /back online/.test(n.title));
+  assert.match(back.body, /because the PC was asleep/);
+});
+
+test('database: a dropped connection is retried on fresh connections; a real query error is not', { skip }, async () => {
+  const core2 = await import('../api/_lib/core.js');
+  let n = 0;
+  const r = await core2.withDb(async () => { n++; if (n === 1) throw Object.assign(new Error('write CONNECTION_DESTROYED pooler:6543'), { code: 'CONNECTION_DESTROYED' }); return core2.db()`select 1 as one`; });
+  assert.equal(r[0].one, 1);
+  assert.equal(n, 2);
+  let m = 0;
+  await assert.rejects(core2.withDb(async () => { m++; throw Object.assign(new Error('syntax error'), { code: '42601' }); }));
+  assert.equal(m, 1, 'not retried');
+  assert.ok(core2.isNetBlip(new Error('Network error reaching graph.facebook.com (fetch failed: ECONNRESET)')));
+  assert.ok(!core2.isNetBlip(new Error('Instagram: The user cannot be accessed')));
+});

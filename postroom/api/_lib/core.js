@@ -43,11 +43,35 @@ export function parseDbUrl(url) {
   return { host: m[3], port: Number(m[4] || 5432), database: m[5] || 'postgres', username: decodeURIComponent(m[1]), password };
 }
 
-/** Drop every database connection and start fresh ones on the next query (used when the network stalled them). */
-export function resetDb() {
+/**
+ * Start fresh database connections for the next queries (used when the network stalled the old ones).
+ * The old connections are left to finish what they're doing for up to a minute: closing them at once used to cut
+ * running work off mid-query ("CONNECTION_DESTROYED").
+ */
+let _lastReset = 0;
+export function resetDb({ force = false } = {}) {
+  if (!force && Date.now() - _lastReset < 10000) return; // several callers noticing the same stall reset once
+  _lastReset = Date.now();
   const old = _sql;
   _sql = null;
-  if (old) old.end({ timeout: 2 }).catch(() => {});
+  if (old) old.end({ timeout: 60 }).catch(() => {});
+}
+
+/** A database error that means the connection (not the query) failed: worth a fresh connection and one more try. */
+export function isConnError(e) {
+  const code = String(e?.code || '');
+  return /^(08|57P0)/.test(code) || /CONNECTION_(DESTROYED|CLOSED|ENDED)|ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|terminat|connection.*(lost|reset|closed)|timeout exceeded when trying to connect/i.test(`${code} ${e?.message || ''}`);
+}
+
+/** Run a database job; if the connection failed, open fresh connections and try once more. */
+export async function withDb(fn, { tries = 2 } = {}) {
+  for (let i = 1; ; i++) {
+    try { return await fn(); } catch (e) {
+      if (i >= tries || !isConnError(e)) throw e;
+      resetDb();
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
 }
 
 export function db() {
@@ -58,7 +82,7 @@ export function db() {
       idle_timeout: 20,
       connect_timeout: 15,
       max_lifetime: 60 * 10, // long-running hosts (a PC): never keep a connection that a home router may have dropped
-      keep_alive: 30,
+      keep_alive: 15, // home routers drop idle connections silently; keep them visibly alive
       transform: { undefined: null },
       onnotice: () => {},
     };
@@ -154,10 +178,21 @@ export const settingSource = (k) => (fromEnv.has(k) ? 'vercel' : process.env[k] 
 
 /** Run `fn` at most once per `everySec` (best effort, shared through kv). */
 export async function throttle(key, everySec, fn) {
-  const last = await kvGet(`throttle:${key}`);
+  const last = await withDb(() => kvGet(`throttle:${key}`));
   if (last && Date.now() - last < everySec * 1000) return { skipped: true };
-  await kvSet(`throttle:${key}`, Date.now());
-  return fn();
+  await withDb(() => kvSet(`throttle:${key}`, Date.now()));
+  try {
+    return await fn();
+  } catch (e) {
+    // a dropped connection or network blip isn't a reason to wait a whole period: run again on the next tick
+    if (isConnError(e) || isNetBlip(e)) await kvSet(`throttle:${key}`, last || 0).catch(() => {});
+    throw e;
+  }
+}
+
+/** A short network problem (the PC's Wi-Fi, a DNS hiccup) rather than a real failure: retried, not reported. */
+export function isNetBlip(e) {
+  return isConnError(e) || /Network error reaching|fetch failed|socket hang up|other side closed|UND_ERR/i.test(String(e?.message || ''));
 }
 
 // ---------- crypto ----------

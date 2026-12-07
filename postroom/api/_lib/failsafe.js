@@ -38,7 +38,13 @@ export async function failsafeTick({ budgetMs = 100000, notifyFn = null } = {}) 
   const state = (await kvGet(STATE_KEY)) || {};
   if (st.alive) {
     if (state.offline) {
-      await notify({ kind: 'reminder', title: 'Postroom PC is back online', body: `It was offline since ${hhmm(state.since)}. The PC is posting again.`, url: '/#/queue' });
+      // the PC saves why it was away (asleep, internet down, database stalled, off, restarting) when it comes back
+      const o = await kvGet('pc_outage');
+      const why = o && new Date(o.until) > new Date(Date.now() - 15 * 60e3) ? o.cause : null;
+      const span = `${hhmm(state.since)}–${hhmm(new Date())}`;
+      await logEvent({ level: 'info', message: `PC back online (away ${span}${why ? `: ${why}` : ''})` });
+      // only tell the user it's back if they were told it was gone
+      if (state.notified) await notify({ kind: 'reminder', title: 'Postroom PC is back online', body: `It was away ${span}${why ? ` because ${why}` : ''}. The PC is posting again.`, url: '/#/queue' });
       await kvSet(STATE_KEY, { offline: false });
     }
     return { host: 'alive', age_s: st.age_s };
@@ -47,8 +53,17 @@ export async function failsafeTick({ budgetMs = 100000, notifyFn = null } = {}) 
     state.offline = true;
     state.since = st.last || new Date().toISOString();
     state.warned = {};
+    state.notified = false;
     await logEvent({ level: 'warn', message: 'PC offline: the cloud backup is covering scheduled posts' });
-    await notify({ kind: 'reminder', title: 'Postroom PC is offline', body: 'The cloud backup will post anything that is due. Turn the PC back on when you can.', url: '/#/queue' });
+  }
+  // A short blip (Wi-Fi, a restart) isn't worth a phone alert: tell the user once it's lasted 10 minutes, or straight
+  // away if something is due within the hour.
+  if (!state.notified) {
+    const [{ due }] = await db()`select count(*)::int as due from postroom.posts where status in ('scheduled', 'processing') and scheduled_at < now() + interval '60 minutes'`;
+    if (Date.now() - new Date(state.since).getTime() >= 10 * 60e3 || due > 0) {
+      state.notified = true;
+      await notify({ kind: 'reminder', title: 'Postroom PC is offline', body: `Since ${hhmm(state.since)}. The cloud backup will post anything that is due. Check the PC's power and internet when you can.`, url: '/#/queue' });
+    }
   }
   // Warn (once per post) about posts in the next hour whose media has no cloud copy: those can only go out from the PC.
   const soon = await db()`select p.id, p.scheduled_at, p.media_ids, p.cover_media_id, a.username

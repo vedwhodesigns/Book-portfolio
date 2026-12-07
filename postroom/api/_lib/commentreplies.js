@@ -3,7 +3,7 @@
 // Switched on per brand kit: defaults.comment_replies = 'review'.
 import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
-import { db, env, HttpError, fetchT, readJson, logEvent } from './core.js';
+import { db, env, HttpError, fetchT, readJson, logEvent, isNetBlip } from './core.js';
 import { accessToken } from './accounts.js';
 import { igPost } from './platforms/instagram.js';
 import { brandSummary } from './brand.js';
@@ -39,7 +39,7 @@ export async function pollYoutubeComments() {
       out[a.username] = fresh;
     } catch (e) {
       out[a.username] = `error: ${e.message}`;
-      await logEvent({ accountId: a.id, level: 'warn', message: `YouTube comments: ${e.message}` });
+      if (!isNetBlip(e)) await logEvent({ accountId: a.id, level: 'warn', message: `YouTube comments: ${e.message}` });
     }
   }
   return out;

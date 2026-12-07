@@ -23,7 +23,7 @@ const needAnalytics = (account) => {
 export const CATEGORIES = { 1: 'Film & Animation', 2: 'Autos & Vehicles', 10: 'Music', 15: 'Pets & Animals', 17: 'Sports', 19: 'Travel & Events', 20: 'Gaming', 22: 'People & Blogs', 23: 'Comedy', 24: 'Entertainment', 25: 'News & Politics', 26: 'Howto & Style', 27: 'Education', 28: 'Science & Technology', 29: 'Nonprofits & Activism' };
 const API = 'https://www.googleapis.com/youtube/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/youtube/v3';
-const CHUNK = 16 * 1024 * 1024; // must be a multiple of 256 KiB
+const CHUNK = 8 * 1024 * 1024; // must be a multiple of 256 KiB; smaller pieces survive a flaky home connection better
 const PRIVACY = ['public', 'unlisted', 'private'];
 
 function ytError(json, status) {

@@ -1,7 +1,7 @@
 // The publisher. Supabase pg_cron calls /api/cron/tick every minute.
 // Each due post advances through its platform's steps (upload → processing → published),
 // as far as the time budget allows, and picks up where it left off on the next tick.
-import { db, logEvent, throttle, PlatformError, loadSettings, fetchT } from './core.js';
+import { db, logEvent, throttle, PlatformError, loadSettings, fetchT, isNetBlip } from './core.js';
 import { platform, KIND_LABEL } from './platforms/index.js';
 import { accessToken } from './accounts.js';
 import { loadMedia } from './media.js';
@@ -373,7 +373,8 @@ export async function collectMetrics({ deadline = Date.now() + 120000, force = f
         updated++;
       }
     } catch (e) {
-      await logEvent({ accountId, level: 'warn', message: `Couldn't fetch analytics: ${e.message}` });
+      if (isNetBlip(e)) console.error(`analytics: ${e.message} (will retry)`);
+      else await logEvent({ accountId, level: 'warn', message: `Couldn't fetch analytics: ${e.message}` });
     }
   }
   return { updated };
@@ -392,7 +393,7 @@ export async function collectFollowers() {
       await db()`update postroom.accounts set followers_count = ${n}, updated_at = now() where id = ${a.id}`;
       updated++;
     } catch (e) {
-      if (!e.tokenInvalid) await logEvent({ accountId: a.id, level: "warn", message: `Couldn't fetch follower count: ${e.message}` });
+      if (!e.tokenInvalid && !isNetBlip(e)) await logEvent({ accountId: a.id, level: "warn", message: `Couldn't fetch follower count: ${e.message}` });
     }
   }
   return { updated };

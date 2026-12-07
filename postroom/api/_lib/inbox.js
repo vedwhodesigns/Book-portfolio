@@ -3,7 +3,7 @@
 //  • Postroom stores threads/messages, runs auto-reply rules, and sends private replies to commenters.
 //  • Claude can only *draft* replies; a person sends them.
 import crypto from 'node:crypto';
-import { db, env, HttpError, PlatformError, logEvent, safeEqual } from './core.js';
+import { db, env, HttpError, PlatformError, logEvent, safeEqual, isNetBlip } from './core.js';
 import { igGet, igPost } from './platforms/instagram.js';
 import { accessToken } from './accounts.js';
 import { notify } from './notify.js';
@@ -503,7 +503,7 @@ async function pollComments(account, token, since, automate) {
         }, { automate: automate && at >= since });
         if (at >= since) fresh++;
       } catch (e) {
-        await logEvent({ accountId: account.id, level: 'warn', message: `Comment check: ${e.message}` });
+        if (!isNetBlip(e)) await logEvent({ accountId: account.id, level: 'warn', message: `Comment check: ${e.message}` });
       }
     }
   }

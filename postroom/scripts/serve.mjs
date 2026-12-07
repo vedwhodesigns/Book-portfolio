@@ -178,29 +178,133 @@ async function runLab() {
     labbing = false;
   }
 }
-// ---- watchdog: a home connection can silently stall database connections (queries then hang until the database's
-// 2-minute limit). When the database stops answering, open fresh connections right away; only if that keeps failing
-// for 5 minutes, restart Postroom (the background task starts it again within seconds).
+// ---- health: heartbeat, database watchdog, outage diagnosis -------------------------------------------------------
+// The cloud backup takes over when the heartbeat is 3 minutes old. Each gap is diagnosed here (asleep / internet down /
+// database stalled / PC off / Postroom restarting) and saved, so the "back online" alert says what actually happened.
+const os = await import('node:os');
+const dns = await import('node:dns');
+const failsafe = await import('../api/_lib/failsafe.js');
+const EXIT_FILE = path.join(ROOT, '.data', 'last-exit.json');
+let exitReason = 'stopped';
+process.on('exit', (code) => {
+  try { fs.mkdirSync(path.dirname(EXIT_FILE), { recursive: true }); fs.writeFileSync(EXIT_FILE, JSON.stringify({ at: Date.now(), code, reason: exitReason })); } catch { /* best effort */ }
+});
+const timeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error(`timed out after ${ms / 1000}s`), { code: 'ETIMEDOUT' })), ms))]);
+async function internetUp() {
+  try {
+    await timeout(dns.promises.lookup('www.google.com'), 5000);
+    const r = await timeout(fetch('https://www.gstatic.com/generate_204', { signal: AbortSignal.timeout(6000) }), 7000);
+    return r.status < 500;
+  } catch { return false; }
+}
+let lastOk = Date.now();
+let down = null; // { since, causes: Set }
+let slept = null; // { from, to }
+let lastClock = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  // timers stop while Windows sleeps: a jump in the clock between two 5-second ticks means the PC was asleep
+  if (now - lastClock > 45000) { slept = { from: lastClock, to: now }; console.log(`${new Date().toISOString()} woke up after ${Math.round((now - lastClock) / 60000)} min asleep`); }
+  lastClock = now;
+}, 5000).unref();
+
+const fmtGap = (ms) => (ms >= 3600e3 ? `${Math.floor(ms / 3600e3)} h ${Math.round((ms % 3600e3) / 60e3)} min` : `${Math.max(1, Math.round(ms / 60e3))} min`);
+async function recordOutage(since, cause, detail = '') {
+  const until = Date.now();
+  if (until - since < 90000) return; // too short for the backup to have noticed
+  const msg = `PC was away ${fmtGap(until - since)}: ${cause}${detail ? ` (${detail})` : ''}`;
+  console.log(`${new Date().toISOString()} ${msg}`);
+  await core.kvSet('pc_outage', { since: new Date(since).toISOString(), until: new Date(until).toISOString(), cause, detail }).catch(() => {});
+  await core.logEvent({ level: 'info', message: msg });
+}
+
+// at start-up: was there a gap, and why?
+try {
+  const st = await failsafe.hostStatus();
+  const gapMs = (st.age_s ?? 0) * 1000;
+  if (st.last && gapMs > 90000) {
+    let prev = null;
+    try { prev = JSON.parse(fs.readFileSync(EXIT_FILE, 'utf8')); } catch { /* first run */ }
+    const since = Date.now() - gapMs;
+    const cause = os.uptime() * 1000 < gapMs ? 'the PC was off or restarting'
+      : prev && prev.at >= since - 60000 ? `Postroom was restarting (${prev.reason}${prev.code ? `, code ${prev.code}` : ''})`
+      : 'Postroom was not running (the PC was on)';
+    await recordOutage(since, cause);
+  }
+} catch (e) { console.error(`${new Date().toISOString()} start-up check failed: ${e.message}`); }
+
+async function beat() {
+  try {
+    await timeout(core.withDb(() => failsafe.heartbeat('pc')), 12000);
+    if (down || slept) {
+      const since = Math.min(down?.since ?? Infinity, slept?.from ?? Infinity);
+      const cause = slept && (!down || slept.from <= down.since + 60000) ? 'the PC was asleep'
+        : down?.causes.has('internet') ? 'the PC\u2019s internet was down'
+        : 'the database connection stalled (internet was fine)';
+      await recordOutage(since, cause, down?.causes.has('internet') && down?.causes.has('database') ? 'internet dropped, then the database' : '');
+      down = null; slept = null;
+    }
+    lastOk = Date.now();
+  } catch (e) {
+    core.resetDb(); // don't wait for the watchdog: fresh connections for the next try
+    if (!down) down = { since: lastOk, causes: new Set() };
+    down.causes.add((await internetUp()) ? 'database' : 'internet');
+    console.error(`${new Date().toISOString()} heartbeat failed (${[...down.causes].join(', ')}): ${e.message}`);
+  }
+}
+
+// watchdog: when the database stops answering, open fresh connections; only if that keeps failing for 5 minutes while
+// the internet works, restart Postroom (the background task starts it again within seconds)
 let dbFails = 0;
 async function watchdog() {
-  const ok = await Promise.race([
-    core.db()`select 1`.then(() => true, () => false),
-    new Promise((r) => setTimeout(() => r(false), 15000)),
-  ]);
+  const ok = await timeout(core.db()`select 1`, 10000).then(() => true, () => false);
   if (ok) { dbFails = 0; return; }
+  if (!(await internetUp())) { dbFails = 0; return; } // no internet: restarting won't help; wait for it
   dbFails++;
   console.error(`${new Date().toISOString()} database not answering (${dbFails}); reconnecting`);
-  core.resetDb();
-  if (dbFails >= 5) {
+  core.resetDb({ force: true });
+  if (dbFails >= 10) {
     console.error(`${new Date().toISOString()} database still not answering; restarting Postroom`);
+    exitReason = 'database stopped answering';
     process.exit(3);
   }
 }
-setInterval(watchdog, 60000);
-// ---- fail-safe: tell the cloud backup this PC is alive, and keep cloud copies of upcoming posts' files, so posts still
-// go out (from Supabase) if the PC is off, asleep or offline when they're due.
-const failsafe = await import('../api/_lib/failsafe.js');
-const beat = () => failsafe.heartbeat('pc').catch((e) => console.error(`${new Date().toISOString()} heartbeat failed: ${e.message}`));
+setInterval(watchdog, 30000);
+
+// keep Windows from going to sleep while Postroom runs (the screen can still turn off); the helper ends with Postroom
+if (process.platform === 'win32') {
+  try {
+    const { spawn } = await import('node:child_process');
+    const ps = `$s='[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);';$k=Add-Type -MemberDefinition $s -Name P -Namespace W -PassThru;$k::SetThreadExecutionState([uint32]2147483649)|Out-Null;while(Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue){Start-Sleep -Seconds 30};$k::SetThreadExecutionState([uint32]2147483648)|Out-Null`;
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps], { stdio: 'ignore', windowsHide: true, detached: false });
+    child.on('error', (e) => console.error(`keep-awake helper: ${e.message}`));
+    process.on('exit', () => { try { child.kill(); } catch { /* gone */ } });
+  } catch (e) { console.error(`keep-awake helper: ${e.message}`); }
+}
+
+// the public link (Tailscale Funnel / ngrok): if the app can't be reached from the internet while the internet works,
+// start the tunnel again (Tailscale's own service sometimes drops the funnel after a network change)
+let linkFails = 0;
+async function checkLink() {
+  try {
+    const r = await fetch(`${env.APP_URL}/api/health`, { signal: AbortSignal.timeout(15000), headers: { 'ngrok-skip-browser-warning': '1' } });
+    if (r.ok) { linkFails = 0; return; }
+  } catch { /* counted below */ }
+  if (!(await internetUp())) return;
+  linkFails++;
+  console.error(`${new Date().toISOString()} public link not answering (${linkFails})`);
+  if (linkFails === 3 && process.platform === 'win32' && /ts\.net/.test(env.APP_URL)) {
+    const { execFile } = await import('node:child_process');
+    const ts = ['C:\\Program Files\\Tailscale\\tailscale.exe', 'tailscale'];
+    for (const exe of ts) {
+      const ok = await new Promise((res) => execFile(exe, ['funnel', '--bg', String(PORT)], { timeout: 30000, windowsHide: true }, (err) => res(!err)));
+      if (ok) { console.log(`${new Date().toISOString()} restarted the Tailscale funnel`); await core.logEvent({ level: 'info', message: 'The public link stopped answering; Postroom restarted the Tailscale funnel' }); break; }
+    }
+  }
+  if (linkFails >= 6) linkFails = 0; // try again later
+}
+setTimeout(checkLink, 60000);
+setInterval(checkLink, 3 * 60000);
 let backingUp = false;
 async function runBackup() {
   if (backingUp) return;
@@ -235,4 +339,4 @@ setInterval(runTick, 60000);
 setInterval(runLab, 30000);
 
 process.on('unhandledRejection', (e) => console.error('unhandled', e));
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { console.log('stopping'); server.close(); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { console.log('stopping'); exitReason = 'stopped for an update or by Windows'; server.close(); process.exit(0); });
