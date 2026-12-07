@@ -45,8 +45,11 @@ try {
     if (-not $src) { throw 'download looked wrong' }
     $new = Join-Path $src.FullName 'postroom'
     $hashOf = { param($f) if (Test-Path $f) { (Get-FileHash $f).Hash } else { '' } }
-    $samePackages = ((& $hashOf (Join-Path $new 'package.json')) -eq (& $hashOf (Join-Path $Dir 'package.json'))) -and
-      ((& $hashOf (Join-Path $new 'package-lock.json')) -eq (& $hashOf (Join-Path $Dir 'package-lock.json')))
+    # Only package.json decides: the repository has no package-lock.json while this PC has one (npm makes it), and
+    # comparing that used to send every update down the slow full reinstall.
+    $samePackages = (& $hashOf (Join-Path $new 'package.json')) -eq (& $hashOf (Join-Path $Dir 'package.json'))
+    $newLock = Join-Path $new 'package-lock.json'
+    if ($samePackages -and (Test-Path $newLock)) { $samePackages = (& $hashOf $newLock) -eq (& $hashOf (Join-Path $Dir 'package-lock.json')) }
     if ($samePackages) {
       # Quick update (the usual case): build the new version next to the running one, then swap and restart only the
       # server. Postroom is down for about 10 seconds instead of minutes. If the build fails, nothing changes.
@@ -95,7 +98,11 @@ try {
       $script = Invoke-RestMethod -UseBasicParsing "https://raw.githubusercontent.com/vedwhodesigns/Book-portfolio/$latest/postroom/scripts/host-pc.ps1"
       $out = & ([ScriptBlock]::Create($script)) *>&1 | Out-String
       Add-Content $log $out
-      if ($out -match 'Postroom is live') { Set-Content $verFile $latest; Log 'updated OK (full install)' }
+      # Record the version once Postroom answers on this PC (the public link may take longer to come back; that is
+      # not a reason to install the same version again in 15 minutes).
+      $localUp = $false
+      for ($i = 0; $i -lt 30 -and -not $localUp; $i++) { try { $localUp = (Invoke-WebRequest -UseBasicParsing 'http://localhost:3000/api/health' -TimeoutSec 5).StatusCode -eq 200 } catch { Start-Sleep -Seconds 2 } }
+      if ($out -match 'Postroom is live' -or $localUp) { Set-Content $verFile $latest; Log 'updated OK (full install)' }
       else { Log 'update finished but Postroom did not answer yet; will retry' }
     }
   } finally {

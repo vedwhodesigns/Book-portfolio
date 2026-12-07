@@ -196,6 +196,8 @@ for ($i = 0; $i -lt 30 -and -not $up; $i++) {
   Start-Sleep -Seconds 2
   try { $r = Invoke-WebRequest -UseBasicParsing "https://$domain/manifest.webmanifest" -Headers @{ 'ngrok-skip-browser-warning' = '1' } -TimeoutSec 10; $up = $r.StatusCode -eq 200 } catch { }
 }
+# the version is recorded once Postroom answers here on the PC (the public link can lag behind)
+if (-not $up) { try { $up = (Invoke-WebRequest -UseBasicParsing 'http://localhost:3000/api/health' -TimeoutSec 10).StatusCode -eq 200; if ($up) { Warn 'Postroom runs on this PC; the public address is still coming up' } } catch { } }
 if ($up -and $__sha) { Set-Content (Join-Path $Dir '.version') $__sha }
 if ($up) { Ok "Postroom is live at https://$domain" } else { Warn "Not answering yet. Check $Logs\server.log and $Logs\ngrok.log" }
 Write-Host ''
