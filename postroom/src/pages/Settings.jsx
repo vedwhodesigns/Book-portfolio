@@ -48,6 +48,7 @@ function PlatformKeys({ p }) {
   const [vals, setVals] = useState({});
   const [busy, setBusy] = useState(false);
   const k = KEYS[p.id];
+  if (!k) return null; // Facebook Pages use the Instagram (Meta) keys
   const save = async () => {
     setBusy(true);
     try {

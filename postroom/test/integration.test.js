@@ -33,6 +33,7 @@ async function fakeFetch(input, init = {}) {
   // Meta Unified login (graph.facebook.com)
   if (url.host === 'graph.facebook.com') {
     const p = url.pathname.replace(/^\/v[\d.]+\//, '');
+    if (state.fb) { const r = state.fb(p, url, method); if (r) return json(r); }
     if (p === 'oauth/access_token') {
       assert.equal(url.searchParams.get('client_id'), '999');
       return json({ access_token: 'bisu-token', token_type: 'bearer' });
@@ -189,7 +190,7 @@ before(async () => {
   if (skip) return;
   sql = postgres(URL_, { onnotice: () => {}, transform: { undefined: null } });
   await sql.unsafe('drop schema if exists postroom cascade');
-  for (const f of ['001_base.sql', '002_multiplatform.sql', '003_research.sql', '004_inbox.sql', '005_alerts_brand.sql', '006_planning.sql', '007_insights.sql', '008_reports.sql', '009_videolab.sql', '010_comment_replies.sql', '011_report_share.sql', '012_archived.sql', '013_videolab_brand.sql', '014_lab_jobs.sql', '015_follow_gate.sql', '016_failsafe_test.sql', '017_final_yes.sql']) await sql.unsafe(fs.readFileSync(new URL(`../db/${f}`, import.meta.url), 'utf8'));
+  for (const f of ['001_base.sql', '002_multiplatform.sql', '003_research.sql', '004_inbox.sql', '005_alerts_brand.sql', '006_planning.sql', '007_insights.sql', '008_reports.sql', '009_videolab.sql', '010_comment_replies.sql', '011_report_share.sql', '012_archived.sql', '013_videolab_brand.sql', '014_lab_jobs.sql', '015_follow_gate.sql', '016_failsafe_test.sql', '017_final_yes.sql', '018_facebook_pages.sql']) await sql.unsafe(fs.readFileSync(new URL(`../db/${f}`, import.meta.url), 'utf8'));
   globalThis.fetch = fakeFetch;
   core = await import('../api/_lib/core.js');
   posts = await import('../api/_lib/posts.js');
@@ -332,8 +333,8 @@ test('router: auth, cron secret, config', { skip }, async () => {
   const cookie = ok.headers['set-cookie'].split(';')[0];
   const cfg = await call('GET', 'config', { headers: { cookie } });
   assert.equal(cfg.status, 200);
-  assert.equal(cfg.body.platforms.length, 3);
-  assert.ok(cfg.body.platforms.every((p) => p.configured));
+  assert.equal(cfg.body.platforms.length, 4);
+  assert.ok(cfg.body.platforms.filter((p) => p.id !== 'facebook').every((p) => p.configured));
   const accs = await call('GET', 'accounts', { headers: { cookie } });
   assert.equal(accs.body.length, 3);
   assert.ok(!('access_token_enc' in accs.body[0]), 'tokens never leave the server');
@@ -1571,4 +1572,60 @@ test('DMs: reels shared in a conversation are kept (the inbox check returns them
   assert.equal(rows[0].attachments[0].payload.url, 'https://www.instagram.com/reel/ABC123/');
   const links = await inbox.sharedLinks(rows[0].thread_id);
   assert.deepEqual(links.map((l) => [l.type, l.url, l.from]), [['ig_reel', 'https://www.instagram.com/reel/ABC123/', 'us']]);
+});
+
+test('Facebook Page (stats only): connects on the Instagram address, brings in its reels with views, reach and followers; never posts', { skip }, async () => {
+  const sync = await import('../api/_lib/sync.js');
+  const ts = (d) => new Date(Date.now() - d * 864e5).toISOString().replace('Z', '+0000');
+  const tokens = new Set();
+  state.fb = (p, url) => {
+    if (p !== 'oauth/access_token') tokens.add(url.searchParams.get('access_token'));
+    if (p === 'oauth/access_token') return { access_token: url.searchParams.get('grant_type') === 'fb_exchange_token' ? 'fb-user-long' : 'fb-user' };
+    if (p === 'me/accounts') return { data: [{ id: 'PAGE1', name: 'Bharat in 8bit', username: 'bharatin8bit', link: 'https://www.facebook.com/bharatin8bit', followers_count: 1200, access_token: 'page-tok', picture: { data: { url: 'https://media.test/fbpic.jpg' } } }] };
+    if (p === 'PAGE1/video_reels') return { data: [{ id: 'FBV1', description: 'RudraM-2 reel', created_time: ts(1), permalink_url: '/reel/FBV1', length: 57, picture: 'https://media.test/fbv1.jpg' }] };
+    if (p === 'PAGE1/videos') return { data: [{ id: 'FBV1', description: 'RudraM-2 reel', created_time: ts(1) }, { id: 'FBV0', description: 'too old', created_time: ts(90) }] };
+    if (p === 'FBV1/video_insights') return { data: [
+      { name: 'blue_reels_play_count', values: [{ value: 5400 }] },
+      { name: 'post_impressions_unique', values: [{ value: 4100 }] },
+      { name: 'post_video_avg_time_watched', values: [{ value: 21500 }] },
+      { name: 'post_video_likes_by_reaction_type', values: [{ value: { REACTION_LIKE: 90, REACTION_LOVE: 10 } }] },
+      { name: 'post_video_social_actions', values: [{ value: { COMMENT: 6, SHARE: 14 } }] },
+    ] };
+    if (p === 'PAGE1' && (url.searchParams.get('fields') || '').includes('followers_count')) return { followers_count: 1250, fan_count: 1100 };
+    return null;
+  };
+  const envBefore = { id: process.env.META_APP_ID, secret: process.env.META_APP_SECRET };
+  process.env.META_APP_ID = '999';
+  process.env.META_APP_SECRET = 'meta-secret';
+  try {
+    const link = new URL(await accounts.startConnect('facebook'));
+    assert.match(link.searchParams.get('redirect_uri'), /\/api\/connect\/instagram\/callback$/, 'reuses the address the Meta app allows');
+    assert.match(link.searchParams.get('scope'), /pages_read_engagement/);
+    await sql`update postroom.accounts set username = 'bharatin8bit', brand = ${sql.json({ name: 'Bharat in 8bit' })} where external_id = '17841400000000002'`;
+    const r = await accounts.finishConnect('instagram', { code: 'fbcode', state: link.searchParams.get('state') });
+    assert.deepEqual(r.connected, ['bharatin8bit']);
+    const [a] = await sql`select * from postroom.accounts where platform = 'facebook'`;
+    assert.equal(a.external_id, 'PAGE1');
+    assert.equal(a.brand.name, 'Bharat in 8bit', 'joins the Instagram account\'s brand');
+    assert.equal(core.decrypt(a.access_token_enc), 'page-tok', 'the Page token is kept, not the user token');
+    const s = await sync.syncExternalPosts({ days: 60, accountId: a.id });
+    assert.deepEqual(s.errors, []);
+    assert.equal(s.added, 1, 'one reel, listed twice, old one skipped');
+    const [post] = await sql`select * from postroom.posts where account_id = ${a.id}`;
+    assert.equal(post.kind, 'reel');
+    assert.equal(post.permalink, 'https://www.facebook.com/reel/FBV1');
+    assert.deepEqual([post.metrics.views, post.metrics.reach, post.metrics.likes, post.metrics.comments, post.metrics.shares], [5400, 4100, 100, 6, 14]);
+    assert.equal(post.insights.avg_watch_s, 21.5);
+    assert.deepEqual([...tokens], ['fb-user-long', 'page-tok'].filter((t) => tokens.has(t)));
+    assert.ok(tokens.has('page-tok'));
+    await publisher.collectFollowers();
+    assert.equal((await sql`select followers_count from postroom.accounts where id = ${a.id}`)[0].followers_count, 1250);
+    // never a posting target
+    const p = (await import('../api/_lib/platforms/index.js')).platform('facebook');
+    assert.deepEqual(p.kinds, []);
+  } finally {
+    for (const [k, v] of [['META_APP_ID', envBefore.id], ['META_APP_SECRET', envBefore.secret]]) { if (v == null) delete process.env[k]; else process.env[k] = v; }
+    state.fb = null;
+    await sql`update postroom.accounts set status = 'disconnected' where platform = 'facebook'`;
+  }
 });

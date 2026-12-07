@@ -1,9 +1,10 @@
 import instagram from './instagram.js';
 import youtube from './youtube.js';
 import tiktok from './tiktok.js';
+import facebook from './facebook.js';
 import { HttpError } from '../core.js';
 
-export const PLATFORMS = { instagram, youtube, tiktok };
+export const PLATFORMS = { instagram, youtube, tiktok, facebook };
 export const PLATFORM_IDS = Object.keys(PLATFORMS);
 
 export function platform(id) {

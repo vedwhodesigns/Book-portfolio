@@ -9,6 +9,7 @@ export const PF = {
   instagram: { label: 'Instagram', short: 'IG', color: 'var(--ig)' },
   youtube: { label: 'YouTube', short: 'YT', color: 'var(--yt)' },
   tiktok: { label: 'TikTok', short: 'TT', color: 'var(--tt)' },
+  facebook: { label: 'Facebook', short: 'FB', color: 'var(--fb)' },
 };
 export const KIND = { image: 'Post', carousel: 'Carousel', reel: 'Reel', story: 'Story', short: 'Short', video: 'Video' };
 export const STATUS = {
@@ -74,6 +75,9 @@ export function PfMark({ platform, size = 18 }) {
     ),
     tiktok: (
       <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><path d="M14 3v11.5a3.5 3.5 0 1 1-3.5-3.5M14 3c.5 2.8 2.4 4.6 5 5" /></svg>
+    ),
+    facebook: (
+      <svg width={s} height={s} viewBox="0 0 24 24"><path d="M14.5 21v-7.5h2.6l.4-3h-3V8.6c0-.9.3-1.5 1.5-1.5h1.6V4.4c-.3 0-1.2-.1-2.3-.1-2.3 0-3.9 1.4-3.9 4v2.2H8.8v3h2.6V21z" fill="#fff" /></svg>
     ),
   }[platform];
   return <span class={`pf-mark ${platform}`} style={{ width: size, height: size }} title={PF[platform]?.label}>{glyph}</span>;

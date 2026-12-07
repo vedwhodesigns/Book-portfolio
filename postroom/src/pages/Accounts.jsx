@@ -10,6 +10,7 @@ const HOW = {
   instagram: 'Professional (Creator or Business) Instagram accounts. You log in on Instagram\'s own page.',
   youtube: 'Any YouTube channel. You pick the Google account and channel on Google\'s page — for brand channels, choose the channel when Google asks.',
   tiktok: 'Any TikTok account. You log in on TikTok\'s own page.',
+  facebook: 'Facebook Pages, for stats only: views, reach and followers of the Page\'s reels join Analytics. Postroom never posts here. You log in on Facebook and tick the Page.',
 };
 
 export default function Accounts() {
@@ -44,14 +45,14 @@ export default function Accounts() {
               <span class="small muted">{list.length} connected</span>
               <div class="grow" />
               {pf.configured
-                ? <a class="btn" href={`/api/connect/${pf.id}`}><Icon name="plus" size={16} /> Connect {pf.label} account</a>
+                ? <a class="btn" href={`/api/connect/${pf.id}`}><Icon name="plus" size={16} /> Connect {pf.label}{pf.id === 'facebook' ? '' : ' account'}</a>
                 : <span class="pill warn">Setup needed</span>}
             </div>
             {!pf.configured && (
               <div class="notice warn" style={{ marginBottom: 12 }}>
                 <Icon name="alert" size={16} />
                 <div>
-                  <b>One-time setup:</b> create a free {pf.id === 'instagram' ? 'Meta' : pf.id === 'youtube' ? 'Google Cloud' : 'TikTok for Developers'} app, then paste its keys in <a href="#/settings">Settings → Platform keys</a>. Step-by-step in <b>SETUP.md</b>.
+                  <b>One-time setup:</b> create a free {pf.id === 'instagram' || pf.id === 'facebook' ? 'Meta' : pf.id === 'youtube' ? 'Google Cloud' : 'TikTok for Developers'} app, then paste its keys in <a href="#/settings">Settings → Platform keys</a>. Step-by-step in <b>SETUP.md</b>.
                   <div class="tiny" style={{ marginTop: 4 }}>Redirect URL to paste into the app: <code>{pf.redirect_uri}</code></div>
                 </div>
               </div>

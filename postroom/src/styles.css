@@ -25,6 +25,7 @@
   --ig: #6250d6;
   --yt: #e34948;
   --tt: #1baf7a;
+  --fb: #1877f2;
   --series-total: #2a78d6;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 3px 12px rgb(0 0 0 / 0.04);
   --shadow-lg: 0 12px 48px rgb(0 0 0 / 0.18);
@@ -59,6 +60,7 @@
     --ig: #9085e9;
     --yt: #e66767;
     --tt: #199e70;
+    --fb: #4a90f5;
     --series-total: #3987e5;
     --shadow: 0 1px 2px rgb(0 0 0 / 0.3);
     --shadow-lg: 0 12px 48px rgb(0 0 0 / 0.6);
@@ -89,6 +91,7 @@
   --ig: #9085e9;
   --yt: #e66767;
   --tt: #199e70;
+  --fb: #4a90f5;
   --series-total: #3987e5;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.3);
   --shadow-lg: 0 12px 48px rgb(0 0 0 / 0.6);
@@ -232,6 +235,7 @@ img, video { display: block; max-width: 100%; }
 .pf-mark.instagram { background: var(--ig); }
 .pf-mark.youtube { background: var(--yt); }
 .pf-mark.tiktok { background: var(--tt); }
+.pf-mark.facebook { background: var(--fb); }
 
 /* ---------- modal / drawer / toast ---------- */
 .overlay { position: fixed; inset: 0; background: rgb(0 0 0 / .38); z-index: 50; animation: fade .15s; }

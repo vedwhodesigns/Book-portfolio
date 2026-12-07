@@ -2,7 +2,7 @@
 import { db, APP_URL, encrypt, decrypt, randomId, kvGet, kvSet, kvDel, logEvent, HttpError, PlatformError } from './core.js';
 import { PLATFORMS, platform } from './platforms/index.js';
 
-export const redirectUri = (id) => `${APP_URL()}/api/connect/${id}/callback`;
+export const redirectUri = (id) => `${APP_URL()}/api/connect/${PLATFORMS[id]?.redirectVia || id}/callback`;
 
 /** Permissions this login is missing (YouTube: analytics, playlists/first comment). Fixed by reconnecting. */
 export function missingPermissions(a) {
@@ -78,13 +78,26 @@ export async function finishConnect(id, query) {
     throw new HttpError(400, `${p.label} connection cancelled: ${query.error_description || query.error_reason || query.error}`);
   }
   const st = query.state && (await kvGet(`oauth:${query.state}`));
+  // Facebook Pages come back on Instagram's address (the one the Meta app already allows)
+  if (st && st.platform !== id && PLATFORMS[st.platform]?.redirectVia === id) return finishConnect(st.platform, query);
   if (!st || st.platform !== id) throw new HttpError(400, 'This connect link expired. Start again from Accounts.');
   await kvDel(`oauth:${query.state}`);
   const result = await p.connect({ code: query.code, redirectUri: redirectUri(id) });
   const { tokens } = result;
   const profiles = result.profiles || [result.profile];
   const rows = [];
-  for (const profile of profiles) rows.push(await saveConnected(p, id, tokens, profile));
+  for (const profile of profiles) {
+    // Facebook: each Page has its own token
+    const tk = result.tokenFor ? { ...tokens, access_token: result.tokenFor(profile) || tokens.access_token } : tokens;
+    rows.push(await saveConnected(p, id, tk, profile));
+  }
+  if (id === 'facebook') {
+    // a Page joins the brand of the Instagram account with the same handle or brand name
+    for (const r of rows) await db()`update postroom.accounts f set brand = (select i.brand from postroom.accounts i
+        where i.platform = 'instagram' and i.brand ? 'name' and (lower(i.username) = lower(f.username) or lower(i.brand->>'name') = lower(f.name))
+        order by i.connected_at limit 1)
+      where f.id = ${r.id} and not (f.brand ? 'name')`.catch(() => {});
+  }
   if (id === 'instagram') {
     // Turn on DM/comment webhooks for the new accounts (best effort; Inbox has a retry button).
     const { subscribeAccount } = await import('./inbox.js');

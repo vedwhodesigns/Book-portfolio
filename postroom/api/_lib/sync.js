@@ -4,6 +4,7 @@ import { db, logEvent } from './core.js';
 import { accessToken } from './accounts.js';
 import { igGet } from './platforms/instagram.js';
 import { listUploads } from './platforms/youtube.js';
+import { pageVideos } from './platforms/facebook.js';
 
 const igTime = (t) => new Date(String(t).replace(/([+-]\d\d)(\d\d)$/, '$1:$2'));
 const IG_KIND = (m) => (m.media_product_type === 'REELS' || m.media_type === 'VIDEO' ? 'reel' : m.media_type === 'CAROUSEL_ALBUM' ? 'carousel' : 'image');
@@ -30,7 +31,7 @@ async function instagramPosts(account, token, since) {
 /** Add every post made on connected accounts in the last `days` days that Postroom doesn't know about yet. */
 export async function syncExternalPosts({ days = 60, accountId = null } = {}) {
   const since = new Date(Date.now() - days * 864e5);
-  const accounts = await db()`select * from postroom.accounts where status = 'active' and platform in ('instagram', 'youtube')
+  const accounts = await db()`select * from postroom.accounts where status = 'active' and platform in ('instagram', 'youtube', 'facebook')
     ${accountId ? db()`and id = ${accountId}` : db()``}`;
   const added = [];
   const errors = [];
@@ -39,7 +40,9 @@ export async function syncExternalPosts({ days = 60, accountId = null } = {}) {
       const token = await accessToken(a);
       const items = a.platform === 'instagram'
         ? await instagramPosts(a, token, since)
-        : (await listUploads({ token, channelId: a.external_id, max: 50 })).filter((v) => new Date(v.published_at) >= since)
+        : a.platform === 'facebook'
+          ? await pageVideos({ account: a, token, since })
+          : (await listUploads({ token, channelId: a.external_id, max: 50 })).filter((v) => new Date(v.published_at) >= since)
           .map((v) => ({ ...v, published_at: new Date(v.published_at) }));
       if (!items.length) continue;
       const known = new Set((await db()`select external_id, ig_media_id from postroom.posts where account_id = ${a.id}
