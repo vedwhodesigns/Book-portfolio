@@ -1583,7 +1583,7 @@ test('Facebook Page (stats only): connects on the Instagram address, brings in i
     if (p === 'oauth/access_token') return { access_token: url.searchParams.get('grant_type') === 'fb_exchange_token' ? 'fb-user-long' : 'fb-user' };
     if (p === 'me/accounts') return { data: [{ id: 'PAGE1', name: 'Bharat in 8bit', username: 'bharatin8bit', link: 'https://www.facebook.com/bharatin8bit', followers_count: 1200, access_token: 'page-tok', picture: { data: { url: 'https://media.test/fbpic.jpg' } } }] };
     if (p === 'PAGE1/video_reels') return { data: [{ id: 'FBV1', description: 'RudraM-2 reel', created_time: ts(1), permalink_url: '/reel/FBV1', length: 57, picture: 'https://media.test/fbv1.jpg' }] };
-    if (p === 'PAGE1/videos') return { data: [{ id: 'FBV1', description: 'RudraM-2 reel', created_time: ts(1) }, { id: 'FBV0', description: 'too old', created_time: ts(90) }] };
+    if (p === 'PAGE1/videos') return { data: [{ id: 'FBV1', description: 'RudraM-2 reel', created_time: ts(1) }, { id: 'FBBLANK', created_time: ts(1) }, { id: 'FBV0', description: 'too old', created_time: ts(90) }] };
     if (p === 'FBV1/video_insights') return { data: [
       { name: 'blue_reels_play_count', values: [{ value: 5400 }] },
       { name: 'post_impressions_unique', values: [{ value: 4100 }] },
@@ -1610,7 +1610,7 @@ test('Facebook Page (stats only): connects on the Instagram address, brings in i
     assert.equal(core.decrypt(a.access_token_enc), 'page-tok', 'the Page token is kept, not the user token');
     const s = await sync.syncExternalPosts({ days: 60, accountId: a.id });
     assert.deepEqual(s.errors, []);
-    assert.equal(s.added, 1, 'one reel, listed twice, old one skipped');
+    assert.equal(s.added, 1, 'one reel, listed twice; the blank copy and the old one skipped');
     const [post] = await sql`select * from postroom.posts where account_id = ${a.id}`;
     assert.equal(post.kind, 'reel');
     assert.equal(post.permalink, 'https://www.facebook.com/reel/FBV1');

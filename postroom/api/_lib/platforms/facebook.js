@@ -68,6 +68,9 @@ export async function pageVideos({ account, token, since, max = 100 }) {
       for (const v of r.data || []) {
         const at = v.created_time ? new Date(String(v.created_time).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')) : null;
         if (since && at && at < since) { old = true; continue; }
+        // the plain video list also holds blank copies of the reels (no caption, no title, no views): only real uploads
+        // with words on them count from there
+        if (edge === 'videos' && !(v.description || v.title)) continue;
         if (!out.has(String(v.id))) {
           out.set(String(v.id), {
             external_id: String(v.id), kind: edge === 'video_reels' || (v.length && v.length <= 90) ? 'reel' : 'video',
