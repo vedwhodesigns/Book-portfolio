@@ -197,11 +197,48 @@ export async function syncAccount(id) {
   const p = platform(a.platform);
   const token = await accessToken(a);
   const prof = await p.refreshProfile(token, a);
+  prof.profile_picture_url = await keepPicture(a, prof.profile_picture_url);
   const [row] = await db()`update postroom.accounts set username = ${prof.username}, name = ${prof.name},
       profile_picture_url = ${prof.profile_picture_url}, followers_count = ${prof.followers_count},
       profile_url = ${prof.profile_url}, updated_at = now()
     where id = ${id} returning *`;
   return accountRow(row);
+}
+
+/**
+ * Instagram's picture links stop working after a few days ("URL signature expired"), so the picture
+ * is copied to this PC's own storage and that copy is what the app shows. The previous copy is removed.
+ */
+export async function keepPicture(a, url) {
+  if (!url) return a.profile_picture_url || null;
+  try {
+    const { storageMode, putFile, deleteFile } = await import('./storage.js');
+    if (storageMode() === 'none') return url;
+    const { fetchPublic } = await import('./netguard.js');
+    const r = await fetchPublic(url, {}, 15000);
+    const type = (r.headers.get('content-type') || '').split(';')[0];
+    if (!r.ok || !/^image\//.test(type)) return url;
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (!buf.length || buf.length > 5e6) return url;
+    const ext = type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpg';
+    const { url: saved } = await putFile(`avatar-${a.id}.${ext}`, buf, type);
+    const old = a.profile_picture_url;
+    if (old && old !== saved && /\/(dev-media\/[^/]*avatar-|avatar-)/.test(old)) await deleteFile(old).catch(() => {});
+    return saved;
+  } catch {
+    return url;
+  }
+}
+
+/** Refresh every active account's name, picture and followers (pictures expire, so this runs twice a day). */
+export async function refreshProfiles() {
+  const rows = await db()`select id from postroom.accounts where status = 'active'`;
+  let updated = 0;
+  const errors = [];
+  for (const r of rows) {
+    try { await syncAccount(r.id); updated++; } catch (e) { errors.push(e.message); }
+  }
+  return { updated, errors: errors.slice(0, 3) };
 }
 
 export async function disconnectAccount(id) {

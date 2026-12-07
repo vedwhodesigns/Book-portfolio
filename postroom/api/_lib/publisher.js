@@ -229,6 +229,8 @@ export async function housekeeping(deadline = Date.now() + 60000) {
   // Stats: checked every ~10 min; each post is refreshed on an age-based schedule (see collectMetrics).
   if (Date.now() < deadline - 20000) out.metrics = await throttle('metrics', 9 * 60, () => collectMetrics({ deadline }));
   if (Date.now() < deadline - 20000) out.followers = await throttle('followers', 2 * 3600, collectFollowers);
+  // profile pictures: Instagram's links expire, so names/pictures are re-read and a copy kept, twice a day
+  if (Date.now() < deadline - 25000) out.profiles = await throttle('profiles', 12 * 3600, async () => (await import('./accounts.js')).refreshProfiles()).catch((e) => ({ error: e.message }));
   if (Date.now() < deadline - 20000) out.archive = await throttle('ig-archive', 30 * 60, async () => (await import('./posts.js')).syncInstagramArchive()).catch((e) => ({ error: e.message }));
   if (Date.now() < deadline - 25000) out.postInsights = await throttle('post-insights', 3 * 3600, () => collectPostInsights({ deadline }));
   if (Date.now() < deadline - 25000) out.daily = await throttle('account-daily', 3 * 3600, () => collectAccountInsights({ kinds: ['daily'] }));
