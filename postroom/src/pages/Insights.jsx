@@ -98,30 +98,35 @@ export function HooksTab({ brands }) {
 }
 
 // ======================= Audience =======================
-function AccountAudience({ acct, items }) {
+export function AccountAudience({ acct, items, bare = false }) {
   const aud = items.find((i) => i.kind === 'audience');
   const daily = items.find((i) => i.kind === 'daily');
   const d = aud?.data || {};
   const err = aud?.error || daily?.error;
   const yt = acct.platform === 'youtube';
+  const fb = acct.platform === 'facebook';
   const f = d.followers || {};
   const days = (daily?.data?.days || []).filter((r) => r.day);
   const pts = (key) => days.map((r) => ({ x: new Date(`${r.day}T12:00:00Z`).getTime(), y: r[key] ?? null }));
+  const fbKey = fb && days.some((r) => r.views != null) ? 'views' : 'reach';
+  const chartKey = yt ? 'views' : fb ? fbKey : 'reach';
+  const chartLabel = chartKey === 'views' ? 'Views' : 'Reach';
   return (
-    <section class="card pad" style={{ marginBottom: 14 }}>
-      <div class="row" style={{ marginBottom: 10 }}>
+    <section class={bare ? '' : 'card pad'} style={{ marginBottom: bare ? 0 : 14 }}>
+      {!bare && <div class="row" style={{ marginBottom: 10 }}>
         <Avatar src={acct.avatar} name={acct.username} platform={acct.platform} size={30} />
         <div class="grow"><b>@{acct.username}</b> <span class="tiny faint">{PF[acct.platform]?.label}{acct.brand ? ` · ${acct.brand}` : ''} · {fmtNum(acct.followers_count)} {yt ? 'subscribers' : 'followers'}</span></div>
         {aud && <span class="tiny faint">updated {relTime(aud.fetched_at)}</span>}
-      </div>
+      </div>}
       {err && /reconnect|scope|insufficient|not been used|disabled|accessNotConfigured/i.test(err) && (
-        <div class="notice warn small" style={{ marginBottom: 10 }}><Icon name="alert" size={15} /><span>{yt ? 'Reconnect this channel once (Accounts → Reconnect) and make sure the "YouTube Analytics API" is enabled in your Google Cloud project.' : 'Instagram did not return insights for this account.'} <span class="faint">({err.slice(0, 160)})</span></span></div>
+        <div class="notice warn small" style={{ marginBottom: 10 }}><Icon name="alert" size={15} /><span>{yt ? 'Reconnect this channel once (Accounts → Reconnect) and make sure the "YouTube Analytics API" is enabled in your Google Cloud project.' : fb ? 'Facebook did not return Page insights. Reconnect the Page (Accounts) and keep "read insights" ticked.' : 'Instagram did not return insights for this account.'} <span class="faint">({err.slice(0, 160)})</span></span></div>
       )}
       {days.length > 1 && (
         <div style={{ marginBottom: 12 }}>
-          <div class="label">{yt ? 'Daily views (last 30 days)' : 'Daily reach (last 30 days)'}</div>
-          <LineChart series={[{ key: 'v', label: yt ? 'Views' : 'Reach', color: 'var(--series-total)', points: pts(yt ? 'views' : 'reach') }]} area height={160}
-            xFmt={(x, long) => fmtDate(new Date(x), long ? { weekday: 'short', day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short' })} ariaLabel={`Daily ${yt ? 'views' : 'reach'} for @${acct.username}`} />
+          <div class="label">Daily {chartLabel.toLowerCase()} (last 30 days)</div>
+          <LineChart series={[{ key: 'v', label: chartLabel, color: 'var(--series-total)', points: pts(chartKey) }]} area height={160}
+            xFmt={(x, long) => fmtDate(new Date(x), long ? { weekday: 'short', day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short' })} ariaLabel={`Daily ${chartLabel.toLowerCase()} for @${acct.username}`} />
+          {fb && <p class="tiny faint" style={{ margin: '4px 0 0' }}>30 days: reach <b>{fmtNum(days.reduce((n, r) => n + (r.reach || 0), 0))}</b> · video views <b>{fmtNum(days.reduce((n, r) => n + (r.views || 0), 0))}</b> · new followers <b>{fmtNum(days.reduce((n, r) => n + (r.follows || 0), 0))}</b></p>}
           {yt && <p class="tiny faint" style={{ margin: '4px 0 0' }}>Net subscribers in 30 days: <b>{fmtNum(days.reduce((n, r) => n + (r.subs || 0), 0))}</b> · watch time {fmtNum(days.reduce((n, r) => n + (r.watch_min || 0), 0))} min</p>}
         </div>
       )}
@@ -132,6 +137,9 @@ function AccountAudience({ acct, items }) {
           <div><div class="label">Top countries (views)</div><HBars rows={(d.country || []).slice(0, 8).map((c) => ({ ...c, label: countryName(c.key) }))} fmt={fmtNum} /></div>
           <div><div class="label">Where views come from</div><HBars rows={(d.traffic || []).slice(0, 8).map((t) => ({ ...t, label: TRAFFIC[t.key] || nice(t.key) }))} fmt={fmtNum} /></div>
         </div>
+      ) : fb ? (
+        !daily ? <p class="small muted" style={{ margin: 0 }}>Not fetched yet — tap <b>Refresh now</b> at the top.</p>
+          : <p class="small muted" style={{ margin: 0 }}>Facebook doesn't share Page audience age, gender or location through its API any more; see them in Meta Business Suite → Insights → Audience.</p>
       ) : acct.platform === 'tiktok' ? (
         <p class="small muted" style={{ margin: 0 }}>TikTok doesn't share audience demographics through its API — see them in the TikTok app (Creator tools → Analytics).</p>
       ) : !aud ? (

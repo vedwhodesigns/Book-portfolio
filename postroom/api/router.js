@@ -470,6 +470,7 @@ export default async function handler(req, res) {
 
     // analytics, AI, manual publish run
     if (p === 'analytics' && m === 'GET') return send(res, 200, await overview(query(req)));
+    if (p === 'analytics/content' && m === 'GET') return send(res, 200, await (await import('./_lib/analytics.js')).content(query(req)));
     if (p === 'posts/sync' && m === 'POST') return send(res, 200, await (await import('./_lib/sync.js')).syncExternalPosts({ days: Number((await body(req)).days) || 60 }));
     if (p === 'analytics/refresh' && m === 'POST') {
       // "Refresh now": pull the latest numbers from Instagram/YouTube immediately

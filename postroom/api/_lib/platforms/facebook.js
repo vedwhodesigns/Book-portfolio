@@ -176,6 +176,47 @@ export default {
     return out;
   },
 
+  /**
+   * Daily Page numbers for the last 30 days. Meta renames Page metrics often, so each is asked for on its own
+   * and whatever answers is kept: reach (people reached), views (video plays), follows (new followers).
+   */
+  async fetchDaily({ account, token }) {
+    const until = Math.floor(Date.now() / 1000);
+    const since = until - 29 * 86400;
+    const want = {
+      reach: ['page_impressions_unique', 'page_total_media_view_unique', 'page_media_view'],
+      views: ['page_video_views', 'page_media_view'],
+      follows: ['page_daily_follows_unique', 'page_follows', 'page_fan_adds_unique'],
+      engagement: ['page_post_engagements'],
+    };
+    const byDay = new Map();
+    const used = {};
+    const errors = [];
+    for (const [key, names] of Object.entries(want)) {
+      for (const metric of names) {
+        try {
+          const r = await fbGet(`${account.external_id}/insights`, token, { metric, period: 'day', since, until });
+          const vals = r.data?.[0]?.values || [];
+          if (!vals.length) continue;
+          for (const v of vals) {
+            const day = String(v.end_time || '').slice(0, 10);
+            if (!day) continue;
+            const row = byDay.get(day) || { day };
+            row[key] = typeof v.value === 'object' ? Object.values(v.value || {}).reduce((n, x) => n + (Number(x) || 0), 0) : Number(v.value || 0);
+            byDay.set(day, row);
+          }
+          used[key] = metric;
+          break;
+        } catch (e) {
+          if (e.tokenInvalid) throw e;
+          errors.push(`${metric}: ${String(e.message).slice(0, 120)}`);
+        }
+      }
+    }
+    if (!byDay.size && errors.length) throw new PlatformError(`Facebook: no Page insights (${errors.slice(0, 2).join('; ')})`);
+    return { days: [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day)), metrics: used };
+  },
+
   async fetchFollowers({ account, token }) {
     const p = await fbGet(account.external_id, token, { fields: 'followers_count,fan_count' });
     return p.followers_count ?? p.fan_count ?? null;

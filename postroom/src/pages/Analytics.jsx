@@ -3,6 +3,7 @@ import { api, fmtNum, fmtDate, addDays, todayKey, relTime } from '../api.js';
 import { useApp, useAsync, Seg, PF, PfMark, Avatar, Empty, Spinner, KIND, Icon } from '../ui.jsx';
 import { HooksTab, AudienceTab } from './Insights.jsx';
 import { ReportsTab } from './Reports.jsx';
+import { PagesHome, PageDashboard } from './PageAnalytics.jsx';
 
 function Delta({ cur, prev }) {
   if (!prev) return null;
@@ -103,7 +104,12 @@ export default function Analytics({ params = {} }) {
   const tab = TABS.some((t) => t.value === params.tab) ? params.tab : 'overview';
   const [bump, setBump] = useState(0);
   const tabs = <Seg value={tab} onChange={(v) => { location.hash = `#/analytics?tab=${v}`; }} options={TABS} />;
-  if (tab === 'overview') return <Overview tabs={tabs} />;
+  if (tab === 'overview') {
+    if (params.page === 'all') return <Overview tabs={tabs} />;
+    const acct = params.page && accounts.find((a) => a.id === params.page);
+    if (acct) return <PageDashboard key={acct.id} acct={acct} tabs={tabs} refresh={<RefreshButton />} />;
+    return <PagesHome tabs={tabs} refresh={<RefreshButton />} />;
+  }
   const brands = [...new Set(accounts.map((a) => a.brand?.name).filter(Boolean))];
   return (
     <>
@@ -134,7 +140,8 @@ function Overview({ tabs }) {
   const head = (
     <>
       <div class="page-head">
-        <h1>Analytics</h1>
+        <a class="btn sm ghost" href="#/analytics" title="All pages"><Icon name="chevL" size={14} /><span class="hide-sm"> Pages</span></a>
+        <h1>All pages</h1>
         {loading && <Spinner />}
         <div class="grow" />
         <button class="btn sm" disabled={refreshing} onClick={refreshNow} title="Pull the latest numbers from Instagram & YouTube">{refreshing ? <Spinner /> : <Icon name="refresh" size={14} />}<span class="hide-sm"> Refresh now</span></button>
@@ -233,7 +240,7 @@ function Overview({ tabs }) {
               <thead><tr><th>Account</th><th class="r">Followers</th><th>Trend</th></tr></thead>
               <tbody>
                 {data.by_account.map((a) => (
-                  <tr key={a.id}>
+                  <tr key={a.id} style={{ cursor: 'pointer' }} onClick={() => { location.hash = `#/analytics?page=${a.id}`; }}>
                     <td><div class="row"><Avatar src={a.profile_picture_url} name={a.username} platform={a.platform} size={26} /><span class="small ellipsis" style={{ maxWidth: 120 }}>@{a.username}</span></div></td>
                     <td class="r">{fmtNum(a.followers_count)}</td>
                     <td><Spark points={followersBy(a.id)} /></td>
