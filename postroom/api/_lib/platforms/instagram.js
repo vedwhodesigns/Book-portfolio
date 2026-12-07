@@ -386,7 +386,7 @@ export default {
         // Reel watch metrics (some are marked "in development" by Meta, so fetched separately and best effort)
         if (p.kind === 'reel') {
           const ins = {};
-          for (const m of ['ig_reels_avg_watch_time', 'reels_skip_rate', 'ig_reels_video_view_total_time', 'total_interactions', 'reposts']) {
+          for (const m of ['ig_reels_avg_watch_time', 'reels_skip_rate', 'ig_reels_video_view_total_time', 'total_interactions', 'reposts', 'facebook_views', 'crossposted_views']) {
             try {
               const x = await igGet(`${p.external_id}/insights`, token, { metric: m }, account);
               const val = x.data?.[0]?.values?.[0]?.value ?? x.data?.[0]?.total_value?.value;
@@ -399,6 +399,9 @@ export default {
           if (ins.reels_skip_rate != null) insights.skip_rate = Math.round(ins.reels_skip_rate * 10) / 10;
           if (ins.total_interactions != null) insights.interactions = ins.total_interactions;
           if (ins.reposts != null) insights.reposts = ins.reposts;
+          // plays on Facebook when the reel is shared there too (Meta throws when it isn't, so these stay empty)
+          if (ins.facebook_views != null) insights.fb_views = ins.facebook_views;
+          if (ins.crossposted_views != null) insights.ig_fb_views = ins.crossposted_views;
           if (Object.keys(insights).length) out[p.id]._insights = insights;
         }
       } catch (e) {

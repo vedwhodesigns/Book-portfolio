@@ -177,6 +177,8 @@ export function PostGrowth({ id, platform }) {
   const ret = (data.retention || []).map(([x, y]) => ({ x: Math.round(x * 100), y: Math.round(y * 1000) / 10 }));
   const ins = data.insights || {};
   const chips = [
+    ins.fb_views != null && ['Facebook views', fmtNum(ins.fb_views)],
+    ins.ig_fb_views != null && ['Instagram + Facebook views', fmtNum(ins.ig_fb_views)],
     ins.skip_rate != null && ['Skip rate (first 3 s)', `${ins.skip_rate}%`],
     ins.hold_3s != null && ['Still watching at 3 s', `${ins.hold_3s}%`],
     ins.avg_watch_s != null && ['Avg watch time', `${ins.avg_watch_s}s`],
