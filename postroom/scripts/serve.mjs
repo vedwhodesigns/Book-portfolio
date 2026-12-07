@@ -24,6 +24,7 @@ for (const [k, v] of Object.entries(env)) if (v === '' || /^\[?SENSITIVE\]?$/i.t
 if (env.POSTROOM_PUBLIC_URL) env.APP_URL = env.POSTROOM_PUBLIC_URL.replace(/\/$/, '');
 if (!env.APP_URL) { console.error('Set POSTROOM_PUBLIC_URL (your ngrok address) in .env.production'); process.exit(1); }
 env.POSTROOM_HOST = 'pc';
+try { env.POSTROOM_VERSION = fs.readFileSync(path.join(ROOT, '.version'), 'utf8').trim().slice(0, 7); } catch { /* not installed by the updater */ }
 if ((env.POSTROOM_STORAGE || 'local') === 'local') {
   delete env.BLOB_READ_WRITE_TOKEN;
   env.STORAGE = 'local';

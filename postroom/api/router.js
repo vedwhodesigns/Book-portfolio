@@ -142,7 +142,8 @@ export default async function handler(req, res) {
     if (p === 'health') {
       try {
         await db()`select 1`;
-        return send(res, 200, { ok: true });
+        // which version this copy runs (first 7 characters of the commit), so an update can be confirmed from outside
+        return send(res, 200, { ok: true, ...(process.env.POSTROOM_VERSION ? { version: process.env.POSTROOM_VERSION } : {}) });
       } catch (e) {
         // Details only for the signed-in owner; outsiders just learn it's down.
         if (!isAuthed(req)) return send(res, 503, { ok: false, error: 'Database not reachable' });
