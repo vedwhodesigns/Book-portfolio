@@ -386,12 +386,20 @@ export default {
         // Reel watch metrics (some are marked "in development" by Meta, so fetched separately and best effort)
         if (p.kind === 'reel') {
           const ins = {};
-          for (const m of ['ig_reels_avg_watch_time', 'reels_skip_rate', 'ig_reels_video_view_total_time', 'total_interactions', 'reposts', 'facebook_views', 'crossposted_views']) {
+          const fbRaw = {};
+          for (const m of ['ig_reels_avg_watch_time', 'reels_skip_rate', 'ig_reels_video_view_total_time', 'total_interactions', 'reposts', 'facebook_views', 'crossposted_views', 'total_views']) {
+            const fb = /facebook|crossposted|total_views/.test(m);
             try {
-              const x = await igGet(`${p.external_id}/insights`, token, { metric: m }, account);
-              const val = x.data?.[0]?.values?.[0]?.value ?? x.data?.[0]?.total_value?.value;
-              if (val != null) ins[m] = Number(val);
-            } catch (e2) { if (e2.tokenInvalid) throw e2; }
+              const x = await igGet(`${p.external_id}/insights`, token, fb ? { metric: m, period: 'lifetime' } : { metric: m }, account);
+              const d = x.data?.[0];
+              // Meta answers either as values[0].value or total_value.value; take whichever is larger
+              const nums = [d?.values?.[0]?.value, d?.total_value?.value].map(Number).filter((n) => Number.isFinite(n));
+              if (fb) fbRaw[m] = JSON.stringify(x.data || x).slice(0, 300);
+              if (nums.length) ins[m] = Math.max(...nums);
+            } catch (e2) {
+              if (e2.tokenInvalid) throw e2;
+              if (fb) fbRaw[m] = `error: ${String(e2.message).slice(0, 200)}`;
+            }
           }
           const insights = {};
           if (ins.ig_reels_avg_watch_time != null) insights.avg_watch_s = Math.round(ins.ig_reels_avg_watch_time / 10) / 100; // ms → s
@@ -402,6 +410,9 @@ export default {
           // plays on Facebook when the reel is shared there too (Meta throws when it isn't, so these stay empty)
           if (ins.facebook_views != null) insights.fb_views = ins.facebook_views;
           if (ins.crossposted_views != null) insights.ig_fb_views = ins.crossposted_views;
+          if (ins.total_views != null) insights.all_views = ins.total_views;
+          // what Meta actually answered, kept so a wrong-looking number can be checked
+          insights.fb_raw = fbRaw;
           if (Object.keys(insights).length) out[p.id]._insights = insights;
         }
       } catch (e) {
