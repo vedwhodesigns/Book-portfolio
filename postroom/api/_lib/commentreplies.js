@@ -187,11 +187,25 @@ const pending = (where = db()``) => db()`select c.*, a.username as account_usern
   left join lateral (select title, caption from postroom.posts where account_id = c.account_id and external_id = c.media_external_id limit 1) p on true
   where a.status = 'active' ${where}`;
 
-async function draftFor(rows, ask) {
+async function draftFor(rows, ask, { deadline = Infinity } = {}) {
   const byBrand = new Map();
   for (const r of rows) (byBrand.get(r.brand?.name) || byBrand.set(r.brand?.name, []).get(r.brand?.name)).push(r);
+  // small batches: one big batch (54 Facebook comments at once) could run past the time limit and draft nothing
+  const batches = [];
+  for (const [brand, all] of byBrand) for (let i = 0; i < all.length; i += 10) batches.push([brand, all.slice(i, i + 10)]);
   let drafted = 0;
-  for (const [brand, list] of byBrand) {
+  for (const [brand, list] of batches) {
+    if (Date.now() > deadline - 45000) break; // the rest go next run
+    try { drafted += await draftBatch(brand, list, ask); } catch (e) {
+      if (!isNetBlip(e)) await logEvent({ level: 'warn', message: `Comment drafts (${brand || 'no brand'}): ${String(e.message).slice(0, 200)}` });
+    }
+  }
+  return drafted;
+}
+
+async function draftBatch(brand, list, ask) {
+  let drafted = 0;
+  {
     const items = list.map((c, i) => ({
       ref: `C${i + 1}`, platform: c.platform, username: c.username, text: String(c.text || '').slice(0, 600),
       post: oneLine(c.post_title || String(c.post_caption || '').split('\n')[0]).slice(0, 120) || null,
@@ -211,14 +225,14 @@ async function draftFor(rows, ask) {
 }
 
 /** Housekeeping: draft replies for new comments on brands with replies switched on, then one phone alert. */
-export async function draftCommentReplies({ ask = askClaude, sweep = true } = {}) {
+export async function draftCommentReplies({ ask = askClaude, sweep = true, deadline = Date.now() + 200000 } = {}) {
   if (!env('ANTHROPIC_API_KEY') && ask === askClaude) return { skipped: 'no Claude key' };
   if (sweep) await sweepRepliedElsewhere().catch(() => {});
   const rows = await pending(db()`and c.reply_status is null and not c.is_reply and c.rule_id is null
     and c.created_at > now() - interval '3 days' and a.brand->'defaults'->>'comment_replies' = 'review'
     order by c.created_at limit 40`);
   if (!rows.length) return { drafted: 0 };
-  const drafted = await draftFor(rows, ask);
+  const drafted = await draftFor(rows, ask, { deadline });
   if (drafted) {
     const [{ n }] = await db()`select count(*)::int as n from postroom.ig_comments where reply_status in ('draft', 'needs_you')`;
     await notify({ kind: 'comment', title: `${drafted} new comment repl${drafted === 1 ? 'y' : 'ies'} to review`, body: `${n} waiting in Inbox → Comments. Nothing posts until you approve.`, url: '/#/inbox?tab=comments' });

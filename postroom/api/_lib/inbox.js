@@ -575,7 +575,7 @@ export async function listComments({ account_id = null, review = false, status =
     where not c.is_reply ${account_id ? sql`and c.account_id = ${account_id}` : sql``}
       ${brand ? sql`and a.brand->>'name' = ${brand}` : sql``}
       ${platform ? sql`and coalesce(c.platform, 'instagram') = ${platform}` : sql``}
-      ${review === true || review === 'true' ? sql`and c.reply_status in ('draft', 'needs_you')` : sql``}
+      ${review === true || review === 'true' ? sql`and (c.reply_status in ('draft', 'needs_you') or (c.reply_status is null and c.rule_id is null and c.created_at > now() - interval '14 days' and a.brand->'defaults'->>'comment_replies' = 'review'))` : sql``}
       ${status ? sql`and c.reply_status = ${status}` : sql``}
     order by ${review === true || review === 'true' ? sql`(c.reply_status = 'needs_you'), c.created_at desc` : sql`c.created_at desc`}
     limit ${Math.min(Number(limit) || 100, 300)}`;

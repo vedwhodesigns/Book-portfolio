@@ -54,7 +54,7 @@ function Card({ c, onDone, focus, selecting = false, selected = false, onToggle 
       {c.reply_status === 'skipped' && <div class="tiny faint">Skipped{c.reply_note ? `: ${c.reply_note}` : ''}</div>}
       {open && !selecting && (
         <>
-          <div class="cm-reply-label tiny faint">Your reply</div>
+          <div class="cm-reply-label tiny faint">{c.reply_status == null && !text ? 'Your reply (a suggestion is on its way, or write your own)' : 'Your reply'}</div>
           <textarea ref={ta} class="cm-input" rows={2} value={text} placeholder="Write a short reply…" aria-label={`Reply to ${name}`}
             autoFocus={focus} onInput={(e) => setText(e.currentTarget.value)} />
           <div class="cm-actions">
