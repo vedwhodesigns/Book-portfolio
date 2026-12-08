@@ -489,17 +489,38 @@ export default async function handler(req, res) {
     if (p === 'posts/sync' && m === 'POST') return send(res, 200, await (await import('./_lib/sync.js')).syncExternalPosts({ days: Number((await body(req)).days) || 60 }));
     if (p === 'analytics/refresh' && m === 'POST') {
       // "Refresh now": pull the latest numbers from Instagram/YouTube immediately
+      // Only analytics (never comments), only the page asked for (or every page from the pages list), all pages at the
+      // same time. Postroom already keeps every post's history, so a refresh fetches only what moves: posts made in the
+      // last 2 days (new ones join) and the numbers of posts from the last 7 days. Older posts barely change and stay
+      // on their own slow background schedule (every 3–12 hours).
       const b = await body(req);
       const ids = Array.isArray(b.post_ids) ? b.post_ids : b.post_id ? [b.post_id] : null;
       const { collectMetrics, collectFollowers } = await import('./_lib/publisher.js');
-      const synced = ids ? null : await (await import('./_lib/sync.js')).syncExternalPosts({ days: 60 }).catch((e) => ({ error: e.message }));
-      const metrics = await collectMetrics({ force: true, postIds: ids, deadline: Date.now() + 200000 });
-      const followers = ids ? null : await collectFollowers();
-      const archive = ids ? null : await (await import('./_lib/posts.js')).syncInstagramArchive().catch((e) => ({ error: e.message }));
       const ins = await import('./_lib/insights.js');
-      const deep = await ins.collectPostInsights({ postIds: ids, force: !ids, deadline: Date.now() + 120000 }).catch((e) => ({ error: e.message }));
-      const accounts = ids ? null : await ins.collectAccountInsights({ kinds: ['daily', 'audience'] }).catch((e) => ({ error: e.message }));
-      return send(res, 200, { synced, metrics, followers, archive, insights: deep, accounts });
+      const sync = await import('./_lib/sync.js');
+      const accts = ids ? [] : await db()`select id from postroom.accounts where status = 'active' and platform in ('instagram', 'youtube', 'facebook', 'tiktok')
+        ${b.account_id ? db()`and id = ${b.account_id}` : db()``}`;
+      const deadline = Date.now() + 60000;
+      const one = async (accountId) => {
+        const synced = await sync.syncExternalPosts({ days: 2, accountId }).catch((e) => ({ error: e.message }));
+        const postIds = (await db()`select id from postroom.posts where account_id = ${accountId} and status = 'published' and archived_at is null
+          and external_id is not null and published_at > now() - interval '7 days'`).map((r) => r.id);
+        const metrics = postIds.length ? await collectMetrics({ force: true, postIds, deadline }).catch((e) => ({ error: e.message })) : { updated: 0 };
+        const deep = postIds.length ? await ins.collectPostInsights({ postIds, deadline }).catch((e) => ({ error: e.message })) : null;
+        const daily = await ins.collectAccountInsights({ kinds: ['daily'], accountIds: [accountId] }).catch((e) => ({ error: e.message }));
+        return { synced, metrics, deep, daily };
+      };
+      if (ids) {
+        const metrics = await collectMetrics({ force: true, postIds: ids, deadline });
+        const deep = await ins.collectPostInsights({ postIds: ids, deadline }).catch((e) => ({ error: e.message }));
+        return send(res, 200, { metrics, insights: deep });
+      }
+      const [results, followers] = await Promise.all([
+        Promise.all(accts.map((a) => one(a.id))),
+        collectFollowers({ accountIds: accts.map((a) => a.id) }).catch((e) => ({ error: e.message })),
+      ]);
+      const updated = results.reduce((n, r) => n + (r.metrics?.updated || 0), 0);
+      return send(res, 200, { pages: accts.length, metrics: { updated }, followers, results });
     }
     if (p === 'analytics/hooks' && m === 'GET') {
       const hk = await import('./_lib/hooks.js');

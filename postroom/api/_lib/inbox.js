@@ -511,8 +511,9 @@ async function pollComments(account, token, since, automate) {
 }
 
 /** One polling pass over every active Instagram account. Called by the cron tick. */
-export async function pollInbox({ dms = true, comments = true, deadline = Date.now() + 40000 } = {}) {
-  const accounts = await db()`select * from postroom.accounts where platform = 'instagram' and status = 'active'`;
+export async function pollInbox({ dms = true, comments = true, onlyWithCommentRules = false, deadline = Date.now() + 40000 } = {}) {
+  const accounts = await db()`select * from postroom.accounts a where platform = 'instagram' and status = 'active'
+    ${onlyWithCommentRules ? db()`and exists (select 1 from postroom.auto_rules r where r.account_id = a.id and r.enabled and r.kind = 'comment_keyword')` : db()``}`;
   const out = [];
   for (const account of accounts) {
     if (Date.now() > deadline) break;

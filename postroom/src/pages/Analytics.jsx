@@ -85,14 +85,14 @@ function Spark({ points }) {
 
 const TABS = [{ value: 'overview', label: 'Overview' }, { value: 'reports', label: 'Weekly report' }, { value: 'hooks', label: 'Hooks' }, { value: 'audience', label: 'Audience' }];
 
-function RefreshButton({ onDone }) {
+function RefreshButton({ onDone, accountId = null }) {
   const { toast } = useApp();
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
     try {
-      const r = await api('analytics/refresh', { method: 'POST', body: {} });
-      toast(`Updated ${r.metrics.updated} post${r.metrics.updated === 1 ? '' : 's'}, audience and daily stats from Instagram & YouTube`);
+      const r = await api('analytics/refresh', { method: 'POST', body: accountId ? { account_id: accountId } : {} });
+      toast(`Updated ${r.metrics.updated} post${r.metrics.updated === 1 ? '' : 's'}${accountId ? ' on this page' : ` on ${r.pages} pages`}`);
       onDone?.();
     } catch (e) { toast(e.message, 'bad'); } finally { setBusy(false); }
   };
@@ -107,8 +107,8 @@ export default function Analytics({ params = {} }) {
   if (tab === 'overview') {
     if (params.page === 'all') return <Overview tabs={tabs} />;
     const acct = params.page && accounts.find((a) => a.id === params.page);
-    if (acct) return <PageDashboard key={acct.id} acct={acct} tabs={tabs} refresh={<RefreshButton />} />;
-    return <PagesHome tabs={tabs} refresh={<RefreshButton />} />;
+    if (acct) return <PageDashboard key={`${acct.id}-${bump}`} acct={acct} tabs={tabs} refresh={<RefreshButton accountId={acct.id} onDone={() => setBump((b) => b + 1)} />} />;
+    return <PagesHome key={bump} tabs={tabs} refresh={<RefreshButton onDone={() => setBump((b) => b + 1)} />} />;
   }
   const brands = [...new Set(accounts.map((a) => a.brand?.name).filter(Boolean))];
   return (

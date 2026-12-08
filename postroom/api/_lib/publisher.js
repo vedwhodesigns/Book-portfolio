@@ -217,11 +217,8 @@ export async function handleError(post, e) {
 export async function longJobs(deadline = Date.now() + 240000) {
   const out = {};
   const cr = await import('./commentreplies.js');
-  if (Date.now() < deadline - 60000) out.ytComments = await throttle('yt-comments', 5 * 60, () => cr.pollYoutubeComments()).catch((e) => ({ error: e.message }));
-  if (Date.now() < deadline - 60000) out.fbComments = await throttle('fb-comments', 5 * 60, () => cr.pollFacebookComments()).catch((e) => ({ error: e.message }));
-  // comments you already answered straight in Instagram/YouTube/Facebook leave the queue (no double replies)
-  if (Date.now() < deadline - 60000) out.repliedElsewhere = await throttle('comment-sweep', 4 * 60, () => cr.sweepRepliedElsewhere()).catch((e) => ({ error: e.message }));
-  if (Date.now() < deadline - 60000) out.commentDrafts = await throttle('comment-drafts', 3 * 60, () => cr.draftCommentReplies({ deadline })).catch((e) => ({ error: e.message }));
+  // Comments for the reply queue are fetched only when you open or refresh the Comments screen (not on a timer).
+
   // Weekly report (Monday 10:00 IST onward): about 2 minutes per brand.
   if (Date.now() < deadline - 150000) {
     out.weekly = await throttle('weekly-reports', 9 * 60, async () => {
@@ -248,7 +245,9 @@ export async function housekeeping(deadline = Date.now() + 60000) {
     return r;
   }).catch((e) => ({ error: e.message }));
   out.inbox = await throttle('inbox-dms', 50, () => pollInbox({ dms: true, comments: false, deadline: deadline - 15000 }));
-  if (Date.now() < deadline - 25000) out.comments = await throttle('inbox-comments', 170, () => pollInbox({ dms: false, comments: true, deadline: deadline - 15000 }));
+  // only Instagram accounts with a live comment automation (comment → DM) are checked on a timer: those must answer
+  // people within minutes. Everything else waits for the Comments screen.
+  if (Date.now() < deadline - 25000) out.comments = await throttle('inbox-comments', 170, () => pollInbox({ dms: false, comments: true, onlyWithCommentRules: true, deadline: deadline - 15000 }));
   // Stats: checked every ~10 min; each post is refreshed on an age-based schedule (see collectMetrics).
   if (Date.now() < deadline - 20000) out.metrics = await throttle('metrics', 9 * 60, () => collectMetrics({ deadline }));
   if (Date.now() < deadline - 20000) out.followers = await throttle('followers', 2 * 3600, collectFollowers);
@@ -403,8 +402,8 @@ export async function collectMetrics({ deadline = Date.now() + 120000, force = f
   return { updated };
 }
 
-export async function collectFollowers() {
-  const accounts = await db()`select * from postroom.accounts where status = 'active'`;
+export async function collectFollowers({ accountIds = null } = {}) {
+  const accounts = await db()`select * from postroom.accounts where status = 'active' ${accountIds?.length ? db()`and id = any(${accountIds}::uuid[])` : db()``}`;
   let updated = 0;
   for (const a of accounts) {
     try {

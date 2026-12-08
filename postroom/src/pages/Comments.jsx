@@ -95,16 +95,17 @@ export function CommentsList({ compact = false }) {
   const drafts = list.filter((c) => c.reply_status === 'draft' && c.reply_draft);
   const done = (id) => { setGone((g) => new Set(g).add(id)); refresh?.(); };
 
-  const check = async () => {
+  const check = async ({ quiet = false } = {}) => {
     setChecking(true);
     try {
       const r = await api('inbox/comments/check', { method: 'POST' });
-      toast(r.new ? `${r.new} new comment${r.new === 1 ? '' : 's'}; suggestions on the way` : 'No new comments');
+      if (!quiet || r.new) toast(r.new ? `${r.new} new comment${r.new === 1 ? '' : 's'}; suggestions on the way` : 'No new comments');
       await reload();
       // suggestions and the replied-in-the-app check finish in the background: refresh the list again when they're in
       if (r.background) { setTimeout(() => reload(), 25000); setTimeout(() => reload(), 70000); }
     } catch (e) { toast(e.message, 'bad'); } finally { setChecking(false); }
   };
+  useEffect(() => { check({ quiet: true }); }, []); // opening Comments fetches new ones; nothing runs in the background
   const toggle = (id) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const clearable = list.filter((c) => c.reply_status !== 'sent' && c.reply_status !== 'skipped');
   const clear = async (ids) => {
@@ -139,7 +140,7 @@ export function CommentsList({ compact = false }) {
         <span class="grow" />
         {clearable.length > 0 && !selecting && <button class="btn sm ghost" onClick={() => setSelecting(true)}>Select</button>}
         {clearable.length > 0 && !selecting && <button class="btn sm ghost" disabled={bulk} onClick={() => clear(null)}>Clear all</button>}
-        <button class="btn icon" aria-label="Check for new comments" onClick={check} disabled={checking}>{checking ? <Spinner /> : <Icon name="refresh" size={17} />}</button>
+        <button class="btn icon" aria-label="Check for new comments" onClick={() => check()} disabled={checking}>{checking ? <Spinner /> : <Icon name="refresh" size={17} />}</button>
       </div>
       {pfs.length > 1 && (
         <div class="scroll-chips" aria-label="Platform">
