@@ -409,6 +409,7 @@ export default async function handler(req, res) {
           await inbox.pollInbox({ dms: false, comments: true, deadline: Date.now() + 60000 });
           const yt = await cr.pollYoutubeComments();
           const fb = await cr.pollFacebookComments().catch((e) => ({ error: e.message }));
+          await cr.sweepRepliedElsewhere().catch(() => {});
           return send(res, 200, { youtube: yt, facebook: fb, ...(await cr.draftCommentReplies()) });
         }
         if (seg[3] === 'reply' && m === 'POST') return send(res, 200, await cr.sendCommentReply(seg[2], (await body(req)).text));

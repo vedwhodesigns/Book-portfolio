@@ -5,7 +5,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import { db, env, HttpError, fetchT, readJson, logEvent, isNetBlip } from './core.js';
 import { accessToken } from './accounts.js';
-import { igPost } from './platforms/instagram.js';
+import { igPost, igGet } from './platforms/instagram.js';
 import { fbGet, fbPost } from './platforms/facebook.js';
 import { brandSummary } from './brand.js';
 import { notify } from './notify.js';
@@ -77,6 +77,61 @@ export async function pollFacebookComments() {
     }
   }
   return out;
+}
+
+// ---------- replies made outside Postroom ----------
+const metaTime = (t) => (t ? new Date(String(t).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')) : new Date());
+/** The account's own reply under a comment, if it already answered it in Instagram / YouTube / Facebook itself. */
+async function ownerReply(c, account, token) {
+  if (c.platform === 'youtube') {
+    const res = await fetchT(`${YT}/comments?part=snippet&parentId=${encodeURIComponent(c.comment_id)}&maxResults=50&textFormat=plainText`, { headers: { authorization: `Bearer ${token}` } });
+    const j = await readJson(res);
+    if (!res.ok) throw new Error(j.error?.message || `HTTP ${res.status}`);
+    const mine = (j.items || []).find((x) => x.snippet?.authorChannelId?.value === account.external_id);
+    return mine ? { text: mine.snippet.textOriginal || mine.snippet.textDisplay || '', at: new Date(mine.snippet.publishedAt || Date.now()), id: mine.id } : null;
+  }
+  if (c.platform === 'facebook') {
+    const r = await fbGet(`${c.comment_id}/comments`, token, { fields: 'id,message,created_time,from{id}', limit: 50 });
+    const mine = (r.data || []).find((x) => x.from?.id === account.external_id);
+    return mine ? { text: mine.message || '', at: metaTime(mine.created_time), id: mine.id } : null;
+  }
+  const r = await igGet(`${c.comment_id}/replies`, token, { fields: 'id,text,timestamp,username,from' }, account);
+  const mine = (r.data || []).find((x) => x.from?.id === account.external_id || (x.username && x.username === account.username));
+  return mine ? { text: mine.text || '', at: metaTime(mine.timestamp), id: mine.id } : null;
+}
+
+async function markRepliedElsewhere(c, found) {
+  const [row] = await db()`update postroom.ig_comments set reply_status = 'sent', reply_sent_text = ${found.text.slice(0, 2000)},
+      reply_external_id = ${found.id || null}, replied_at = ${found.at}, public_replied = true, reply_note = 'Replied directly in the app'
+    where id = ${c.id} and reply_status is distinct from 'sent' returning *`;
+  return row;
+}
+
+/**
+ * Comments still waiting in the queue that were already answered straight from Instagram, YouTube or Facebook: mark
+ * them replied (with your reply), so Postroom never offers or posts a second answer. Runs every few minutes.
+ */
+export async function sweepRepliedElsewhere({ limit = 40 } = {}) {
+  const rows = await db()`select c.* from postroom.ig_comments c join postroom.accounts a on a.id = c.account_id
+    where a.status = 'active' and not c.is_reply and (c.reply_status is null or c.reply_status in ('draft', 'needs_you'))
+      and c.created_at > now() - interval '14 days'
+    order by c.created_at desc limit ${limit}`;
+  const accounts = new Map();
+  let marked = 0;
+  for (const c of rows) {
+    try {
+      if (!accounts.has(c.account_id)) {
+        const [a] = await db()`select * from postroom.accounts where id = ${c.account_id}`;
+        accounts.set(c.account_id, { a, token: await accessToken(a) });
+      }
+      const { a, token } = accounts.get(c.account_id);
+      const found = await ownerReply(c, a, token);
+      if (found && (await markRepliedElsewhere(c, found))) marked++;
+    } catch (e) {
+      if (!isNetBlip(e) && !/permission|\(#10\)|\(#200\)/i.test(e.message)) console.error(`reply check ${c.platform}: ${e.message}`);
+    }
+  }
+  return { checked: rows.length, marked };
 }
 
 const SCHEMA = {
@@ -156,8 +211,9 @@ async function draftFor(rows, ask) {
 }
 
 /** Housekeeping: draft replies for new comments on brands with replies switched on, then one phone alert. */
-export async function draftCommentReplies({ ask = askClaude } = {}) {
+export async function draftCommentReplies({ ask = askClaude, sweep = true } = {}) {
   if (!env('ANTHROPIC_API_KEY') && ask === askClaude) return { skipped: 'no Claude key' };
+  if (sweep) await sweepRepliedElsewhere().catch(() => {});
   const rows = await pending(db()`and c.reply_status is null and not c.is_reply and c.rule_id is null
     and c.created_at > now() - interval '3 days' and a.brand->'defaults'->>'comment_replies' = 'review'
     order by c.created_at limit 40`);
@@ -195,6 +251,12 @@ export async function sendCommentReply(id, text) {
   if (c.reply_status === 'sent') throw new HttpError(409, 'Already replied.');
   const [account] = await db()`select * from postroom.accounts where id = ${c.account_id}`;
   const token = await accessToken(account);
+  // never a second answer: if it was already replied to straight in the app, record that instead of posting
+  const earlier = await ownerReply(c, account, token).catch(() => null);
+  if (earlier) {
+    await markRepliedElsewhere(c, earlier);
+    throw new HttpError(409, `You already replied to this one in ${c.platform === 'youtube' ? 'YouTube' : c.platform === 'facebook' ? 'Facebook' : 'Instagram'} ("${earlier.text.slice(0, 60)}"), so it wasn't sent again.`);
+  }
   let externalId;
   try {
     if (c.platform === 'youtube') {

@@ -50,7 +50,7 @@ function Card({ c, onDone, focus, selecting = false, selected = false, onToggle 
         </div>
       </div>
       {c.reply_status === 'needs_you' && c.reply_note && <div class="cm-note"><Icon name="alert" size={14} /> {c.reply_note}</div>}
-      {c.reply_status === 'sent' && <div class="cm-sent"><span class="cm-reply-bubble">{c.reply_sent_text}</span><span class="tiny faint">Replied {relTime(c.replied_at)}</span></div>}
+      {c.reply_status === 'sent' && <div class="cm-sent"><span class="cm-reply-bubble">{c.reply_sent_text}</span><span class="tiny faint">Replied {relTime(c.replied_at)}{c.reply_note === 'Replied directly in the app' ? ` in ${c.platform === 'youtube' ? 'YouTube' : c.platform === 'facebook' ? 'Facebook' : 'Instagram'}` : ''}</span></div>}
       {c.reply_status === 'skipped' && <div class="tiny faint">Skipped{c.reply_note ? `: ${c.reply_note}` : ''}</div>}
       {open && !selecting && (
         <>

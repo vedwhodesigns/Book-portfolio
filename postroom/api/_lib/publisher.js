@@ -219,6 +219,8 @@ export async function longJobs(deadline = Date.now() + 240000) {
   const cr = await import('./commentreplies.js');
   if (Date.now() < deadline - 60000) out.ytComments = await throttle('yt-comments', 5 * 60, () => cr.pollYoutubeComments()).catch((e) => ({ error: e.message }));
   if (Date.now() < deadline - 60000) out.fbComments = await throttle('fb-comments', 5 * 60, () => cr.pollFacebookComments()).catch((e) => ({ error: e.message }));
+  // comments you already answered straight in Instagram/YouTube/Facebook leave the queue (no double replies)
+  if (Date.now() < deadline - 60000) out.repliedElsewhere = await throttle('comment-sweep', 4 * 60, () => cr.sweepRepliedElsewhere()).catch((e) => ({ error: e.message }));
   if (Date.now() < deadline - 60000) out.commentDrafts = await throttle('comment-drafts', 3 * 60, () => cr.draftCommentReplies()).catch((e) => ({ error: e.message }));
   // Weekly report (Monday 10:00 IST onward): about 2 minutes per brand.
   if (Date.now() < deadline - 150000) {

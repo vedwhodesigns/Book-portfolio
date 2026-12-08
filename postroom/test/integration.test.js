@@ -1773,3 +1773,37 @@ test('comments: clear chosen ones or all waiting (by brand); replied ones are ne
   assert.deepEqual((await sql`select reply_status from postroom.ig_comments where id in (${c2}, ${c3}) order by comment_id`).map((x) => x.reply_status), ['skipped', 'skipped']);
   assert.equal((await sql`select reply_status from postroom.ig_comments where id = ${sent}`)[0].reply_status, 'sent', 'replied stays');
 });
+
+test('comments answered straight in Instagram/Facebook leave the queue, and Postroom never posts a second reply', { skip }, async () => {
+  const cr = await import('../api/_lib/commentreplies.js');
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, name, access_token_enc, status, brand)
+    values ('facebook', 'PAGE8', 'page8', 'Page Eight', ${core.encrypt('page8-tok')}, 'active', ${sql.json({ name: 'Brand Eight' })})
+    on conflict (platform, external_id) do update set status = 'active' returning *`;
+  const mk = async (id) => (await sql`insert into postroom.ig_comments (account_id, platform, comment_id, text, reply_status, reply_draft)
+    values (${a.id}, 'facebook', ${id}, 'nice!', 'draft', 'Thank you!') returning id`)[0].id;
+  const answered = await mk('FB8_c1');
+  const open = await mk('FB8_c2');
+  let posts = 0;
+  state.fb = (p, url, method) => {
+    if (p === 'FB8_c1/comments' && method === 'GET') return { data: [{ id: 'FB8_r1', message: 'Glad you liked it', created_time: '2026-12-08T09:00:00+0000', from: { id: 'PAGE8' } }] };
+    if (p === 'FB8_c2/comments' && method === 'GET') return { data: [{ id: 'FB8_x', message: 'me too', from: { id: 'SOMEONE' } }] };
+    if (p.endsWith('/comments') && method === 'POST') { posts++; return { id: 'new-reply' }; }
+    return null;
+  };
+  try {
+    const r = await cr.sweepRepliedElsewhere();
+    assert.ok(r.marked >= 1);
+    const [x] = await sql`select reply_status, reply_sent_text, reply_note from postroom.ig_comments where id = ${answered}`;
+    assert.deepEqual([x.reply_status, x.reply_sent_text, x.reply_note], ['sent', 'Glad you liked it', 'Replied directly in the app']);
+    assert.equal((await sql`select reply_status from postroom.ig_comments where id = ${open}`)[0].reply_status, 'draft', 'a stranger\'s reply doesn\'t count');
+    // a reply made in the app after the last check is caught at Send time
+    await sql`update postroom.ig_comments set reply_status = 'draft' where id = ${answered}`;
+    await assert.rejects(cr.sendCommentReply(answered, 'Thank you!'), (e) => e.status === 409 && /already replied/.test(e.message));
+    assert.equal(posts, 0, 'nothing posted twice');
+    await cr.sendCommentReply(open, 'Thank you!');
+    assert.equal(posts, 1);
+  } finally {
+    state.fb = null;
+    await sql`update postroom.accounts set status = 'disconnected' where id = ${a.id}`;
+  }
+});
