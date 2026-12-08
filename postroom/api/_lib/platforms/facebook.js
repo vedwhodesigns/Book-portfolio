@@ -1,10 +1,11 @@
-// Facebook Pages, read-only: the Page's reels and videos with their views, and its followers.
-// Postroom never posts here (reels reach Facebook through Instagram's own sharing).
+// Facebook Pages: the Page's reels and videos with their views, its followers, and comment replies you approve.
+// Postroom never publishes posts here (reels reach Facebook through Instagram's own sharing).
 import { env, fetchT, readJson, form, PlatformError } from '../core.js';
 
 const V = () => env('META_API_VERSION', 'v27.0');
 const GRAPH = () => `https://graph.facebook.com/${V()}`;
-const SCOPES = ['pages_show_list', 'pages_read_engagement', 'read_insights', 'business_management'];
+// pages_read_user_content: read comments on the Page's posts; pages_manage_engagement: post the replies you approve
+const SCOPES = ['pages_show_list', 'pages_read_engagement', 'pages_read_user_content', 'pages_manage_engagement', 'read_insights', 'business_management'];
 const TRANSIENT_CODES = [1, 2, 4, 17, 32, 341, 613];
 
 function fbError(json, status) {
@@ -19,13 +20,14 @@ function fbError(json, status) {
   });
 }
 
-async function call(url) {
-  const res = await fetchT(url, {}, 45000);
+async function call(url, init = {}) {
+  const res = await fetchT(url, init, 45000);
   const json = await readJson(res);
   if (!res.ok || json.error) throw fbError(json, res.status);
   return json;
 }
 export const fbGet = (path, token, params = {}) => call(`${GRAPH()}/${path}?${form({ ...params, access_token: token })}`);
+export const fbPost = (path, token, params = {}) => call(`${GRAPH()}/${path}`, { method: 'POST', body: form({ ...params, access_token: token }) });
 
 const PAGE_FIELDS = 'id,name,username,link,followers_count,fan_count,picture.type(large){url}';
 function pageProfile(p) {

@@ -6,6 +6,7 @@ import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import { db, env, HttpError, fetchT, readJson, logEvent, isNetBlip } from './core.js';
 import { accessToken } from './accounts.js';
 import { igPost } from './platforms/instagram.js';
+import { fbGet, fbPost } from './platforms/facebook.js';
 import { brandSummary } from './brand.js';
 import { notify } from './notify.js';
 
@@ -40,6 +41,39 @@ export async function pollYoutubeComments() {
     } catch (e) {
       out[a.username] = `error: ${e.message}`;
       if (!isNetBlip(e)) await logEvent({ accountId: a.id, level: 'warn', message: `YouTube comments: ${e.message}` });
+    }
+  }
+  return out;
+}
+
+/**
+ * New top-level comments on our Facebook Pages' reels and videos (the last 30 days of posts Postroom knows about).
+ * Facebook has no "all comments on the Page" list, so each recent post is checked; posts older than 30 days are left.
+ */
+export async function pollFacebookComments() {
+  const accounts = await db()`select * from postroom.accounts where platform = 'facebook' and status = 'active' and brand->'defaults'->>'comment_replies' = 'review'`;
+  const out = {};
+  for (const a of accounts) {
+    try {
+      const token = await accessToken(a);
+      const posts = await db()`select external_id from postroom.posts where account_id = ${a.id} and status = 'published' and archived_at is null
+        and external_id is not null and published_at > now() - interval '30 days' order by published_at desc limit 25`;
+      let fresh = 0;
+      for (const p of posts) {
+        const r = await fbGet(`${p.external_id}/comments`, token, { fields: 'id,message,created_time,from{id,name}', filter: 'toplevel', order: 'reverse_chronological', limit: 50 });
+        for (const c of r.data || []) {
+          if (!c.id || c.from?.id === a.external_id || !String(c.message || '').trim()) continue; // the Page's own comments, stickers-only
+          const ins = await db()`insert into postroom.ig_comments (account_id, platform, comment_id, media_external_id, from_id, username, text, created_at)
+            values (${a.id}, 'facebook', ${c.id}, ${p.external_id}, ${c.from?.id || null}, ${c.from?.name || null}, ${c.message},
+              ${c.created_time ? new Date(String(c.created_time).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')) : new Date()})
+            on conflict (comment_id) do nothing returning id`;
+          fresh += ins.length;
+        }
+      }
+      out[a.username] = fresh;
+    } catch (e) {
+      out[a.username] = `error: ${e.message}`;
+      if (!isNetBlip(e)) await logEvent({ accountId: a.id, level: 'warn', message: `Facebook comments: ${e.message}` });
     }
   }
   return out;
@@ -169,6 +203,14 @@ export async function sendCommentReply(id, text) {
       const j = await readJson(res);
       if (!res.ok) throw new Error(/insufficient|scope|permission/i.test(j.error?.message || '') ? 'reconnect this YouTube channel (Accounts → Reconnect) to allow replies' : j.error?.message || `HTTP ${res.status}`);
       externalId = j.id;
+    } else if (c.platform === 'facebook') {
+      if (msg.length > 8000) throw new HttpError(400, 'Too long for Facebook.');
+      try {
+        externalId = (await fbPost(`${c.comment_id}/comments`, token, { message: msg })).id;
+      } catch (e) {
+        if (/permission|\(#200\)|\(#10\)|pages_manage_engagement/i.test(e.message)) throw new Error('reconnect the Facebook Page once (Accounts → Facebook Page → Connect) to allow replies');
+        throw e;
+      }
     } else {
       if (msg.length > 2200) throw new HttpError(400, 'Too long for Instagram.');
       externalId = (await igPost(`${c.comment_id}/replies`, token, { message: msg }, account)).id;
@@ -187,6 +229,22 @@ export async function skipComment(id) {
   const [row] = await db()`update postroom.ig_comments set reply_status = 'skipped' where id = ${id} and reply_status is distinct from 'sent' returning *`;
   if (!row) throw new HttpError(404, 'Comment not found or already replied.');
   return row;
+}
+
+/**
+ * Clear comments from the reply queue without replying: chosen ones (ids), or everything still waiting
+ * (all, optionally for one brand). Replied comments are never touched.
+ */
+export async function clearComments({ ids = null, all = false, brand = null } = {}) {
+  const list = Array.isArray(ids) ? ids.filter((x) => typeof x === 'string').slice(0, 1000) : null;
+  if (!all && !list?.length) throw new HttpError(400, 'Choose comments to clear.');
+  const rows = await db()`update postroom.ig_comments c set reply_status = 'skipped', reply_note = 'Cleared'
+    from postroom.accounts a
+    where a.id = c.account_id and c.reply_status is distinct from 'sent' and c.reply_status is distinct from 'skipped'
+      ${list?.length ? db()`and c.id = any(${list}::uuid[])` : db()`and (c.reply_status is null or c.reply_status in ('draft', 'needs_you'))`}
+      ${brand ? db()`and a.brand->>'name' = ${brand}` : db()``}
+    returning c.id`;
+  return { cleared: rows.length };
 }
 
 export const replyCounts = async () => (await db()`select count(*) filter (where reply_status = 'draft')::int as drafts,

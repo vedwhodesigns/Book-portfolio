@@ -1723,3 +1723,53 @@ test('typical range: a post is judged against the middle half of its format on t
   assert.equal(an.vsTypical(3500, { n: 12, p25: 2000, p50: 3000, p75: 4000 }).band, 'typical');
   assert.equal(an.vsTypical(900, { n: 12, p25: 2000, p50: 3000, p75: 4000 }).band, 'below');
 });
+
+test('Facebook Page comments: new ones are collected for review (not the Page\'s own), and an approved reply posts under the comment', { skip }, async () => {
+  const cr = await import('../api/_lib/commentreplies.js');
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, name, access_token_enc, status, brand)
+    values ('facebook', 'PAGE9', 'page9', 'Page Nine', ${core.encrypt('page9-tok')}, 'active', ${sql.json({ name: 'Brand Nine', defaults: { comment_replies: 'review' } })})
+    on conflict (platform, external_id) do update set status = 'active' returning *`;
+  await sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at, published_at, approved_at, external_id, created_by)
+    values (${a.id}, 'facebook', 'reel', 'A reel about jets', '{}', 'published', now() - interval '1 day', now() - interval '1 day', now(), 'FBV9', 'manual')`;
+  const posted = [];
+  state.fb = (p, url, method) => {
+    if (p === 'FBV9/comments' && method === 'GET') return { data: [
+      { id: 'FBV9_c1', message: 'How fast does it go?', created_time: '2026-12-07T10:00:00+0000', from: { id: 'U1', name: 'Asha' } },
+      { id: 'FBV9_c2', message: 'Thanks all!', created_time: '2026-12-07T10:05:00+0000', from: { id: 'PAGE9', name: 'Page Nine' } },
+    ] };
+    if (p === 'FBV9_c1/comments' && method === 'POST') { posted.push(url.searchParams.get('access_token') || 'tok'); return { id: 'FBV9_c1_r1' }; }
+    return null;
+  };
+  try {
+    const r = await cr.pollFacebookComments();
+    assert.equal(r.page9, 1, 'one new comment; the Page\'s own is left out');
+    assert.equal((await cr.pollFacebookComments()).page9, 0, 'stored once');
+    const [c] = await sql`select * from postroom.ig_comments where comment_id = 'FBV9_c1'`;
+    assert.equal(c.platform, 'facebook');
+    assert.equal(c.username, 'Asha');
+    const sent = await cr.sendCommentReply(c.id, 'Around 2,000 km/h at full speed!');
+    assert.equal(sent.reply_status, 'sent');
+    assert.equal(sent.reply_external_id, 'FBV9_c1_r1');
+    assert.equal(posted.length, 1);
+  } finally {
+    state.fb = null;
+    await sql`update postroom.accounts set status = 'disconnected' where id = ${a.id}`;
+  }
+});
+
+test('comments: clear chosen ones or all waiting (by brand); replied ones are never touched', { skip }, async () => {
+  const cr = await import('../api/_lib/commentreplies.js');
+  const [a] = await sql`select id from postroom.accounts where username = 'brand.one'`;
+  await sql`update postroom.accounts set status = 'active', brand = ${sql.json({ name: 'Brand One' })} where id = ${a.id}`;
+  const mk = async (id, status) => (await sql`insert into postroom.ig_comments (account_id, platform, comment_id, text, reply_status)
+    values (${a.id}, 'instagram', ${id}, 'hi', ${status}) returning id`)[0].id;
+  const c1 = await mk('clr1', 'draft'), c2 = await mk('clr2', null), c3 = await mk('clr3', 'needs_you'), sent = await mk('clr4', 'sent');
+  assert.equal((await cr.clearComments({ ids: [c1] })).cleared, 1);
+  assert.equal((await sql`select reply_status from postroom.ig_comments where id = ${c1}`)[0].reply_status, 'skipped');
+  await assert.rejects(cr.clearComments({}), (e) => e.status === 400);
+  assert.equal((await cr.clearComments({ all: true, brand: 'Someone Else' })).cleared, 0, 'other brand untouched');
+  const r = await cr.clearComments({ all: true, brand: 'Brand One' });
+  assert.ok(r.cleared >= 2);
+  assert.deepEqual((await sql`select reply_status from postroom.ig_comments where id in (${c2}, ${c3}) order by comment_id`).map((x) => x.reply_status), ['skipped', 'skipped']);
+  assert.equal((await sql`select reply_status from postroom.ig_comments where id = ${sent}`)[0].reply_status, 'sent', 'replied stays');
+});

@@ -889,3 +889,8 @@ td.up { color: var(--good); }
 }
 .ct-bar .select.sm, .content-table .select.sm { width: auto; }
 .ct-bar .btn, .content-table .btn { flex: none; }
+
+.cm-check { width: 20px; height: 20px; flex: none; accent-color: var(--text); cursor: pointer; }
+.cm-card.picked { outline: 2px solid var(--text); outline-offset: -2px; }
+.cm-select-bar { position: sticky; top: 8px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 10px; }
+.btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }

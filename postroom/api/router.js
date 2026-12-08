@@ -404,10 +404,12 @@ export default async function handler(req, res) {
       if (seg[1] === 'comments' && seg[2]) {
         const cr = await import('./_lib/commentreplies.js');
         if (seg[2] === 'counts' && m === 'GET') return send(res, 200, await cr.replyCounts());
+        if (seg[2] === 'clear' && m === 'POST') return send(res, 200, await cr.clearComments(await body(req)));
         if (seg[2] === 'check' && m === 'POST') {
           await inbox.pollInbox({ dms: false, comments: true, deadline: Date.now() + 60000 });
           const yt = await cr.pollYoutubeComments();
-          return send(res, 200, { youtube: yt, ...(await cr.draftCommentReplies()) });
+          const fb = await cr.pollFacebookComments().catch((e) => ({ error: e.message }));
+          return send(res, 200, { youtube: yt, facebook: fb, ...(await cr.draftCommentReplies()) });
         }
         if (seg[3] === 'reply' && m === 'POST') return send(res, 200, await cr.sendCommentReply(seg[2], (await body(req)).text));
         if (seg[3] === 'skip' && m === 'POST') return send(res, 200, await cr.skipComment(seg[2]));
