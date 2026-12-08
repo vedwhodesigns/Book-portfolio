@@ -561,7 +561,7 @@ export async function saveDraft(threadId, text, by = 'claude') {
   return { ok: true };
 }
 
-export async function listComments({ account_id = null, review = false, status = null, brand = null, limit = 100 } = {}) {
+export async function listComments({ account_id = null, review = false, status = null, brand = null, platform = null, limit = 100 } = {}) {
   const sql = db();
   return sql`select c.*, a.username as account_username, a.platform as account_platform, a.profile_picture_url as account_avatar,
       a.brand->>'name' as brand, r.name as rule_name,
@@ -574,6 +574,7 @@ export async function listComments({ account_id = null, review = false, status =
       where q.account_id = c.account_id and q.external_id = c.media_external_id limit 1) p on true
     where not c.is_reply ${account_id ? sql`and c.account_id = ${account_id}` : sql``}
       ${brand ? sql`and a.brand->>'name' = ${brand}` : sql``}
+      ${platform ? sql`and coalesce(c.platform, 'instagram') = ${platform}` : sql``}
       ${review === true || review === 'true' ? sql`and c.reply_status in ('draft', 'needs_you')` : sql``}
       ${status ? sql`and c.reply_status = ${status}` : sql``}
     order by ${review === true || review === 'true' ? sql`(c.reply_status = 'needs_you'), c.created_at desc` : sql`c.created_at desc`}

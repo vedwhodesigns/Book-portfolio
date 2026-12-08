@@ -297,7 +297,7 @@ export async function skipComment(id) {
  * Clear comments from the reply queue without replying: chosen ones (ids), or everything still waiting
  * (all, optionally for one brand). Replied comments are never touched.
  */
-export async function clearComments({ ids = null, all = false, brand = null } = {}) {
+export async function clearComments({ ids = null, all = false, brand = null, platform = null, account_id = null } = {}) {
   const list = Array.isArray(ids) ? ids.filter((x) => typeof x === 'string').slice(0, 1000) : null;
   if (!all && !list?.length) throw new HttpError(400, 'Choose comments to clear.');
   const rows = await db()`update postroom.ig_comments c set reply_status = 'skipped', reply_note = 'Cleared'
@@ -305,6 +305,8 @@ export async function clearComments({ ids = null, all = false, brand = null } = 
     where a.id = c.account_id and c.reply_status is distinct from 'sent' and c.reply_status is distinct from 'skipped'
       ${list?.length ? db()`and c.id = any(${list}::uuid[])` : db()`and (c.reply_status is null or c.reply_status in ('draft', 'needs_you'))`}
       ${brand ? db()`and a.brand->>'name' = ${brand}` : db()``}
+      ${platform ? db()`and coalesce(c.platform, 'instagram') = ${platform}` : db()``}
+      ${account_id ? db()`and c.account_id = ${account_id}` : db()``}
     returning c.id`;
   return { cleared: rows.length };
 }

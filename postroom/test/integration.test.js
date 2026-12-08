@@ -1768,6 +1768,10 @@ test('comments: clear chosen ones or all waiting (by brand); replied ones are ne
   assert.equal((await sql`select reply_status from postroom.ig_comments where id = ${c1}`)[0].reply_status, 'skipped');
   await assert.rejects(cr.clearComments({}), (e) => e.status === 400);
   assert.equal((await cr.clearComments({ all: true, brand: 'Someone Else' })).cleared, 0, 'other brand untouched');
+  assert.equal((await cr.clearComments({ all: true, platform: 'youtube' })).cleared >= 0, true);
+  assert.equal((await sql`select reply_status from postroom.ig_comments where id = ${c2}`)[0].reply_status, null, 'a YouTube-only clear leaves Instagram comments');
+  const inbox2 = await import('../api/_lib/inbox.js');
+  assert.ok((await inbox2.listComments({ platform: 'instagram', account_id: a.id })).every((x) => x.account_id === a.id && (x.platform || 'instagram') === 'instagram'));
   const r = await cr.clearComments({ all: true, brand: 'Brand One' });
   assert.ok(r.cleared >= 2);
   assert.deepEqual((await sql`select reply_status from postroom.ig_comments where id in (${c2}, ${c3}) order by comment_id`).map((x) => x.reply_status), ['skipped', 'skipped']);

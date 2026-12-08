@@ -2,7 +2,7 @@
 // tap Send (or edit first), Skip, or Rewrite. Nothing posts until you tap.
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api, relTime } from '../api.js';
-import { useApp, useAsync, Icon, Spinner, Empty, PfMark, Avatar } from '../ui.jsx';
+import { useApp, useAsync, Icon, Spinner, Empty, PfMark, Avatar, PF } from '../ui.jsx';
 
 const VIEWS = [['review', 'To reply'], ['sent', 'Replied'], ['all', 'All']];
 
@@ -73,18 +73,23 @@ function Card({ c, onDone, focus, selecting = false, selected = false, onToggle 
 }
 
 export function CommentsList({ compact = false }) {
-  const { toast, refresh } = useApp();
+  const { toast, refresh, accounts } = useApp();
   const [view, setView] = useState('review');
   const [brand, setBrand] = useState('');
-  const query = { limit: 150, ...(view === 'review' ? { review: true } : view === 'sent' ? { status: 'sent' } : {}), ...(brand ? { brand } : {}) };
-  const { data, loading, reload } = useAsync(() => api('inbox/comments', { query }), [view, brand]);
+  const [pf, setPf] = useState('');
+  const [acct, setAcct] = useState('');
+  const query = { limit: 200, ...(view === 'review' ? { review: true } : view === 'sent' ? { status: 'sent' } : {}), ...(brand ? { brand } : {}), ...(pf ? { platform: pf } : {}), ...(acct ? { account_id: acct } : {}) };
+  const { data, loading, reload } = useAsync(() => api('inbox/comments', { query }), [view, brand, pf, acct]);
+  // pages that can have comments, for the account filter (narrowed by the platform picked)
+  const acctList = (accounts || []).filter((a) => a.status === 'active' && ['instagram', 'youtube', 'facebook'].includes(a.platform) && (!pf || a.platform === pf));
+  const pfs = ['instagram', 'facebook', 'youtube'].filter((p) => (accounts || []).some((a) => a.platform === p && a.status === 'active'));
   const [gone, setGone] = useState(new Set());
   const [checking, setChecking] = useState(false);
   const [bulk, setBulk] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState(new Set());
-  useEffect(() => setGone(new Set()), [view, brand, data]);
-  useEffect(() => { setSelecting(false); setPicked(new Set()); }, [view, brand]);
+  useEffect(() => setGone(new Set()), [view, brand, pf, acct, data]);
+  useEffect(() => { setSelecting(false); setPicked(new Set()); }, [view, brand, pf, acct]);
   const list = (data || []).filter((c) => !gone.has(c.id));
   const brands = [...new Set((data || []).map((c) => c.brand).filter(Boolean))];
   const drafts = list.filter((c) => c.reply_status === 'draft' && c.reply_draft);
@@ -99,10 +104,11 @@ export function CommentsList({ compact = false }) {
   const clear = async (ids) => {
     const n = ids ? ids.length : clearable.length;
     if (!n) return;
-    if (!confirm(ids ? `Clear ${n} selected comment${n === 1 ? '' : 's'}? They won't get a reply.` : `Clear all ${n} comment${n === 1 ? '' : 's'} waiting${brand ? ` for ${brand}` : ''}? They won't get a reply.`)) return;
+    const scope = [acct ? (acctList.find((a) => a.id === acct)?.username || 'this account') : brand, pf ? PF[pf]?.label : ''].filter(Boolean).join(' · ');
+    if (!confirm(ids ? `Clear ${n} selected comment${n === 1 ? '' : 's'}? They won't get a reply.` : `Clear all ${n} comment${n === 1 ? '' : 's'} waiting${scope ? ` (${scope})` : ''}? They won't get a reply.`)) return;
     setBulk(true);
     try {
-      const r = await api('inbox/comments/clear', { method: 'POST', body: ids ? { ids } : { all: true, brand: brand || null } });
+      const r = await api('inbox/comments/clear', { method: 'POST', body: ids ? { ids } : { all: true, brand: brand || null, platform: pf || null, account_id: acct || null } });
       setGone((g) => { const x = new Set(g); for (const c of (ids ? list.filter((c) => ids.includes(c.id)) : clearable)) x.add(c.id); return x; });
       setPicked(new Set()); setSelecting(false);
       toast(`Cleared ${r.cleared} comment${r.cleared === 1 ? '' : 's'}`); refresh?.();
@@ -129,7 +135,19 @@ export function CommentsList({ compact = false }) {
         {clearable.length > 0 && !selecting && <button class="btn sm ghost" disabled={bulk} onClick={() => clear(null)}>Clear all</button>}
         <button class="btn icon" aria-label="Check for new comments" onClick={check} disabled={checking}>{checking ? <Spinner /> : <Icon name="refresh" size={17} />}</button>
       </div>
-      {brands.length > 1 && (
+      {pfs.length > 1 && (
+        <div class="scroll-chips" aria-label="Platform">
+          <button class={`chip-filter ${!pf ? 'on' : ''}`} onClick={() => { setPf(''); setAcct(''); }}>All platforms</button>
+          {pfs.map((p) => <button key={p} class={`chip-filter ${pf === p ? 'on' : ''}`} onClick={() => { setPf(p); setAcct(''); }}><PfMark platform={p} size={14} />{PF[p].label}</button>)}
+        </div>
+      )}
+      {acctList.length > 1 && (
+        <div class="scroll-chips" aria-label="Account">
+          <button class={`chip-filter ${!acct ? 'on' : ''}`} onClick={() => setAcct('')}>All accounts</button>
+          {acctList.map((a) => <button key={a.id} class={`chip-filter ${acct === a.id ? 'on' : ''}`} onClick={() => setAcct(a.id)}><Avatar src={a.profile_picture_url} name={a.username} platform={pf ? null : a.platform} size={18} />{a.platform === 'facebook' ? a.name || a.username : `@${a.username}`}</button>)}
+        </div>
+      )}
+      {brands.length > 1 && !acct && (
         <div class="scroll-chips">
           <button class={`chip-filter ${!brand ? 'on' : ''}`} onClick={() => setBrand('')}>All</button>
           {brands.map((b) => <button key={b} class={`chip-filter ${brand === b ? 'on' : ''}`} onClick={() => setBrand(b)}>{b}</button>)}
