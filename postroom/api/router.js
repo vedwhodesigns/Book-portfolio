@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { APP_URL, TZ, env, HttpError, body, send, redirect, isAuthed, sessionCookie, clearCookie, safeEqual, db, loadSettings, saveSettings, settingSource, randomId, parseDbUrl, kvGet } from './_lib/core.js';
+import { APP_URL, TZ, env, HttpError, body, send, redirect, isAuthed, sessionCookie, clearCookie, safeEqual, db, loadSettings, saveSettings, settingSource, randomId, parseDbUrl, kvGet, logEvent } from './_lib/core.js';
 import { listAccounts, platformStatus, startConnect, finishConnect, syncAccount, disconnectAccount, getAccount, accessToken } from './_lib/accounts.js';
 import { listMedia, registerMedia, importFromUrl, deleteMedia, updateMediaMeta, uploadConfig, ALLOWED_TYPES, MAX_UPLOAD_BYTES } from './_lib/media.js';
 import { checkTargets, summariseCheck, createPosts, listPosts, getPost, updatePost, schedulePost, cancelPost, retryPost, deletePost, listPlans, approvePlan, discardPlan } from './_lib/posts.js';
@@ -181,11 +181,16 @@ export default async function handler(req, res) {
 
     // OAuth callbacks come back to the browser (session cookie present).
     if (seg[0] === 'connect' && seg[2] === 'callback') {
-      if (!isAuthed(req)) return redirect(res, `/?error=${encodeURIComponent('Sign in, then connect the account again.')}#/accounts`);
+      // every failed connect is logged, so "it didn't work" can be traced to the reason Meta/Google gave
+      if (!isAuthed(req)) {
+        await logEvent({ level: 'warn', message: `Connect (${seg[1]}) came back to a browser that isn't signed in to Postroom; sign in there and connect again` });
+        return redirect(res, `/?error=${encodeURIComponent('Sign in, then connect the account again.')}#/accounts`);
+      }
       try {
         const row = await finishConnect(seg[1], query(req));
         return redirect(res, `/?connected=${encodeURIComponent(`${row.platform}:${(row.connected || [row.username]).join(', @')}`)}#/accounts`);
       } catch (e) {
+        await logEvent({ level: 'error', message: `Connect failed (${seg[1]}): ${e.message}` });
         return redirect(res, `/?error=${encodeURIComponent(e.message)}#/accounts`);
       }
     }
