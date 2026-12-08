@@ -59,8 +59,13 @@ export async function pollFacebookComments() {
       const posts = await db()`select external_id from postroom.posts where account_id = ${a.id} and status = 'published' and archived_at is null
         and external_id is not null and published_at > now() - interval '30 days' order by published_at desc limit 25`;
       let fresh = 0;
-      for (const p of posts) {
-        const r = await fbGet(`${p.external_id}/comments`, token, { fields: 'id,message,created_time,from{id,name}', filter: 'toplevel', order: 'reverse_chronological', limit: 50 });
+      // 5 posts at a time: one after another made a manual refresh slow
+      const lists = [];
+      for (let i = 0; i < posts.length; i += 5) {
+        lists.push(...await Promise.all(posts.slice(i, i + 5).map(async (p) => ({ p,
+          r: await fbGet(`${p.external_id}/comments`, token, { fields: 'id,message,created_time,from{id,name}', filter: 'toplevel', order: 'reverse_chronological', limit: 50 }) }))));
+      }
+      for (const { p, r } of lists) {
         for (const c of r.data || []) {
           if (!c.id || c.from?.id === a.external_id || !String(c.message || '').trim()) continue; // the Page's own comments, stickers-only
           const ins = await db()`insert into postroom.ig_comments (account_id, platform, comment_id, media_external_id, from_id, username, text, created_at)
@@ -230,6 +235,18 @@ async function draftBatch(brand, list, ask) {
 }
 
 /** Housekeeping: draft replies for new comments on brands with replies switched on, then one phone alert. */
+let busy = null;
+/** Check for your own replies, then draft suggestions, in the background; a second call while one runs joins it. */
+export function refreshInBackground() {
+  if (!busy) {
+    busy = (async () => {
+      await sweepRepliedElsewhere({ limit: 40, deadline: Date.now() + 45000 }).catch(() => {});
+      await draftCommentReplies({ sweep: false, deadline: Date.now() + 150000 }).catch(() => {});
+    })().finally(() => { busy = null; });
+  }
+  return busy;
+}
+
 export async function draftCommentReplies({ ask = askClaude, sweep = true, deadline = Date.now() + 200000 } = {}) {
   if (!env('ANTHROPIC_API_KEY') && ask === askClaude) return { skipped: 'no Claude key' };
   if (sweep) await sweepRepliedElsewhere().catch(() => {});

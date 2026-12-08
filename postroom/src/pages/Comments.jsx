@@ -97,7 +97,13 @@ export function CommentsList({ compact = false }) {
 
   const check = async () => {
     setChecking(true);
-    try { const r = await api('inbox/comments/check', { method: 'POST' }); toast(r.drafted ? `${r.drafted} new comment${r.drafted === 1 ? '' : 's'}` : 'No new comments'); await reload(); } catch (e) { toast(e.message, 'bad'); } finally { setChecking(false); }
+    try {
+      const r = await api('inbox/comments/check', { method: 'POST' });
+      toast(r.new ? `${r.new} new comment${r.new === 1 ? '' : 's'}; suggestions on the way` : 'No new comments');
+      await reload();
+      // suggestions and the replied-in-the-app check finish in the background: refresh the list again when they're in
+      if (r.background) { setTimeout(() => reload(), 25000); setTimeout(() => reload(), 70000); }
+    } catch (e) { toast(e.message, 'bad'); } finally { setChecking(false); }
   };
   const toggle = (id) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const clearable = list.filter((c) => c.reply_status !== 'sent' && c.reply_status !== 'skipped');

@@ -411,11 +411,17 @@ export default async function handler(req, res) {
         if (seg[2] === 'counts' && m === 'GET') return send(res, 200, await cr.replyCounts());
         if (seg[2] === 'clear' && m === 'POST') return send(res, 200, await cr.clearComments(await body(req)));
         if (seg[2] === 'check' && m === 'POST') {
-          await inbox.pollInbox({ dms: false, comments: true, deadline: Date.now() + 60000 });
-          const yt = await cr.pollYoutubeComments();
-          const fb = await cr.pollFacebookComments().catch((e) => ({ error: e.message }));
-          await cr.sweepRepliedElsewhere().catch(() => {});
-          return send(res, 200, { youtube: yt, facebook: fb, ...(await cr.draftCommentReplies()) });
+          // fetch new comments from all three at once and answer straight away; checking for your own replies and
+          // drafting suggestions carry on in the background (the list refreshes itself when they're ready)
+          const [ig, yt, fb] = await Promise.all([
+            inbox.pollInbox({ dms: false, comments: true, deadline: Date.now() + 20000 }).catch((e) => ({ error: e.message })),
+            cr.pollYoutubeComments().catch((e) => ({ error: e.message })),
+            cr.pollFacebookComments().catch((e) => ({ error: e.message })),
+          ]);
+          const count = (o) => Object.values(o || {}).reduce((n, v) => n + (typeof v === 'number' ? v : 0), 0);
+          const igNew = Array.isArray(ig) ? ig.reduce((n, r) => n + (r.comments?.fresh || 0), 0) : 0;
+          cr.refreshInBackground();
+          return send(res, 200, { new: igNew + count(yt) + count(fb), youtube: yt, facebook: fb, background: true });
         }
         if (seg[3] === 'reply' && m === 'POST') return send(res, 200, await cr.sendCommentReply(seg[2], (await body(req)).text));
         if (seg[3] === 'skip' && m === 'POST') return send(res, 200, await cr.skipComment(seg[2]));
