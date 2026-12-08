@@ -50,6 +50,26 @@ export async function pollYoutubeComments() {
  * New top-level comments on our Facebook Pages' reels and videos (the last 30 days of posts Postroom knows about).
  * Facebook has no "all comments on the Page" list, so each recent post is checked; posts older than 30 days are left.
  */
+/**
+ * A post's top-level comments, newest first, page after page (a viral post has hundreds) until a page holds only
+ * comments Postroom already has, or 6 pages (300) have been read.
+ */
+async function fbComments(postId, token) {
+  const all = [];
+  let after = null;
+  for (let page = 0; page < 6; page++) {
+    const r = await fbGet(`${postId}/comments`, token, { fields: 'id,message,created_time,from{id,name}', filter: 'toplevel', order: 'reverse_chronological', limit: 50, ...(after ? { after } : {}) });
+    const data = r.data || [];
+    all.push(...data);
+    if (!data.length || !r.paging?.next) break;
+    const known = await db()`select count(*)::int as n from postroom.ig_comments where comment_id = any(${data.map((c) => c.id)})`;
+    if (known[0].n === data.length) break; // reached what was already fetched last time
+    after = r.paging?.cursors?.after;
+    if (!after) break;
+  }
+  return { data: all };
+}
+
 export async function pollFacebookComments() {
   const accounts = await db()`select * from postroom.accounts where platform = 'facebook' and status = 'active' and brand->'defaults'->>'comment_replies' = 'review'`;
   const out = {};
@@ -62,8 +82,7 @@ export async function pollFacebookComments() {
       // 5 posts at a time: one after another made a manual refresh slow
       const lists = [];
       for (let i = 0; i < posts.length; i += 5) {
-        lists.push(...await Promise.all(posts.slice(i, i + 5).map(async (p) => ({ p,
-          r: await fbGet(`${p.external_id}/comments`, token, { fields: 'id,message,created_time,from{id,name}', filter: 'toplevel', order: 'reverse_chronological', limit: 50 }) }))));
+        lists.push(...await Promise.all(posts.slice(i, i + 5).map(async (p) => ({ p, r: await fbComments(p.external_id, token) }))));
       }
       for (const { p, r } of lists) {
         for (const c of r.data || []) {
