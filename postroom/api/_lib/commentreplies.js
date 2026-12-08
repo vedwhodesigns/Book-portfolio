@@ -111,11 +111,14 @@ async function markRepliedElsewhere(c, found) {
  * Comments still waiting in the queue that were already answered straight from Instagram, YouTube or Facebook: mark
  * them replied (with your reply), so Postroom never offers or posts a second answer. Runs every few minutes.
  */
-export async function sweepRepliedElsewhere({ limit = 40 } = {}) {
+export async function sweepRepliedElsewhere({ limit = 80, deadline = Date.now() + 90000 } = {}) {
+  // every waiting comment gets its turn: the ones never checked first, then the longest ago; each at most every 30 min
+  // (YouTube counts every check against a daily limit)
   const rows = await db()`select c.* from postroom.ig_comments c join postroom.accounts a on a.id = c.account_id
     where a.status = 'active' and not c.is_reply and (c.reply_status is null or c.reply_status in ('draft', 'needs_you'))
       and c.created_at > now() - interval '14 days'
-    order by c.created_at desc limit ${limit}`;
+      and (c.reply_checked_at is null or c.reply_checked_at < now() - interval '30 minutes')
+    order by c.reply_checked_at nulls first, c.created_at desc limit ${limit}`;
   const accounts = new Map();
   let marked = 0;
   for (const c of rows) {
@@ -124,8 +127,10 @@ export async function sweepRepliedElsewhere({ limit = 40 } = {}) {
         const [a] = await db()`select * from postroom.accounts where id = ${c.account_id}`;
         accounts.set(c.account_id, { a, token: await accessToken(a) });
       }
+      if (Date.now() > deadline) break;
       const { a, token } = accounts.get(c.account_id);
       const found = await ownerReply(c, a, token);
+      await db()`update postroom.ig_comments set reply_checked_at = now() where id = ${c.id}`;
       if (found && (await markRepliedElsewhere(c, found))) marked++;
     } catch (e) {
       if (!isNetBlip(e) && !/permission|\(#10\)|\(#200\)/i.test(e.message)) console.error(`reply check ${c.platform}: ${e.message}`);
