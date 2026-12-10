@@ -89,6 +89,24 @@ export async function pageVideos({ account, token, since, max = 100 }) {
   return [...out.values()].sort((a, b) => (b.published_at || 0) - (a.published_at || 0));
 }
 
+// Breakdowns Facebook only gives when asked by name; each is tried on its own (unsupported ones are skipped).
+const EXTRA_METRICS = ['post_impressions_unique', 'post_video_views_by_distribution_type', 'post_video_view_time_by_distribution_type',
+  'post_video_view_time_by_age_bucket_and_gender', 'post_video_view_time_by_country_id', 'post_video_view_time_by_region_id',
+  'post_video_complete_views_organic', 'post_video_views_organic', 'post_video_views_unique', 'post_video_views_15s', 'post_video_views_sound_on',
+  'total_video_views_unique', 'total_video_10s_views', 'total_video_30s_views', 'total_video_complete_views'];
+async function fullDetail(videoId, token, base) {
+  const out = {};
+  const keep = (d) => { const v = d?.values?.[0]?.value ?? d?.total_value?.value; if (v != null) out[d.name] = v; };
+  for (const d of base) keep(d);
+  for (const m of EXTRA_METRICS) {
+    if (out[m] != null) continue;
+    try { const r = await fbGet(`${videoId}/video_insights`, token, { metric: m }); for (const d of r.data || []) keep(d); } catch (e) { if (e.tokenInvalid) throw e; }
+  }
+  // keep it small: the long region list goes first if the whole thing gets too big
+  for (const big of ['post_video_view_time_by_region_id', 'post_video_view_time_by_country_id']) if (JSON.stringify(out).length > 20000) delete out[big];
+  return out;
+}
+
 export default {
   id: 'facebook',
   label: 'Facebook Page',
@@ -172,6 +190,9 @@ export default {
             ...(first('fb_reels_replay_count') != null ? { replays: first('fb_reels_replay_count') } : {}),
             ...(first('post_video_followers') != null ? { follows: first('post_video_followers') } : {}),
             fb_metric_names: Object.keys(by).slice(0, 40),
+            // everything Facebook reports for the reel, kept as given (retention curve, follower split, where views
+            // came from, age/gender, countries), for deeper comparisons between reels
+            fb_detail: await fullDetail(p.external_id, token, r.data || []),
           },
         };
       } catch (e) {
