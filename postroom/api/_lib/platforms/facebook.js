@@ -86,7 +86,12 @@ export async function pageVideos({ account, token, since, max = 100 }) {
       if (old || !after || !r.paging?.next || out.size >= max) break;
     }
   }
-  return [...out.values()].sort((a, b) => (b.published_at || 0) - (a.published_at || 0));
+  // a carousel shared to the Page shows up as several captionless videos made in the same minute: those are slides, not reels
+  const minute = (v) => (v.published_at ? Math.floor(v.published_at.getTime() / 60000) : null);
+  const blankPerMinute = new Map();
+  for (const v of out.values()) if (!v.caption && !v.title && minute(v) != null) blankPerMinute.set(minute(v), (blankPerMinute.get(minute(v)) || 0) + 1);
+  const isSlide = (v) => !v.caption && !v.title && (blankPerMinute.get(minute(v)) || 0) >= 2;
+  return [...out.values()].filter((v) => !isSlide(v)).sort((a, b) => (b.published_at || 0) - (a.published_at || 0));
 }
 
 // Breakdowns Facebook only gives when asked by name; each is tried on its own (unsupported ones are skipped).
