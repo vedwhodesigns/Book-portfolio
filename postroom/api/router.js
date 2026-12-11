@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { APP_URL, TZ, env, HttpError, body, send, redirect, isAuthed, sessionCookie, clearCookie, safeEqual, db, loadSettings, saveSettings, settingSource, randomId, parseDbUrl, kvGet, logEvent } from './_lib/core.js';
+import { APP_URL, TZ, env, HttpError, body, send, redirect, isAuthed, sessionCookie, clearCookie, safeEqual, db, loadSettings, saveSettings, settingSource, randomId, parseDbUrl, kvGet, logEvent, throttle } from './_lib/core.js';
 import { listAccounts, platformStatus, startConnect, finishConnect, syncAccount, disconnectAccount, getAccount, accessToken } from './_lib/accounts.js';
 import { listMedia, registerMedia, importFromUrl, deleteMedia, updateMediaMeta, uploadConfig, ALLOWED_TYPES, MAX_UPLOAD_BYTES } from './_lib/media.js';
 import { checkTargets, summariseCheck, createPosts, listPosts, getPost, updatePost, schedulePost, cancelPost, retryPost, deletePost, listPlans, approvePlan, discardPlan } from './_lib/posts.js';
@@ -382,9 +382,13 @@ export default async function handler(req, res) {
         const [{ n }] = await db()`select coalesce(sum(unread), 0)::int as n from postroom.dm_threads`;
         return send(res, 200, { ...st, webhook_url: `${APP_URL()}/api/webhooks/meta`, verify_token: env('META_WEBHOOK_VERIFY_TOKEN') || null, unread: n });
       }
-      if (p === 'inbox/threads' && m === 'GET') return send(res, 200, await inbox.listThreads(query(req)));
+      // While the DM screen is open, Instagram is asked for new messages every 15 s (in the background: the page gets
+      // what's stored now and the next refresh shows anything new). Instant webhooks need the Meta app to be Live.
+      const pollSoon = () => { throttle('inbox-dms', 15, () => inbox.pollInbox({ dms: true, comments: false, deadline: Date.now() + 40000 })).catch(() => {}); };
+      if (p === 'inbox/threads' && m === 'GET') { pollSoon(); return send(res, 200, await inbox.listThreads(query(req))); }
       if (seg[1] === 'threads' && seg[2]) {
         const id = seg[2];
+        if (!seg[3] && m === 'GET') pollSoon();
         if (!seg[3] && m === 'GET') return send(res, 200, await inbox.getThread(id));
         if (seg[3] === 'reply' && m === 'POST') return send(res, 200, await inbox.replyInThread(id, (await body(req)).text));
         if (seg[3] === 'draft' && m === 'POST') {
