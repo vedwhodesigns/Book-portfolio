@@ -315,9 +315,9 @@ async function checkLink() {
   if (!(await internetUp())) return;
   linkFails++;
   console.error(`${new Date().toISOString()} public link not answering (${linkFails})`);
-  if (linkFails === 3 && process.platform === 'win32' && /ts\.net/.test(env.APP_URL)) {
+  if (linkFails === 3 && /ts\.net/.test(env.APP_URL)) {
     const { execFile } = await import('node:child_process');
-    const ts = ['C:\\Program Files\\Tailscale\\tailscale.exe', 'tailscale'];
+    const ts = process.platform === 'win32' ? ['C:\\Program Files\\Tailscale\\tailscale.exe', 'tailscale'] : ['tailscale'];
     for (const exe of ts) {
       const ok = await new Promise((res) => execFile(exe, ['funnel', '--bg', String(PORT)], { timeout: 30000, windowsHide: true }, (err) => res(!err)));
       if (ok) { console.log(`${new Date().toISOString()} restarted the Tailscale funnel`); await core.logEvent({ level: 'info', message: 'The public link stopped answering; Postroom restarted the Tailscale funnel' }); break; }
