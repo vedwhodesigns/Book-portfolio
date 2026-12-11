@@ -216,7 +216,7 @@ export function useAsync(fn, deps = []) {
     if (cached !== undefined) set({ loading: false, data: cached, error: null, stale: true });
     run({ quiet: cached !== undefined });
   }, [run]);
-  return { ...state, reload: () => run() };
+  return { ...state, reload: (o) => run(o && o.quiet === true ? { quiet: true } : {}) };
 }
 
 export function CopyField({ value }) {

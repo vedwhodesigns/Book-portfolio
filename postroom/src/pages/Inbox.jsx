@@ -68,6 +68,11 @@ function SetupCard({ status, onDone }) {
 function Thread({ id, onChanged }) {
   const { toast, config } = useApp();
   const { data: t, loading, reload } = useAsync(() => api(`inbox/threads/${id}`), [id]);
+  // new messages show up in the open chat by themselves (every 5 s while the app is on screen)
+  useEffect(() => {
+    const tick = setInterval(() => { if (document.visibilityState === 'visible') reload({ quiet: true }); }, 5000);
+    return () => clearInterval(tick);
+  }, [id]);
   const [text, setText] = useState('');
   const [guidance, setGuidance] = useState('');
   const [busy, setBusy] = useState(null);
@@ -159,8 +164,10 @@ function Messages({ status }) {
   const [syncing, setSyncing] = useState(false);
   const threads = useAsync(() => api('inbox/threads', { query: { account_id: acct || null, q } }), [acct, q]);
   useEffect(() => {
-    const t = setInterval(threads.reload, 20000);
-    return () => clearInterval(t);
+    const t = setInterval(() => { if (document.visibilityState === 'visible') threads.reload({ quiet: true }); }, 8000);
+    const back = () => { if (document.visibilityState === 'visible') threads.reload({ quiet: true }); }; // coming back to the app
+    document.addEventListener('visibilitychange', back);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', back); };
   }, [acct, q]);
   const sync = async () => {
     setSyncing(true);
