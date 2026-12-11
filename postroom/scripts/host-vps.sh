@@ -27,7 +27,9 @@ if [ "$STAGE" = "install" ]; then
     curl -fsSL https://deb.nodesource.com/setup_22.x | bash - >/dev/null
     apt-get install -y -qq nodejs >/dev/null
   fi
-  curl -fsSL -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux && chmod +x /usr/local/bin/yt-dlp
+  ytdlp=yt-dlp_linux
+  [ "$(uname -m)" = aarch64 ] && ytdlp=yt-dlp_linux_aarch64 # Arm servers (Hetzner CAX)
+  curl -fsSL -o /usr/local/bin/yt-dlp "https://github.com/yt-dlp/yt-dlp/releases/latest/download/$ytdlp" && chmod +x /usr/local/bin/yt-dlp
   command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh >/dev/null
   # 2 GB of swap: npm and the video tools can need more memory than the server has for a moment
   if ! swapon --show | grep -q /swapfile; then
