@@ -21,7 +21,7 @@ $url = ((Get-Content $envFile) | Where-Object { $_ -match '^POSTROOM_PUBLIC_URL=
 $name = if ($url -match '^https://([^.]+)\.') { $Matches[1] } else { 'postroom' }
 Ok "Server $ip; public address stays https://$name.… (now $url)"
 
-$key = Join-Path $env:USERPROFILE '.ssh\id_ed25519'
+$key = Join-Path $env:USERPROFILE '.ssh\postroom_ed25519'
 $opts = @('-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=30')
 function Remote([string]$cmd, [switch]$Tty) {
   $a = $opts + @('-i', $key)
@@ -35,7 +35,8 @@ Step 'Logging in to the server (type the root password; Hetzner may ask you to c
 & ssh @opts -t "root@$ip" 'exit 0'
 if (-not (Test-Path $key)) {
   New-Item -ItemType Directory -Force -Path (Split-Path $key) | Out-Null
-  & ssh-keygen -t ed25519 -f $key -N '""' -q
+  # an empty passphrase: Windows PowerShell 5 needs '""', PowerShell 7.3+ passes '' as an empty argument
+  if ($PSVersionTable.PSVersion -ge [version]'7.3') { & ssh-keygen -t ed25519 -f $key -N '' -q } else { & ssh-keygen -t ed25519 -f $key -N '""' -q }
 }
 Step 'Adding this PC''s key to the server (type the root password once more)'
 Get-Content "$key.pub" | & ssh @opts "root@$ip" 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys'
@@ -47,13 +48,13 @@ Step 'Copying the settings'
 & scp @opts -i $key $envFile "root@${ip}:/root/postroom.env"
 if ($LASTEXITCODE -ne 0) { throw 'Copying the settings failed.' }
 $media = Join-Path $Dir '.data\media'
-if (Test-Path $media) {
+if ((Test-Path $media) -and @(Get-ChildItem $media -File).Count) {
   # everything small (pictures, thumbnails) + any file from the last 10 days (upcoming posts); old big videos stay here
   $files = Get-ChildItem $media -File | Where-Object { $_.Length -lt 20MB -or $_.LastWriteTime -gt (Get-Date).AddDays(-10) }
   $mb = [math]::Round((($files | Measure-Object Length -Sum).Sum) / 1MB)
   Step "Copying $($files.Count) media files ($mb MB; on home internet this can take a while)"
   $list = Join-Path $env:TEMP 'postroom-media-list.txt'
-  [IO.File]::WriteAllLines($list, [string[]]($files | ForEach-Object Name))
+  [IO.File]::WriteAllText($list, ((@($files | ForEach-Object Name)) -join "`n") + "`n")  # Unix line ends: tar reads them as names
   $line = "tar -cf - -C `"$media`" -T `"$list`" | ssh -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -i `"$key`" root@$ip `"mkdir -p /root/postroom-media && tar -xf - -C /root/postroom-media`""
   cmd /c $line
   if ($LASTEXITCODE -ne 0) { throw 'Copying the media failed. Run this again (files already copied are kept).' }
@@ -89,9 +90,9 @@ $ts = (Get-Command tailscale -ErrorAction SilentlyContinue).Source
 if (-not $ts) { $ts = @("$env:ProgramFiles\Tailscale\tailscale.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1 }
 if ($ts) {
   # free the name for the server: this PC becomes "<name>-pc" on Tailscale
-  & $ts funnel reset 2>$null
-  & $ts set --hostname="$name-pc" 2>$null
-  if ($LASTEXITCODE -ne 0) { Warn "Couldn't rename this PC on Tailscale; the server step will show how to do it in the browser." }
+  $renamed = $false
+  try { & $ts funnel reset | Out-Null; & $ts set --hostname="$name-pc" | Out-Null; $renamed = ($LASTEXITCODE -eq 0) } catch { }
+  if (-not $renamed) { Warn "Couldn't rename this PC on Tailscale; the server step will show how to do it in the browser." }
 }
 Ok 'Postroom is off on this PC'
 
@@ -100,7 +101,7 @@ try {
   Remote "bash /root/host-vps.sh start $name" -Tty
 } catch {
   Warn 'The server did not come up. Switching this PC back on so nothing is missed.'
-  if ($ts) { & $ts set --hostname="$name" 2>$null; & $ts funnel --bg 3000 2>$null }
+  if ($ts) { try { & $ts set --hostname="$name" | Out-Null; & $ts funnel --bg 3000 | Out-Null } catch { } }
   foreach ($t in 'Postroom server', 'Postroom updater') { Enable-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue | Out-Null }
   Start-ScheduledTask -TaskName 'Postroom server' -ErrorAction SilentlyContinue
   throw
