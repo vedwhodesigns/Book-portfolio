@@ -78,7 +78,9 @@ export function db() {
   if (!_sql) {
     const common = {
       prepare: false, // required for Supabase's transaction pooler
-      max: 3,
+      // a serverless copy (Vercel / the cloud backup) runs many at once, so each keeps few connections; a self-hosted
+      // server is the only copy and shares them between the scheduler, background jobs and every page you open
+      max: process.env.POSTROOM_HOST === 'pc' ? 12 : 3,
       idle_timeout: 20,
       connect_timeout: 15,
       max_lifetime: 60 * 10, // long-running hosts (a PC): never keep a connection that a home router may have dropped
