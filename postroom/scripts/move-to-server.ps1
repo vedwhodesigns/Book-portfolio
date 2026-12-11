@@ -31,16 +31,24 @@ function Remote([string]$cmd, [switch]$Tty) {
 }
 
 # ---- 1. log in once and set up a key, so the rest needs no password ----
-Step 'Logging in to the server (type the root password; Hetzner may ask you to choose a new one)'
-& ssh @opts -t "root@$ip" 'exit 0'
-if (-not (Test-Path $key)) {
-  New-Item -ItemType Directory -Force -Path (Split-Path $key) | Out-Null
-  # an empty passphrase: Windows PowerShell 5 needs '""', PowerShell 7.3+ passes '' as an empty argument
-  if ($PSVersionTable.PSVersion -ge [version]'7.3') { & ssh-keygen -t ed25519 -f $key -N '' -q } else { & ssh-keygen -t ed25519 -f $key -N '""' -q }
+$keyWorks = $false
+if (Test-Path $key) {
+  $__eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'   # a refused key only prints a warning here
+  & ssh @opts -i $key -o BatchMode=yes "root@$ip" 'exit 0' 2>&1 | Out-Null
+  $keyWorks = ($LASTEXITCODE -eq 0); $ErrorActionPreference = $__eap
 }
-Step 'Adding this PC''s key to the server (type the root password once more)'
-Get-Content "$key.pub" | & ssh @opts "root@$ip" 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys'
-Remote 'echo key works' | Out-Null
+if (-not $keyWorks) {
+  Step 'Logging in to the server (type the root password; Hetzner may ask you to choose a new one)'
+  & ssh @opts -t "root@$ip" 'exit 0'
+  if (-not (Test-Path $key)) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $key) | Out-Null
+    # an empty passphrase: Windows PowerShell 5 needs '""', PowerShell 7.3+ passes '' as an empty argument
+    if ($PSVersionTable.PSVersion -ge [version]'7.3') { & ssh-keygen -t ed25519 -f $key -N '' -q } else { & ssh-keygen -t ed25519 -f $key -N '""' -q }
+  }
+  Step 'Adding this PC''s key to the server (type the root password once more)'
+  Get-Content "$key.pub" | & ssh @opts "root@$ip" 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys'
+  Remote 'echo key works' | Out-Null
+}
 Ok 'Connected with a key'
 
 # ---- 2. settings + media ----
@@ -50,15 +58,22 @@ if ($LASTEXITCODE -ne 0) { throw 'Copying the settings failed.' }
 $media = Join-Path $Dir '.data\media'
 if ((Test-Path $media) -and @(Get-ChildItem $media -File).Count) {
   # everything small (pictures, thumbnails) + any file from the last 10 days (upcoming posts); old big videos stay here
-  $files = Get-ChildItem $media -File | Where-Object { $_.Length -lt 20MB -or $_.LastWriteTime -gt (Get-Date).AddDays(-10) }
-  $mb = [math]::Round((($files | Measure-Object Length -Sum).Sum) / 1MB)
-  Step "Copying $($files.Count) media files ($mb MB; on home internet this can take a while)"
-  $list = Join-Path $env:TEMP 'postroom-media-list.txt'
-  [IO.File]::WriteAllText($list, ((@($files | ForEach-Object Name)) -join "`n") + "`n")  # Unix line ends: tar reads them as names
-  $line = "tar -cf - -C `"$media`" -T `"$list`" | ssh -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -i `"$key`" root@$ip `"mkdir -p /root/postroom-media && tar -xf - -C /root/postroom-media`""
-  cmd /c $line
-  if ($LASTEXITCODE -ne 0) { throw 'Copying the media failed. Run this again (files already copied are kept).' }
-  Remove-Item $list -ErrorAction SilentlyContinue
+  $files = @(Get-ChildItem $media -File | Where-Object { $_.Length -lt 20MB -or $_.LastWriteTime -gt (Get-Date).AddDays(-10) })
+  # skip what the server already has (a second run after an interruption)
+  $have = @{}
+  foreach ($n in @(& ssh @opts -i $key "root@$ip" 'ls -1 /root/postroom-media /opt/postroom/shared/.data/media 2>/dev/null')) { if ($n) { $have[$n.Trim()] = $true } }
+  $files = @($files | Where-Object { -not $have.ContainsKey($_.Name) })
+  if ($files.Count) {
+    $mb = [math]::Round((($files | Measure-Object Length -Sum).Sum) / 1MB)
+    Step "Copying $($files.Count) media files ($mb MB; on home internet this can take a while)"
+    # the list lives in the Postroom folder: %TEMP% can be a short 8.3 path PowerShell can't handle
+    $list = Join-Path $Dir 'media-list.txt'
+    [IO.File]::WriteAllText($list, ((@($files | ForEach-Object Name)) -join "`n") + "`n")  # Unix line ends: tar reads them as names
+    $line = "tar -cf - -C `"$media`" -T `"$list`" | ssh -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -i `"$key`" root@$ip `"mkdir -p /root/postroom-media && tar -xf - -C /root/postroom-media`""
+    cmd /c $line
+    if ($LASTEXITCODE -ne 0) { throw 'Copying the media failed. Run this again (files already copied are kept).' }
+    try { [IO.File]::Delete($list) } catch { }
+  }
   Ok 'Media copied'
 }
 
