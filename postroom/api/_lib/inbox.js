@@ -488,36 +488,66 @@ async function pollDMs(account, token, since, automate) {
   return { fresh, autos };
 }
 
+/**
+ * Save many comments in one database call (one call per account instead of one per comment: the server is far from
+ * the database, so a call each made a refresh take minutes). Returns the ids that were new.
+ */
+const COMMENT_COLS = ['account_id', 'platform', 'comment_id', 'media_external_id', 'from_id', 'username', 'text', 'created_at', 'is_reply'];
+export async function insertComments(rows) {
+  const seen = new Set();
+  const uniq = rows.filter((r) => r.comment_id && !seen.has(r.comment_id) && seen.add(r.comment_id));
+  const fresh = new Set();
+  for (let i = 0; i < uniq.length; i += 400) {
+    const chunk = uniq.slice(i, i + 400).map((r) => ({ media_external_id: null, from_id: null, username: null, text: null, is_reply: false, ...r }));
+    const ins = await db()`insert into postroom.ig_comments ${db()(chunk, ...COMMENT_COLS)} on conflict (comment_id) do nothing returning comment_id`;
+    for (const r of ins) fresh.add(String(r.comment_id));
+  }
+  return fresh;
+}
+
 async function pollComments(account, token, since, automate) {
   const media = await igGet(`${account.external_id}/media`, token, {
-    limit: 8, fields: 'id,timestamp,comments.limit(30){id,text,timestamp,username,from,parent_id}',
+    // 25 latest posts: with several news posts a day, 8 let a 2-day-old reel's new comments slip past
+    limit: 25, fields: 'id,timestamp,comments.limit(50){id,text,timestamp,username,from,parent_id}',
   }, account);
-  let fresh = 0;
+  const rows = [];
   for (const md of media.data || []) {
     for (const c of md.comments?.data || []) {
-      const at = metaDate(c.timestamp);
+      const fromId = c.from?.id ? String(c.from.id) : null;
+      if (fromId && fromId === String(account.external_id)) continue; // our own replies
+      rows.push({
+        account_id: account.id, platform: 'instagram', comment_id: String(c.id), media_external_id: String(md.id), from_id: fromId,
+        username: c.from?.username || c.username || null, text: c.text || null, created_at: metaDate(c.timestamp), is_reply: !!c.parent_id,
+      });
+    }
+  }
+  const inserted = await insertComments(rows);
+  const recent = rows.filter((r) => inserted.has(r.comment_id) && r.created_at >= since);
+  // comment-to-DM rules only for brand-new top-level comments (never history, never replies inside a thread)
+  if (automate && recent.some((r) => !r.is_reply)) {
+    const rules = await rulesFor(account.id, 'comment_keyword');
+    for (const r of recent) {
+      if (r.is_reply) continue;
+      const rule = rules.find((x) => (!x.media_external_id || x.media_external_id === r.media_external_id) && ruleMatches(x, r.text));
+      if (!rule) continue;
       try {
-        await onComment(account, {
-          id: c.id, text: c.text, timestamp: c.timestamp, parent_id: c.parent_id,
-          from: { id: c.from?.id, username: c.from?.username || c.username }, media: { id: md.id },
-        }, { automate: automate && at >= since });
-        if (at >= since) fresh++;
+        await fireCommentRule(account, rule, { commentId: r.comment_id, from: { id: r.from_id, username: r.username } });
       } catch (e) {
         if (!isNetBlip(e)) await logEvent({ accountId: account.id, level: 'warn', message: `Comment check: ${e.message}` });
       }
     }
   }
-  return { fresh };
+  return { fresh: recent.length };
 }
 
 /** One polling pass over every active Instagram account. Called by the cron tick. */
 export async function pollInbox({ dms = true, comments = true, onlyWithCommentRules = false, deadline = Date.now() + 40000 } = {}) {
   const accounts = await db()`select * from postroom.accounts a where platform = 'instagram' and status = 'active'
     ${onlyWithCommentRules ? db()`and exists (select 1 from postroom.auto_rules r where r.account_id = a.id and r.enabled and r.kind = 'comment_keyword')` : db()``}`;
-  const out = [];
-  for (const account of accounts) {
-    if (Date.now() > deadline) break;
+  // every account at once: one after another was the slowest part of a refresh
+  return Promise.all(accounts.map(async (account) => {
     const row = { account: account.username };
+    if (Date.now() > deadline) return { ...row, skipped: true };
     try {
       const { since, first } = await pollBaseline(account);
       const token = await accessToken(account);
@@ -528,9 +558,8 @@ export async function pollInbox({ dms = true, comments = true, onlyWithCommentRu
       row.error = e.message;
       await db()`update postroom.accounts set meta = meta || ${db().json({ inbox_poll_at: new Date().toISOString(), inbox_poll_error: e.message.slice(0, 300) })} where id = ${account.id}`;
     }
-    out.push(row);
-  }
-  return out;
+    return row;
+  }));
 }
 
 // ---------- reads ----------

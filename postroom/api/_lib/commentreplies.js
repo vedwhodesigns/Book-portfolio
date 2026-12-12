@@ -6,6 +6,7 @@ import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import { db, env, HttpError, fetchT, readJson, logEvent, isNetBlip } from './core.js';
 import { accessToken } from './accounts.js';
 import { igPost, igGet } from './platforms/instagram.js';
+import { insertComments } from './inbox.js';
 import { fbGet, fbPost } from './platforms/facebook.js';
 import { brandSummary } from './brand.js';
 import { notify } from './notify.js';
@@ -20,29 +21,26 @@ const enabled = (a) => a?.brand?.defaults?.comment_replies === 'review';
 export async function pollYoutubeComments() {
   const accounts = await db()`select * from postroom.accounts where platform = 'youtube' and status = 'active' and brand->'defaults'->>'comment_replies' = 'review'`;
   const out = {};
-  for (const a of accounts) {
+  await Promise.all(accounts.map(async (a) => {
     try {
       const token = await accessToken(a);
       const res = await fetchT(`${YT}/commentThreads?part=snippet&allThreadsRelatedToChannelId=${encodeURIComponent(a.external_id)}&maxResults=50&order=time&textFormat=plainText`, { headers: { authorization: `Bearer ${token}` } });
       const j = await readJson(res);
       if (!res.ok) throw new Error(j.error?.message || `HTTP ${res.status}`);
-      let fresh = 0;
+      const rows = [];
       for (const it of j.items || []) {
         const top = it.snippet?.topLevelComment;
         const s = top?.snippet || {};
         if (!top?.id || s.authorChannelId?.value === a.external_id) continue; // our own comments
-        const r = await db()`insert into postroom.ig_comments (account_id, platform, comment_id, media_external_id, from_id, username, text, created_at)
-          values (${a.id}, 'youtube', ${top.id}, ${it.snippet.videoId || null}, ${s.authorChannelId?.value || null}, ${s.authorDisplayName || null},
-            ${s.textOriginal || s.textDisplay || ''}, ${s.publishedAt ? new Date(s.publishedAt) : new Date()})
-          on conflict (comment_id) do nothing returning id`;
-        fresh += r.length;
+        rows.push({ account_id: a.id, platform: 'youtube', comment_id: top.id, media_external_id: it.snippet.videoId || null, from_id: s.authorChannelId?.value || null,
+          username: s.authorDisplayName || null, text: s.textOriginal || s.textDisplay || '', created_at: s.publishedAt ? new Date(s.publishedAt) : new Date() });
       }
-      out[a.username] = fresh;
+      out[a.username] = (await insertComments(rows)).size;
     } catch (e) {
       out[a.username] = `error: ${e.message}`;
       if (!isNetBlip(e)) await logEvent({ accountId: a.id, level: 'warn', message: `YouTube comments: ${e.message}` });
     }
-  }
+  }));
   return out;
 }
 
@@ -78,23 +76,20 @@ export async function pollFacebookComments() {
       const token = await accessToken(a);
       const posts = await db()`select external_id from postroom.posts where account_id = ${a.id} and status = 'published' and archived_at is null
         and external_id is not null and published_at > now() - interval '30 days' order by published_at desc limit 25`;
-      let fresh = 0;
-      // 5 posts at a time: one after another made a manual refresh slow
+      // 8 posts at a time: one after another made a manual refresh slow
       const lists = [];
-      for (let i = 0; i < posts.length; i += 5) {
-        lists.push(...await Promise.all(posts.slice(i, i + 5).map(async (p) => ({ p, r: await fbComments(p.external_id, token) }))));
+      for (let i = 0; i < posts.length; i += 8) {
+        lists.push(...await Promise.all(posts.slice(i, i + 8).map(async (p) => ({ p, r: await fbComments(p.external_id, token) }))));
       }
+      const rows = [];
       for (const { p, r } of lists) {
         for (const c of r.data || []) {
           if (!c.id || c.from?.id === a.external_id || !String(c.message || '').trim()) continue; // the Page's own comments, stickers-only
-          const ins = await db()`insert into postroom.ig_comments (account_id, platform, comment_id, media_external_id, from_id, username, text, created_at)
-            values (${a.id}, 'facebook', ${c.id}, ${p.external_id}, ${c.from?.id || null}, ${c.from?.name || null}, ${c.message},
-              ${c.created_time ? new Date(String(c.created_time).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')) : new Date()})
-            on conflict (comment_id) do nothing returning id`;
-          fresh += ins.length;
+          rows.push({ account_id: a.id, platform: 'facebook', comment_id: c.id, media_external_id: p.external_id, from_id: c.from?.id || null, username: c.from?.name || null,
+            text: c.message, created_at: c.created_time ? new Date(String(c.created_time).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')) : new Date() });
         }
       }
-      out[a.username] = fresh;
+      out[a.username] = (await insertComments(rows)).size;
     } catch (e) {
       out[a.username] = `error: ${e.message}`;
       if (!isNetBlip(e)) await logEvent({ accountId: a.id, level: 'warn', message: `Facebook comments: ${e.message}` });
