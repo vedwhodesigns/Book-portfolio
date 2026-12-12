@@ -414,6 +414,7 @@ export default async function handler(req, res) {
         const cr = await import('./_lib/commentreplies.js');
         if (seg[2] === 'counts' && m === 'GET') return send(res, 200, await cr.replyCounts());
         if (seg[2] === 'clear' && m === 'POST') return send(res, 200, await cr.clearComments(await body(req)));
+        if (seg[2] === 'draft-all' && m === 'POST') return send(res, 200, await cr.draftAllWaiting(await body(req)));
         if (seg[2] === 'check' && m === 'POST') {
           // fetch new comments from all three at once and answer straight away; checking for your own replies and
           // drafting suggestions carry on in the background (the list refreshes itself when they're ready)
@@ -424,8 +425,10 @@ export default async function handler(req, res) {
           ]);
           const count = (o) => Object.values(o || {}).reduce((n, v) => n + (typeof v === 'number' ? v : 0), 0);
           const igNew = Array.isArray(ig) ? ig.reduce((n, r) => n + (r.comments?.fresh || 0), 0) : 0;
-          cr.refreshInBackground();
-          return send(res, 200, { new: igNew + count(yt) + count(fb), youtube: yt, facebook: fb, background: true });
+          // every refresh: comments already answered in Instagram / Facebook / YouTube themselves are marked replied
+          // (all of them, not only those unchecked for 30 min). Claude writes nothing here: only "Reply to all" does.
+          const swept = await cr.sweepRepliedElsewhere({ limit: 300, force: true, deadline: Date.now() + 25000 }).catch((e) => ({ error: e.message }));
+          return send(res, 200, { new: igNew + count(yt) + count(fb), replied_elsewhere: swept.marked || 0, youtube: yt, facebook: fb });
         }
         if (seg[3] === 'reply' && m === 'POST') return send(res, 200, await cr.sendCommentReply(seg[2], (await body(req)).text));
         if (seg[3] === 'skip' && m === 'POST') return send(res, 200, await cr.skipComment(seg[2]));

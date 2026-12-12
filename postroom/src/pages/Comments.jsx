@@ -93,17 +93,27 @@ export function CommentsList({ compact = false }) {
   const list = (data || []).filter((c) => !gone.has(c.id));
   const brands = [...new Set((data || []).map((c) => c.brand).filter(Boolean))];
   const drafts = list.filter((c) => c.reply_status === 'draft' && c.reply_draft);
+  const unwritten = list.filter((c) => c.reply_status == null);
   const done = (id) => { setGone((g) => new Set(g).add(id)); refresh?.(); };
 
   const check = async ({ quiet = false } = {}) => {
     setChecking(true);
     try {
       const r = await api('inbox/comments/check', { method: 'POST' });
-      if (!quiet || r.new) toast(r.new ? `${r.new} new comment${r.new === 1 ? '' : 's'}; suggestions on the way` : 'No new comments');
+      const bits = [r.new ? `${r.new} new comment${r.new === 1 ? '' : 's'}` : '', r.replied_elsewhere ? `${r.replied_elsewhere} already replied in the app` : ''].filter(Boolean);
+      if (!quiet || bits.length) toast(bits.length ? bits.join(' · ') : 'No new comments');
       await reload();
-      // suggestions and the replied-in-the-app check finish in the background: refresh the list again when they're in
-      if (r.background) { setTimeout(() => reload(), 25000); setTimeout(() => reload(), 70000); }
     } catch (e) { toast(e.message, 'bad'); } finally { setChecking(false); }
+  };
+  // "Reply to all": Claude writes a reply for every waiting comment; nothing posts until Send
+  const [writing, setWriting] = useState(false);
+  const replyAll = async () => {
+    setWriting(true);
+    try {
+      const r = await api('inbox/comments/draft-all', { method: 'POST', body: { brand: brand || null, platform: pf || null, account_id: acct || null } });
+      toast(r.drafted ? `${r.drafted} repl${r.drafted === 1 ? 'y' : 'ies'} written. Check them, then Send all` : 'Nothing left to write');
+      await reload();
+    } catch (e) { toast(e.message, 'bad'); } finally { setWriting(false); }
   };
   useEffect(() => { check({ quiet: true }); }, []); // opening Comments fetches new ones; nothing runs in the background
   const toggle = (id) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -169,18 +179,21 @@ export function CommentsList({ compact = false }) {
           <button class="btn sm danger" disabled={!picked.size || bulk} onClick={() => clear([...picked])}>{bulk ? <Spinner /> : <Icon name="trash" size={14} />} Clear{picked.size ? ` ${picked.size}` : ''}</button>
         </div>
       )}
-      {view === 'review' && drafts.length > 1 && !selecting && (
-        <button class="btn block cm-all" disabled={bulk} onClick={sendAll}>{bulk ? <Spinner /> : <Icon name="send" size={15} />} Send all {drafts.length} suggested replies</button>
+      {view === 'review' && unwritten.length > 0 && !selecting && (
+        <button class="btn block cm-all" disabled={writing || bulk} onClick={replyAll}>{writing ? <Spinner /> : <Icon name="sparkle" size={15} />} {writing ? 'Writing replies…' : `Reply to all ${unwritten.length}`}</button>
+      )}
+      {view === 'review' && drafts.length > 0 && !selecting && (
+        <button class="btn block primary cm-all" disabled={bulk || writing} onClick={sendAll}>{bulk ? <Spinner /> : <Icon name="send" size={15} />} Send all {drafts.length} {drafts.length === 1 ? 'reply' : 'replies'}</button>
       )}
       {loading && !data ? <div class="empty"><Spinner /></div> : !list.length ? (
-        <div class="card"><Empty icon="inbox" title={view === 'review' ? "You're all caught up" : 'Nothing here yet'}>{view === 'review' ? 'New comments land here within a few minutes, with a short suggested reply.' : 'Comments on your posts show up here.'}</Empty></div>
+        <div class="card"><Empty icon="inbox" title={view === 'review' ? "You're all caught up" : 'Nothing here yet'}>{view === 'review' ? 'Tap refresh to fetch new comments. Replies you already made in the apps are picked up too.' : 'Comments on your posts show up here.'}</Empty></div>
       ) : (
         <div class="cm-list">{list.map((c, i) => {
           const can = c.reply_status !== 'sent' && c.reply_status !== 'skipped';
           return <Card key={c.id} c={c} onDone={done} focus={!compact && i === 0 && false} selecting={selecting && can} selected={picked.has(c.id)} onToggle={toggle} />;
         })}</div>
       )}
-      {!compact && <p class="tiny faint" style={{ textAlign: 'center', margin: '14px 0 0' }}>Replies are suggested in each brand's voice. Nothing posts until you tap Send.</p>}
+      {!compact && <p class="tiny faint" style={{ textAlign: 'center', margin: '14px 0 0' }}>Reply to all writes replies in each brand's voice. Nothing posts until you tap Send.</p>}
     </div>
   );
 }

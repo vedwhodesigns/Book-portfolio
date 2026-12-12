@@ -268,6 +268,23 @@ async function draftBatch(brand, list, ask) {
 /** Housekeeping: draft replies for new comments on brands with replies switched on, then one phone alert. */
 let busy = null;
 /** Check for your own replies, then draft suggestions, in the background; a second call while one runs joins it. */
+/**
+ * "Reply to all": Claude writes a suggested reply for every comment still waiting without one (last 14 days, the
+ * chosen brand / platform / account only). Nothing is posted: the owner reviews them and taps Send all.
+ */
+export async function draftAllWaiting({ brand = null, platform = null, account_id = null, ask = askClaude, deadline = Date.now() + 100000 } = {}) {
+  if (!env('ANTHROPIC_API_KEY') && ask === askClaude) throw new HttpError(400, 'Add a Claude API key in Settings to have replies written.');
+  const sql = db();
+  const rows = await pending(sql`and c.reply_status is null and not c.is_reply and c.rule_id is null
+    and c.created_at > now() - interval '14 days' and a.brand->'defaults'->>'comment_replies' = 'review'
+    ${brand ? sql`and a.brand->>'name' = ${brand}` : sql``}
+    ${platform ? sql`and coalesce(c.platform, 'instagram') = ${platform}` : sql``}
+    ${account_id ? sql`and c.account_id = ${account_id}` : sql``}
+    order by c.created_at desc limit 80`);
+  if (!rows.length) return { drafted: 0, waiting: 0 };
+  return { drafted: await draftFor(rows, ask, { deadline }), waiting: rows.length };
+}
+
 export function refreshInBackground() {
   if (!busy) {
     busy = (async () => {
