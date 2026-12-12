@@ -101,6 +101,7 @@ export async function pollFacebookComments() {
 // ---------- replies made outside Postroom ----------
 const metaTime = (t) => (t ? new Date(String(t).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')) : new Date());
 /** The account's own reply under a comment, if it already answered it in Instagram / YouTube / Facebook itself. */
+let debugSink = null;
 async function ownerReply(c, account, token) {
   if (c.platform === 'youtube') {
     const res = await fetchT(`${YT}/comments?part=snippet&parentId=${encodeURIComponent(c.comment_id)}&maxResults=50&textFormat=plainText`, { headers: { authorization: `Bearer ${token}` } });
@@ -110,8 +111,11 @@ async function ownerReply(c, account, token) {
     return mine ? { text: mine.snippet.textOriginal || mine.snippet.textDisplay || '', at: new Date(mine.snippet.publishedAt || Date.now()), id: mine.id } : null;
   }
   if (c.platform === 'facebook') {
-    const r = await fbGet(`${c.comment_id}/comments`, token, { fields: 'id,message,created_time,from{id}', limit: 50 });
-    const mine = (r.data || []).find((x) => x.from?.id === account.external_id);
+    const r = await fbGet(`${c.comment_id}/comments`, token, { fields: 'id,message,created_time,from{id},can_hide', limit: 50 });
+    // Facebook often leaves out who wrote a comment. The Page can hide anyone's reply on its own post except its own,
+    // so a reply with no author that the Page can't hide is the Page's.
+    const mine = (r.data || []).find((x) => (x.from?.id ? String(x.from.id) === String(account.external_id) : x.can_hide === false));
+    if (debugSink && debugSink.length < 6) debugSink.push({ comment: c.comment_id, replies: (r.data || []).map((x) => ({ from: x.from?.id || null, can_hide: x.can_hide ?? null })) });
     return mine ? { text: mine.message || '', at: metaTime(mine.created_time), id: mine.id } : null;
   }
   const r = await igGet(`${c.comment_id}/replies`, token, { fields: 'id,text,timestamp,username,from' }, account);
@@ -130,32 +134,45 @@ async function markRepliedElsewhere(c, found) {
  * Comments still waiting in the queue that were already answered straight from Instagram, YouTube or Facebook: mark
  * them replied (with your reply), so Postroom never offers or posts a second answer. Runs every few minutes.
  */
-export async function sweepRepliedElsewhere({ limit = 80, deadline = Date.now() + 90000 } = {}) {
+export async function sweepRepliedElsewhere({ limit = 80, deadline = Date.now() + 90000, force = false, debug = false } = {}) {
   // every waiting comment gets its turn: the ones never checked first, then the longest ago; each at most every 30 min
-  // (YouTube counts every check against a daily limit)
+  // (YouTube counts every check against a daily limit) unless forced
   const rows = await db()`select c.* from postroom.ig_comments c join postroom.accounts a on a.id = c.account_id
     where a.status = 'active' and not c.is_reply and (c.reply_status is null or c.reply_status in ('draft', 'needs_you'))
       and c.created_at > now() - interval '14 days'
-      and (c.reply_checked_at is null or c.reply_checked_at < now() - interval '30 minutes')
+      ${force ? db()`` : db()`and (c.reply_checked_at is null or c.reply_checked_at < now() - interval '30 minutes')`}
     order by c.reply_checked_at nulls first, c.created_at desc limit ${limit}`;
   const accounts = new Map();
-  let marked = 0;
-  for (const c of rows) {
+  const out = { checked: 0, marked: 0, errors: 0, by_platform: {} };
+  debugSink = debug ? [] : null;
+  const errors = [];
+  const one = async (c) => {
+    if (Date.now() > deadline) return;
     try {
       if (!accounts.has(c.account_id)) {
-        const [a] = await db()`select * from postroom.accounts where id = ${c.account_id}`;
-        accounts.set(c.account_id, { a, token: await accessToken(a) });
+        accounts.set(c.account_id, (async () => {
+          const [a] = await db()`select * from postroom.accounts where id = ${c.account_id}`;
+          return { a, token: await accessToken(a) };
+        })());
       }
-      if (Date.now() > deadline) break;
-      const { a, token } = accounts.get(c.account_id);
+      const { a, token } = await accounts.get(c.account_id);
       const found = await ownerReply(c, a, token);
+      out.checked++;
+      const bp = (out.by_platform[c.platform] ||= { checked: 0, marked: 0 });
+      bp.checked++;
       await db()`update postroom.ig_comments set reply_checked_at = now() where id = ${c.id}`;
-      if (found && (await markRepliedElsewhere(c, found))) marked++;
+      if (found && (await markRepliedElsewhere(c, found))) { out.marked++; bp.marked++; }
     } catch (e) {
+      out.errors++;
+      if (errors.length < 5) errors.push(`${c.platform}: ${e.message.slice(0, 160)}`);
       if (!isNetBlip(e) && !/permission|\(#10\)|\(#200\)/i.test(e.message)) console.error(`reply check ${c.platform}: ${e.message}`);
     }
-  }
-  return { checked: rows.length, marked };
+  };
+  // 6 at a time: one after another took minutes with the database far away
+  for (let i = 0; i < rows.length; i += 6) await Promise.all(rows.slice(i, i + 6).map(one));
+  if (debug) Object.assign(out, { waiting: rows.length, error_samples: errors, facebook_samples: debugSink });
+  debugSink = null;
+  return out;
 }
 
 const SCHEMA = {

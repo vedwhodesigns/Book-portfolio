@@ -172,6 +172,7 @@ export const TOOLS = [
   { name: 'inbox_thread', description: 'Read one DM conversation (messages oldest → newest).', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
   { name: 'draft_dm_reply', description: 'Save a suggested reply on a DM conversation. It is NOT sent: the user reviews and sends it from Postroom → Inbox. Keep it brief, in their language, and never invent prices, dates or links.', inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Conversation id from inbox_threads' }, text: { type: 'string' } }, required: ['id', 'text'] } },
   { name: 'comment_replies', description: 'Comments on our Instagram and YouTube posts with Claude\'s suggested public replies waiting for review (status draft or needs_you, with a note why). Replies are only posted when the owner approves them in Postroom → Inbox → Comments.', inputSchema: { type: 'object', properties: { all: { type: 'boolean', description: 'Include already handled comments too' } } } },
+  { name: 'sync_replied_comments', description: 'Check every waiting comment (last 14 days) on Instagram, Facebook and YouTube for a reply the owner already made in the apps themselves, and mark those replied so Postroom never answers twice. Returns counts per platform.', inputSchema: { type: 'object', properties: { debug: { type: 'boolean', description: 'Include a few raw samples of what the platforms returned' } } } },
   { name: 'edit_comment_reply', description: 'Improve the suggested reply for one comment (it is NOT posted; the owner approves it in Inbox → Comments). Keep it short, in the brand voice, facts only from the post.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] } },
   { name: 'list_automations', description: 'List DM automations: welcome message, keyword auto-replies, and comment-to-DM rules, with hit counts.', inputSchema: { type: 'object', properties: {} } },
   {
@@ -250,6 +251,7 @@ async function callTool(name, a = {}) {
       return vl.analyzeChannel(a.project_id, { brand: a.brand || null });
     }
     case 'comment_replies': return inbox.listComments({ review: !a.all, limit: 60 });
+    case 'sync_replied_comments': return (await import('./commentreplies.js')).sweepRepliedElsewhere({ limit: 300, force: true, debug: !!a.debug, deadline: Date.now() + 100000 });
     case 'edit_comment_reply': {
       const [row] = await db()`update postroom.ig_comments set reply_draft = ${String(a.text || '').trim().slice(0, 1000)}, reply_status = 'draft'
         where id = ${a.id} and reply_status is distinct from 'sent' returning id, reply_draft`;
