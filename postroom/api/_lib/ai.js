@@ -109,3 +109,32 @@ export async function draftDMReply({ thread, accountName, guidance = '' }) {
   if (!text) throw new HttpError(502, 'Claude returned an empty draft. Try again.');
   return text.slice(0, 1000);
 }
+
+/**
+ * A short X version of a post's caption: under 270 characters, the hook first, at most 2 hashtags, no links, same
+ * language as the original. Without a Claude key the caption is just trimmed to fit.
+ */
+export async function xCaption({ caption = '', brand = {}, kind = 'reel' }) {
+  if (!aiEnabled() || !caption.trim()) return null;
+  const client = new Anthropic();
+  const res = await client.beta.messages.create({
+    model: MODEL(),
+    max_tokens: 1200,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    output_config: { effort: 'low' },
+    system: `You turn an Instagram caption into one X (Twitter) post for the brand "${brand.name || 'this account'}".
+Rules:
+- 270 characters at most (X counts emoji as 2). Shorter is fine: 120-240 reads best.
+- Line 1 is the hook: the most surprising number, contrast or question from the caption, written to make a scroller stop.
+- Then one or two short lines with the key fact(s), taken only from the caption. Never add facts, numbers or claims.
+- Same language and voice as the caption (Hinglish stays Hinglish).
+- 1 or 2 relevant hashtags at the end (lowercase), never more. No links, no "link in bio", no @mentions.
+- At most 2 emoji. ${brand.donts ? `Brand don'ts: ${String(brand.donts).slice(0, 400)}` : ''}
+- It is a ${kind === 'reel' ? 'video' : 'single image'} post. Output only the post text.`,
+    messages: [{ role: 'user', content: `Instagram caption:\n${caption.slice(0, 4000)}` }],
+  });
+  if (res.stop_reason === 'refusal') return null;
+  const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+  return text || null;
+}

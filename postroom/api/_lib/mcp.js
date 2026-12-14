@@ -18,7 +18,7 @@ const target = {
   type: 'object',
   properties: {
     account: { type: 'string', description: 'Account id, @username, or platform:username (e.g. youtube:mychannel).' },
-    kind: { type: 'string', enum: ['image', 'carousel', 'reel', 'story', 'short', 'video'], description: 'Optional. Defaults: Instagram reel/image/carousel, YouTube short (≤3 min vertical) or video, TikTok video.' },
+    kind: { type: 'string', enum: ['image', 'carousel', 'reel', 'story', 'short', 'video'], description: 'Optional. Defaults: Instagram reel/image/carousel, YouTube short (≤3 min vertical) or video, X image or video.' },
     caption: { type: 'string', description: 'Overrides the shared caption for this account.' },
     title: { type: 'string', description: 'YouTube title (≤100 chars). Defaults to the caption\'s first line.' },
     scheduled_at: { type: 'string', description: 'Overrides the shared time for this account (or "next_slot").' },
@@ -42,7 +42,7 @@ const postInput = {
 };
 
 export const TOOLS = [
-  { name: 'list_accounts', description: 'List connected Instagram, YouTube and TikTok accounts with status, counts, brand kit (tone, audience, sign-off, hashtag sets, dos/don\'ts, defaults) and posting slots. Always follow an account\'s brand kit when writing its captions.', inputSchema: { type: 'object', properties: { platform: { type: 'string', enum: ['instagram', 'youtube', 'tiktok'] } } } },
+  { name: 'list_accounts', description: 'List connected Instagram, YouTube, Facebook Page and X accounts with status, counts, brand kit (tone, audience, sign-off, hashtag sets, dos/don\'ts, defaults) and posting slots. Always follow an account\'s brand kit when writing its captions.', inputSchema: { type: 'object', properties: { platform: { type: 'string', enum: ['instagram', 'youtube', 'tiktok'] } } } },
   {
     name: 'update_brand_kit',
     description: 'Save an account\'s brand kit and/or posting slots, as the user describes them. brand fields are merged into the existing kit. slots replace the existing slots.',
@@ -172,6 +172,7 @@ export const TOOLS = [
   { name: 'inbox_thread', description: 'Read one DM conversation (messages oldest → newest).', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
   { name: 'draft_dm_reply', description: 'Save a suggested reply on a DM conversation. It is NOT sent: the user reviews and sends it from Postroom → Inbox. Keep it brief, in their language, and never invent prices, dates or links.', inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Conversation id from inbox_threads' }, text: { type: 'string' } }, required: ['id', 'text'] } },
   { name: 'comment_replies', description: 'Comments on our Instagram and YouTube posts with Claude\'s suggested public replies waiting for review (status draft or needs_you, with a note why). Replies are only posted when the owner approves them in Postroom → Inbox → Comments.', inputSchema: { type: 'object', properties: { all: { type: 'boolean', description: 'Include already handled comments too' } } } },
+  { name: 'copy_to_x', description: 'Make X (Twitter) copies of already-published Instagram reels or single-image posts (not carousels), with a short X caption. They wait for the owner\'s Approve in Postroom, like any post. Needs the brand\'s X account connected.', inputSchema: { type: 'object', properties: { post_ids: { type: 'array', items: { type: 'string' }, description: 'Instagram post ids (from list_posts)' }, minutes_apart: { type: 'number', description: 'Space the copies out (default 30)' } }, required: ['post_ids'] } },
   { name: 'sync_replied_comments', description: 'Check every waiting comment (last 14 days) on Instagram, Facebook and YouTube for a reply the owner already made in the apps themselves, and mark those replied so Postroom never answers twice. Returns counts per platform.', inputSchema: { type: 'object', properties: { debug: { type: 'boolean', description: 'Include a few raw samples of what the platforms returned' } } } },
   { name: 'edit_comment_reply', description: 'Improve the suggested reply for one comment (it is NOT posted; the owner approves it in Inbox → Comments). Keep it short, in the brand voice, facts only from the post.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] } },
   { name: 'list_automations', description: 'List DM automations: welcome message, keyword auto-replies, and comment-to-DM rules, with hit counts.', inputSchema: { type: 'object', properties: {} } },
@@ -251,6 +252,20 @@ async function callTool(name, a = {}) {
       return vl.analyzeChannel(a.project_id, { brand: a.brand || null });
     }
     case 'comment_replies': return inbox.listComments({ review: !a.all, limit: 60 });
+    case 'copy_to_x': {
+      const { copyToX } = await import('./xcopy.js');
+      const out = [];
+      let i = 0;
+      for (const id of a.post_ids || []) {
+        const [post] = await db()`select * from postroom.posts where id = ${id}`;
+        if (!post) { out.push({ id, error: 'not found' }); continue; }
+        const when = new Date(Date.now() + (5 + i * (Number(a.minutes_apart) || 30)) * 60000);
+        const xid = await copyToX(post, { approve: false, when }).catch((e) => ({ error: e.message }));
+        out.push({ id, x_post: xid || 'skipped (not a reel/single image, no X account for the brand, already copied, or no media)' });
+        if (typeof xid === 'string') i++;
+      }
+      return { copies: out, note: 'They wait for the owner to tap Approve in Postroom.' };
+    }
     case 'sync_replied_comments': return (await import('./commentreplies.js')).sweepRepliedElsewhere({ limit: 300, force: true, debug: !!a.debug, deadline: Date.now() + 100000 });
     case 'edit_comment_reply': {
       const [row] = await db()`update postroom.ig_comments set reply_draft = ${String(a.text || '').trim().slice(0, 1000)}, reply_status = 'draft'
@@ -360,7 +375,7 @@ async function handleOne(msg) {
       protocolVersion: params?.protocolVersion || PROTOCOL,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: 'postroom', version: '2.0.0' },
-      instructions: `Postroom schedules posts to the user's Instagram, YouTube and TikTok accounts. Times are in ${TZ()} unless an offset is given. Always call check_posts before create_plan, and never invent facts in captions. Nothing publishes without the user's final yes: scheduled posts wait for the user to tap Approve in Postroom, and any edit (time, caption, media) needs their OK again. You cannot approve posts. Use the research_* tools to study competitors and niches; when drafting posts inspired by research, make original content — borrow structure and hooks, never copy someone else's words or media.`,
+      instructions: `Postroom schedules posts to the user's Instagram, YouTube and X accounts (Facebook Pages are stats only; TikTok is switched off for now). X posts are one image or one video under 280 characters, never carousels. Times are in ${TZ()} unless an offset is given. Always call check_posts before create_plan, and never invent facts in captions. Nothing publishes without the user's final yes: scheduled posts wait for the user to tap Approve in Postroom, and any edit (time, caption, media) needs their OK again. You cannot approve posts. Use the research_* tools to study competitors and niches; when drafting posts inspired by research, make original content — borrow structure and hooks, never copy someone else's words or media.`,
     });
   }
   if (method === 'ping') return reply({});

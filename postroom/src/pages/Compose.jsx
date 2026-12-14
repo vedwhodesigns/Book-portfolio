@@ -4,7 +4,7 @@ import { useApp, Icon, PfMark, PF, KIND, Seg, Toggle, Spinner, Avatar, Empty } f
 
 const YT_CATEGORIES = { 1: 'Film & Animation', 2: 'Autos & Vehicles', 10: 'Music', 15: 'Pets & Animals', 17: 'Sports', 19: 'Travel & Events', 20: 'Gaming', 22: 'People & Blogs', 23: 'Comedy', 24: 'Entertainment', 25: 'News & Politics', 26: 'Howto & Style', 27: 'Education', 28: 'Science & Technology', 29: 'Nonprofits & Activism' };
 
-const LIMITS = { instagram: 2200, youtube: 5000, tiktok: 2200 };
+const LIMITS = { instagram: 2200, youtube: 5000, tiktok: 2200, facebook: 2200, x: 280 };
 const TT_PRIVACY = {
   PUBLIC_TO_EVERYONE: 'Everyone',
   MUTUAL_FOLLOW_FRIENDS: 'Friends',
@@ -289,7 +289,7 @@ export default function Compose({ params }) {
     return (
       <>
         <div class="page-head"><h1>New post</h1></div>
-        <div class="card"><Empty icon="users" title="No accounts connected yet" action={<button class="btn primary" onClick={() => go('accounts')}>Connect an account</button>}>Connect at least one Instagram, YouTube or TikTok account first.</Empty></div>
+        <div class="card"><Empty icon="users" title="No accounts connected yet" action={<button class="btn primary" onClick={() => go('accounts')}>Connect an account</button>}>Connect at least one Instagram, YouTube, Facebook or X account first.</Empty></div>
       </>
     );
   }

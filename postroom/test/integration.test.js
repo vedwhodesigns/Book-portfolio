@@ -333,17 +333,19 @@ test('router: auth, cron secret, config', { skip }, async () => {
   const cookie = ok.headers['set-cookie'].split(';')[0];
   const cfg = await call('GET', 'config', { headers: { cookie } });
   assert.equal(cfg.status, 200);
-  assert.equal(cfg.body.platforms.length, 4);
-  assert.ok(cfg.body.platforms.filter((p) => p.id !== 'facebook').every((p) => p.configured));
+  assert.deepEqual(cfg.body.platforms.map((p) => p.id), ['instagram', 'youtube', 'facebook', 'x'], 'TikTok is switched off for now');
+  assert.ok(cfg.body.platforms.filter((p) => !['facebook', 'x'].includes(p.id)).every((p) => p.configured));
+  assert.equal(cfg.body.platforms.find((p) => p.id === 'x').configured, false, 'X needs its keys first');
   const accs = await call('GET', 'accounts', { headers: { cookie } });
   assert.equal(accs.body.length, 3);
   assert.ok(!('access_token_enc' in accs.body[0]), 'tokens never leave the server');
   assert.equal((await call('POST', 'cron/tick', { headers: { 'x-cron-secret': 'wrong' } })).status, 401);
   assert.equal((await call('POST', 'cron/tick', { headers: { 'x-cron-secret': 'cron' } })).status, 200);
-  const conn = await call('GET', 'connect/tiktok', { headers: { cookie } });
+  assert.equal((await call('GET', 'connect/tiktok', { headers: { cookie } })).status, 400, 'TikTok is switched off for now');
+  const conn = await call('GET', 'connect/youtube', { headers: { cookie } });
   assert.equal(conn.status, 302);
-  assert.match(conn.headers.location, /^https:\/\/www\.tiktok\.com\/v2\/auth\/authorize\/\?client_key=t/);
-  const bad = await call('GET', 'connect/tiktok/callback?state=forged&code=1', { headers: { cookie } });
+  assert.match(conn.headers.location, /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/);
+  const bad = await call('GET', 'connect/youtube/callback?state=forged&code=1', { headers: { cookie } });
   assert.match(decodeURIComponent(bad.headers.location), /expired/);
 });
 
@@ -1809,5 +1811,42 @@ test('comments answered straight in Instagram/Facebook leave the queue, and Post
   } finally {
     state.fb = null;
     await sql`update postroom.accounts set status = 'disconnected' where id = ${a.id}`;
+  }
+});
+
+test('X: the schema updates itself; an Instagram reel or single image gets one X copy (never carousels), carrying its approval', { skip }, async () => {
+  const { ensureSchema } = await import('../api/_lib/schema.js');
+  assert.deepEqual((await ensureSchema()).applied, ['accounts_platform_check: x']);
+  assert.deepEqual((await ensureSchema()).applied, [], 'nothing to do the second time');
+  const brand = sql.json({ name: 'Bharat Test' });
+  const [ig] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status, brand)
+    values ('instagram', 'IGX1', 'bharattest', ${core.encrypt('t')}, 'active', ${brand}) returning *`;
+  const [xa] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status, brand)
+    values ('x', 'X777', 'bharattest', ${core.encrypt('t')}, 'active', ${brand}) returning *`;
+  await sql`insert into postroom.media (id, url, pathname, kind, content_type, size_bytes, width, height, filename)
+    values ('00000000-0000-0000-0000-0000000000f9', 'https://media.test/x.jpg', 'x.jpg', 'image', 'image/jpeg', 1000, 1080, 1350, 'x.jpg')`;
+  const mk = async (kind, media) => (await sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at, published_at, approved_at, external_id)
+    values (${ig.id}, 'instagram', ${kind}, ${`Hook line\n\n${'lambi baat '.repeat(40)}\n\n#one #two #three`}, ${media}, 'published', now(), now(), now() - interval '1 hour', ${`ig-${kind}`}) returning *`)[0];
+  const { copyToX } = await import('../api/_lib/xcopy.js');
+  const writer = async () => 'Short X hook #brahmastra';
+  try {
+    const reel = await mk('reel', ['00000000-0000-0000-0000-0000000000f1']);
+    const id = await copyToX(reel, { writer });
+    const [x] = await sql`select * from postroom.posts where id = ${id}`;
+    assert.deepEqual([x.platform, x.kind, x.status, x.caption, x.account_id], ['x', 'video', 'scheduled', 'Short X hook #brahmastra', xa.id]);
+    assert.ok(x.approved_at, 'goes out with the Instagram approval');
+    assert.equal(x.options.x_source_post, reel.id);
+    assert.equal(await copyToX(reel, { writer }), null, 'never twice');
+    assert.equal(await copyToX(await mk('carousel', ['00000000-0000-0000-0000-0000000000f9', '00000000-0000-0000-0000-0000000000f9']), { writer }), null, 'no carousels');
+    const img = await mk('image', ['00000000-0000-0000-0000-0000000000f9']);
+    const id2 = await copyToX(img, { approve: false, writer: async () => { throw new Error('no Claude'); } });
+    const [y] = await sql`select * from postroom.posts where id = ${id2}`;
+    assert.equal(y.kind, 'image');
+    assert.equal(y.approved_at, null, 'a manual copy waits for Approve');
+    assert.match(y.caption, /^Hook line/, 'without Claude the caption is trimmed to fit');
+    assert.ok(y.caption.length <= 280);
+  } finally {
+    await sql`delete from postroom.posts where account_id = ${xa.id}`;
+    await sql`update postroom.accounts set status = 'disconnected' where id in (${ig.id}, ${xa.id})`;
   }
 });

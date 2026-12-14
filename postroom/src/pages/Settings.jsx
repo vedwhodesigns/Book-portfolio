@@ -6,6 +6,7 @@ const KEYS = {
   instagram: { fields: [['META_APP_ID', 'Meta app ID'], ['META_APP_SECRET', 'Meta app secret'], ['META_CONFIG_ID', 'Configuration ID (config_id)']], where: 'Meta for Developers → your app → App settings → Basic (ID & secret); Use cases → Instagram → Customize → API setup with Unified login (configuration)' },
   youtube: { fields: [['GOOGLE_CLIENT_ID', 'Google OAuth client ID'], ['GOOGLE_CLIENT_SECRET', 'Google OAuth client secret']], where: 'Google Cloud console → APIs & Services → Credentials → your OAuth client' },
   tiktok: { fields: [['TIKTOK_CLIENT_KEY', 'TikTok client key'], ['TIKTOK_CLIENT_SECRET', 'TikTok client secret']], where: 'TikTok for Developers → Manage apps → your app' },
+  x: { fields: [['X_CLIENT_ID', 'X OAuth 2.0 Client ID'], ['X_CLIENT_SECRET', 'X OAuth 2.0 Client Secret']], where: 'console.x.com → your app → Keys and tokens → OAuth 2.0 Client ID and Client Secret' },
 };
 
 function ClaudeKey() {

@@ -1,4 +1,5 @@
 // Connected accounts across platforms: OAuth connect, tokens, listing, disconnect.
+import crypto from 'node:crypto';
 import { db, APP_URL, encrypt, decrypt, randomId, kvGet, kvSet, kvDel, logEvent, HttpError, PlatformError } from './core.js';
 import { PLATFORMS, platform } from './platforms/index.js';
 
@@ -52,8 +53,12 @@ export async function listAccounts({ platform: pf = null } = {}) {
   });
 }
 
+/** Platforms switched off in the app for now (owner, 14 Dec 2026: "remove TikTok for now"). The code stays; set
+ *  HIDE_PLATFORMS (comma list, e.g. "" to show all) to change it. */
+export const hiddenPlatforms = () => new Set(String(process.env.HIDE_PLATFORMS ?? 'tiktok').split(',').map((s) => s.trim()).filter(Boolean));
 export function platformStatus() {
-  return Object.values(PLATFORMS).map((p) => ({
+  const hidden = hiddenPlatforms();
+  return Object.values(PLATFORMS).filter((p) => !hidden.has(p.id)).map((p) => ({
     id: p.id,
     label: p.label,
     configured: p.configured(),
@@ -65,11 +70,15 @@ export function platformStatus() {
 
 // ---------- OAuth ----------
 export async function startConnect(id) {
+  if (hiddenPlatforms().has(id)) throw new HttpError(400, 'This platform is switched off in Postroom for now.');
   const p = platform(id);
   if (!p.configured()) throw new HttpError(400, `${p.label} isn't set up yet. Add ${p.envVars.join(' and ')} in Vercel (see SETUP.md).`);
   const state = randomId();
-  await kvSet(`oauth:${state}`, { platform: id }, 900);
-  return p.authorizeUrl({ state, redirectUri: redirectUri(id) });
+  // PKCE (X): a one-time secret kept here; only its hash goes to the platform
+  const codeVerifier = p.pkce ? crypto.randomBytes(48).toString('base64url') : null;
+  await kvSet(`oauth:${state}`, { platform: id, ...(codeVerifier ? { codeVerifier } : {}) }, 900);
+  const codeChallenge = codeVerifier ? crypto.createHash('sha256').update(codeVerifier).digest('base64url') : undefined;
+  return p.authorizeUrl({ state, redirectUri: redirectUri(id), codeChallenge });
 }
 
 export async function finishConnect(id, query) {
@@ -82,7 +91,7 @@ export async function finishConnect(id, query) {
   if (st && st.platform !== id && PLATFORMS[st.platform]?.redirectVia === id) return finishConnect(st.platform, query);
   if (!st || st.platform !== id) throw new HttpError(400, 'This connect link expired. Start again from Accounts.');
   await kvDel(`oauth:${query.state}`);
-  const result = await p.connect({ code: query.code, redirectUri: redirectUri(id) });
+  const result = await p.connect({ code: query.code, redirectUri: redirectUri(id), codeVerifier: st.codeVerifier });
   const { tokens } = result;
   const profiles = result.profiles || [result.profile];
   const rows = [];
@@ -91,8 +100,8 @@ export async function finishConnect(id, query) {
     const tk = result.tokenFor ? { ...tokens, access_token: result.tokenFor(profile) || tokens.access_token } : tokens;
     rows.push(await saveConnected(p, id, tk, profile));
   }
-  if (id === 'facebook') {
-    // a Page joins the brand of the Instagram account with the same handle or brand name
+  if (id === 'facebook' || id === 'x') {
+    // a Page (or X account) joins the brand of the Instagram account with the same handle or brand name
     for (const r of rows) await db()`update postroom.accounts f set brand = (select i.brand from postroom.accounts i
         where i.platform = 'instagram' and i.brand ? 'name' and (lower(i.username) = lower(f.username) or lower(i.brand->>'name') = lower(f.name))
         order by i.connected_at limit 1)

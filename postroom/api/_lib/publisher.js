@@ -161,6 +161,10 @@ export async function advance(post, deadline) {
         where id = ${post.id} and status <> 'published'`; // it is live: record it even if this run's lock lapsed
       await logEvent({ postId: post.id, accountId: account.id, message: `Published${r.permalink ? `: ${r.permalink}` : ''}${r.note ? ` — ${r.note}` : ''}` });
       await ideaPublished(post).catch(() => {});
+      // daily X copy of Instagram reels and single images (only when the brand has an X account connected)
+      if (post.platform === 'instagram') {
+        await (await import('./xcopy.js')).copyToX(post).catch((e) => logEvent({ postId: post.id, accountId: account.id, level: 'warn', message: `X copy not made: ${e.message}` }));
+      }
       await notify({
         kind: 'published', postId: post.id, accountId: account.id, url: r.permalink || '/#/queue',
         image: cover?.url || media[0]?.poster_url || (media[0]?.kind === 'image' ? media[0].url : null),

@@ -40,6 +40,11 @@ for (let i = 0; ; i++) {
   if (i === 0) console.log(`${new Date().toISOString()} waiting for the database / settings…`);
   await new Promise((r) => setTimeout(r, 5000));
 }
+// small schema updates this version needs (each checks first; a failure only logs)
+try {
+  const r = await (await import('../api/_lib/schema.js')).ensureSchema();
+  if (r.applied.length) console.log(`${new Date().toISOString()} schema updated: ${r.applied.join(', ')}`);
+} catch (e) { console.error(`${new Date().toISOString()} schema check failed: ${e.message}`); }
 // remember (or check) the encryption key, so a copy run with the wrong key can never flag accounts as needing reconnect
 try {
   const ok = await (await import('../api/_lib/accounts.js')).ensureKeyCanary();
