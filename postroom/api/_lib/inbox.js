@@ -608,7 +608,7 @@ export async function listComments({ account_id = null, review = false, status =
       ${review === true || review === 'true' ? sql`and (c.reply_status in ('draft', 'needs_you') or (c.reply_status is null and c.rule_id is null and c.created_at > now() - interval '14 days' and a.brand->'defaults'->>'comment_replies' = 'review'))` : sql``}
       ${status ? sql`and c.reply_status = ${status}` : sql``}
     order by ${sort === 'old' ? sql`c.created_at asc`
-      : sort === 'needs_you' ? sql`(c.reply_status = 'needs_you') desc nulls last, c.created_at desc`
+      : sort === 'needs_you' ? sql`(c.reply_status is not distinct from 'needs_you') desc, c.created_at desc`
       : sql`c.created_at desc`}
     limit ${Math.min(Number(limit) || 100, 300)}`;
 }
