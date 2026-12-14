@@ -283,6 +283,13 @@ export async function housekeeping(deadline = Date.now() + 60000) {
   if (Date.now() < deadline - 60000 && !process.env.POSTROOM_HOST) Object.assign(out, await longJobs(deadline));
   out.lab = await throttle('lab-kick', 50, async () => { const lj = await import('./labjobs.js'); return (await lj.hasOpenJobs()) ? lj.kick() : false; }).catch((e) => ({ error: e.message }));
   if (Date.now() < deadline - 30000) out.trends = await throttle('india-trends', 3600, async () => (await import('./trends.js')).checkTrends()).catch((e) => ({ error: e.message }));
+  // X reel copies get their "Follow on X" end card ahead of time, so the owner sees the finished video before approving
+  out.xEndCards = await throttle('x-endcards', 120, async () => {
+    const rows = await db()`select * from postroom.posts where platform = 'x' and kind = 'video' and status = 'scheduled'
+      and options->>'x_end_card' = 'pending' order by scheduled_at limit 2`;
+    const ec = await import('./endcard.js');
+    return Promise.all(rows.map((p) => ec.ensureEndCard(p).then((r) => (r.wait ? 'rendering' : r.skip || 'done')).catch((e) => e.message)));
+  }).catch((e) => ({ error: e.message }));
   out.xBackfill = await throttle('x-backfill', 600, async () => (await import('./xcopy.js')).backfillX()).catch((e) => ({ error: e.message }));
   out.cleanup = await throttle('media-cleanup', 6 * 3600, cleanupMedia);
   out.prune = await throttle('prune', 86400, async () => {
