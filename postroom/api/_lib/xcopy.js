@@ -18,6 +18,10 @@ export async function copyToX(post, { approve = true, when = new Date(), writer 
   if (!xa) return null;
   const [dup] = await db()`select id from postroom.posts where account_id = ${xa.id} and options->>'x_source_post' = ${String(src.id)} limit 1`;
   if (dup) return null;
+  // at least 2 hours between X posts of one account (X shows fewer of an author's posts in a row)
+  const [last] = await db()`select max(coalesce(published_at, scheduled_at)) as t from postroom.posts
+    where account_id = ${xa.id} and status in ('scheduled', 'processing', 'published')`;
+  if (last?.t && new Date(last.t).getTime() + 2 * 3600e3 > new Date(when).getTime()) when = new Date(new Date(last.t).getTime() + 2 * 3600e3);
   let caption;
   try { caption = await writer({ caption: src.caption || '', brand: src.brand, kind: src.kind }); } catch { caption = null; }
   caption = fitForX(caption || src.caption || '');

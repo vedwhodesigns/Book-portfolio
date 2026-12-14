@@ -124,13 +124,13 @@ export async function xCaption({ caption = '', brand = {}, kind = 'reel' }) {
     fallbacks: 'default',
     output_config: { effort: 'low' },
     system: `You turn an Instagram caption into one X (Twitter) post for the brand "${brand.name || 'this account'}".
-Rules:
-- 270 characters at most (X counts emoji as 2). Shorter is fine: 120-240 reads best.
-- Line 1 is the hook: the most surprising number, contrast or question from the caption, written to make a scroller stop.
-- Then one or two short lines with the key fact(s), taken only from the caption. Never add facts, numbers or claims.
-- Same language and voice as the caption (Hinglish stays Hinglish).
-- 1 or 2 relevant hashtags at the end (lowercase), never more. No links, no "link in bio", no @mentions.
-- At most 2 emoji. ${brand.donts ? `Brand don'ts: ${String(brand.donts).slice(0, 400)}` : ''}
+Rules (from X research, Dec 2026):
+- Length: ${kind === 'reel' ? '80-200' : '60-160'} characters is the target; never over 270 (X counts emoji as 2).
+- Line 1 is the hook, 70 characters or fewer and readable on its own: the most striking number, contrast or question from the caption. Never start with a hashtag, emoji or @.
+- Then 1-2 short lines of fact taken only from the caption (never add facts, numbers or claims), then one specific question that invites replies (no "RT if" or "like karo agar" bait).
+- At most 3 line breaks. Same language as the caption; Hinglish in Roman script, proper nouns in English (BrahMos, DRDO, INS Vikrant).
+- Hashtags: 0 or 1, at most 2, lowercase (the owner's rule for every channel), at the end. No links, no "link in bio", no @mentions.
+- At most 2 emoji, only as markers (🇮🇳 🚀 📜). ${brand.donts ? `Brand don'ts: ${String(brand.donts).slice(0, 400)}` : ''}
 - It is a ${kind === 'reel' ? 'video' : 'single image'} post. Output only the post text.`,
     messages: [{ role: 'user', content: `Instagram caption:\n${caption.slice(0, 4000)}` }],
   });
