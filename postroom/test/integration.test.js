@@ -178,6 +178,7 @@ async function fakeFetch(input, init = {}) {
     state.ttChunks.push([Number(m[1]), Number(m[2])]);
     return new Response('', { status: Number(m[2]) + 1 === Number(m[3]) ? 201 : 206 });
   }
+  if (url.host === 'api.x.com' && state.x) return json(state.x(url, method));
   if (url.host === 'sb.test' && url.pathname.startsWith('/storage/v1/object/upload/sign/')) {
     assert.equal(h.authorization, 'Bearer service-key');
     return json({ url: `${url.pathname.replace('/storage/v1', '')}?token=t1` });
@@ -1848,5 +1849,24 @@ test('X: the schema updates itself; an Instagram reel or single image gets one X
   } finally {
     await sql`delete from postroom.posts where account_id = ${xa.id}`;
     await sql`update postroom.accounts set status = 'disconnected' where id in (${ig.id}, ${xa.id})`;
+  }
+});
+
+test('stats: a blank or 0 from a platform never wipes a total already counted; real new numbers still come in', { skip }, async () => {
+  const [xa] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, token_expires_at, status)
+    values ('x', 'X888', 'statstest', ${core.encrypt('xa1')}, now() + interval '1 hour', 'active') returning *`;
+  const [p] = await sql`insert into postroom.posts (account_id, platform, kind, caption, status, scheduled_at, published_at, approved_at, external_id, metrics)
+    values (${xa.id}, 'x', 'video', 'hi', 'published', now() - interval '2 hours', now() - interval '2 hours', now(), '5551', ${sql.json({ views: 500, likes: 20, saves: 4 })}) returning *`;
+  state.x = (url) => (url.pathname === '/2/tweets' ? { data: [{ id: '5551', public_metrics: { impression_count: 0, like_count: 25, reply_count: 1, retweet_count: 0, quote_count: 0 } }] } : null);
+  try {
+    await publisher.collectMetrics({ postIds: [p.id], force: true });
+    const [after] = await sql`select metrics from postroom.posts where id = ${p.id}`;
+    assert.equal(after.metrics.views, 500, 'a 0 from a bad answer keeps the old total');
+    assert.equal(after.metrics.saves, 4, 'a missing number keeps the old total');
+    assert.equal(after.metrics.likes, 25, 'real new numbers still come in');
+  } finally {
+    state.x = null;
+    await sql`delete from postroom.posts where id = ${p.id}`;
+    await sql`update postroom.accounts set status = 'disconnected' where id = ${xa.id}`;
   }
 });

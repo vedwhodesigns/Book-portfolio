@@ -392,6 +392,10 @@ export async function collectMetrics({ deadline = Date.now() + 120000, force = f
         }
         const { _insights, ...core } = v;
         const clean = Object.fromEntries(Object.entries(core).filter(([, x]) => x != null).map(([k, x]) => [k, Number(x)]));
+        // lifetime totals: a blank or 0 from a platform having a bad moment never wipes a number already counted
+        for (const [k, old] of Object.entries(p.metrics || {})) {
+          if (Number(old) > 0 && !(Number(clean[k]) > 0)) clean[k] = Number(old);
+        }
         await db()`insert into postroom.post_metrics ${db()({ post_id: p.id, ...clean })}`;
         await db()`update postroom.posts set metrics = ${db().json(clean)}, metrics_at = now(),
             insights = insights || ${db().json(_insights || {})}, insights_at = case when ${!!_insights} then now() else insights_at end
