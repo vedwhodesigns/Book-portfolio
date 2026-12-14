@@ -1837,6 +1837,12 @@ test('X: the schema updates itself; an Instagram reel or single image gets one X
     assert.deepEqual([x.platform, x.kind, x.status, x.caption, x.account_id], ['x', 'video', 'scheduled', 'Short X hook #brahmastra', xa.id]);
     assert.ok(x.approved_at, 'goes out with the Instagram approval');
     assert.equal(x.options.x_source_post, reel.id);
+    assert.ok(['pending', 'skipped'].includes(x.options.x_end_card), 'reels get the "Follow on X" end card');
+    for (let i = 0; i < 30; i++) { // here the file isn't on this server, so it goes without the card (and says so)
+      const [r] = await sql`select options from postroom.posts where id = ${id}`;
+      if (r.options.x_end_card !== 'pending') { assert.equal(r.options.x_end_card, 'skipped'); break; }
+      await new Promise((res) => setTimeout(res, 100));
+    }
     assert.equal(await copyToX(reel, { writer }), null, 'never twice');
     assert.equal(await copyToX(await mk('carousel', ['00000000-0000-0000-0000-0000000000f9', '00000000-0000-0000-0000-0000000000f9']), { writer }), null, 'no carousels');
     const img = await mk('image', ['00000000-0000-0000-0000-0000000000f9']);
@@ -1867,6 +1873,14 @@ test('X: the schema updates itself; an Instagram reel or single image gets one X
     assert.equal(times.length, 3);
     for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 2 * 3600e3, 'two hours apart');
     for (const t of times) assert.equal(nextXSlot(t).getTime(), t, 'each inside a good window');
+    // a post whose chat already made a proper X version (same cross-post) gets no copy
+    const [g] = await sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at, group_id)
+      values (${xa.id}, 'x', 'image', 'own X version', ${['00000000-0000-0000-0000-0000000000f9']}, 'scheduled', now() + interval '1 day', gen_random_uuid()) returning group_id`;
+    const grouped = await mk('image', ['00000000-0000-0000-0000-0000000000f9']);
+    await sql`update postroom.posts set group_id = ${g.group_id} where id = ${grouped.id}`;
+    assert.equal(await copyToX({ ...grouped, group_id: g.group_id }, { writer }), null, 'no copy next to an own X version');
+    await sql`update postroom.posts set status = 'cancelled' where group_id = ${g.group_id} and platform = 'x'`;
+    await sql`update postroom.posts set status = 'cancelled' where id = ${grouped.id}`;
     // once per X account: the last 3 days' reels and single images are lined up, waiting for Approve
     const img2 = await mk('image', ['00000000-0000-0000-0000-0000000000f9']);
     const bf = await backfillX();

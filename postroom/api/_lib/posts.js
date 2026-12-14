@@ -14,9 +14,9 @@ const EDITABLE = ['draft', 'scheduled', 'failed'];
 export async function findAccount(ref, pf = null) {
   if (!ref) throw new HttpError(400, 'Choose an account.');
   let s = String(ref).trim();
-  const m = /^(instagram|youtube|tiktok):(.+)$/i.exec(s);
+  const m = /^(instagram|youtube|tiktok|facebook|x|twitter):(.+)$/i.exec(s);
   if (m) {
-    pf = m[1].toLowerCase();
+    pf = m[1].toLowerCase() === 'twitter' ? 'x' : m[1].toLowerCase();
     s = m[2];
   }
   s = s.replace(/^@/, '');

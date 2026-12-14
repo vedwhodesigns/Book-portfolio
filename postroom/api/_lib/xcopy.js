@@ -47,6 +47,11 @@ export async function copyToX(post, { approve = true, when = new Date(), writer 
   if (!xa) return null;
   const [dup] = await db()`select id from postroom.posts where account_id = ${xa.id} and options->>'x_source_post' = ${String(src.id)} limit 1`;
   if (dup) return null;
+  // the chat that made the post may already have made a proper X version (same cross-post): then no copy
+  if (src.group_id) {
+    const [own] = await db()`select id from postroom.posts where group_id = ${src.group_id} and platform = 'x' and status <> 'cancelled' limit 1`;
+    if (own) return null;
+  }
   when = await freeXSlot(xa.id, when);
   let caption;
   try { caption = await writer({ caption: src.caption || '', brand: src.brand, kind: src.kind }); } catch { caption = null; }
@@ -59,13 +64,18 @@ export async function copyToX(post, { approve = true, when = new Date(), writer 
     caption,
     media_ids: src.media_ids,
     cover_media_id: null,
-    options: db().json({ x_source_post: String(src.id) }),
+    // reels end on a 3-second "Follow @handle on X" card (owner, 14 Dec 2026), made in the background right away
+    options: db().json({ x_source_post: String(src.id), ...(KIND[src.kind] === 'video' ? { x_end_card: 'pending' } : {}) }),
     scheduled_at: when,
     status: 'scheduled',
     approved_at: approve ? (src.approved_at || new Date()) : null,
     created_by: 'app',
   })} returning id`;
   await logEvent({ postId: row.id, accountId: xa.id, message: `X copy of the Instagram ${src.kind} from @${src.account_username}${approve ? ' (goes out with its approval: daily X copies)' : ''}` });
+  if (KIND[src.kind] === 'video') {
+    const [p] = await db()`select * from postroom.posts where id = ${row.id}`;
+    (await import('./endcard.js')).ensureEndCard(p).catch(() => {});
+  }
   return row.id;
 }
 

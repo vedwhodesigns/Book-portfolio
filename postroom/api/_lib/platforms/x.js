@@ -175,6 +175,11 @@ export default {
   },
 
   async step({ post, account, token, media, upload, save }) {
+    if (post.options?.x_end_card === 'pending' && !upload.media_id) {
+      const r = await (await import('../endcard.js')).ensureEndCard(post);
+      if (r.wait) return { waitSec: 20 }; // ffmpeg is adding the "Follow on X" card (about a minute)
+      if (r.media) media = [r.media];
+    }
     const m = media[0];
     if (!m) throw new PlatformError('X: no media on this post.');
     const text = fitForX(post.caption || '');
