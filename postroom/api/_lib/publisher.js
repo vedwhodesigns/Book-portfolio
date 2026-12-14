@@ -227,8 +227,6 @@ export async function handleError(post, e) {
 /** Jobs that take minutes. Each one only starts if its time fits. */
 export async function longJobs(deadline = Date.now() + 240000) {
   const out = {};
-  const cr = await import('./commentreplies.js');
-  // Comments for the reply queue are fetched only when you open or refresh the Comments screen (not on a timer).
 
   // Weekly report (Monday 10:00 IST onward): about 2 minutes per brand.
   if (Date.now() < deadline - 150000) {
@@ -258,6 +256,17 @@ export async function housekeeping(deadline = Date.now() + 60000) {
   out.inbox = await throttle('inbox-dms', 50, () => pollInbox({ dms: true, comments: false, deadline: deadline - 15000 }));
   // only Instagram accounts with a live comment automation (comment → DM) are checked on a timer: those must answer
   // people within minutes. Everything else waits for the Comments screen.
+  // new comments on every app every 5 minutes, so the Comments screen is current without a refresh (owner, 14 Dec 2026:
+  // "fresh comments from any app not updating"). Checking for replies made in the apps still runs on refresh.
+  if (Date.now() < deadline - 30000) out.freshComments = await throttle('fresh-comments', 300, async () => {
+    const cr = await import('./commentreplies.js');
+    const [ig, yt, fb] = await Promise.all([
+      pollInbox({ dms: false, comments: true, deadline: deadline - 15000 }).catch((e) => ({ error: e.message })),
+      cr.pollYoutubeComments().catch((e) => ({ error: e.message })),
+      cr.pollFacebookComments().catch((e) => ({ error: e.message })),
+    ]);
+    return { instagram: Array.isArray(ig) ? ig.reduce((n, r) => n + (r.comments?.fresh || 0), 0) : ig, youtube: yt, facebook: fb };
+  }).catch((e) => ({ error: e.message }));
   if (Date.now() < deadline - 25000) out.comments = await throttle('inbox-comments', 170, () => pollInbox({ dms: false, comments: true, onlyWithCommentRules: true, deadline: deadline - 15000 }));
   // Stats: checked every ~10 min; each post is refreshed on an age-based schedule (see collectMetrics).
   if (Date.now() < deadline - 20000) out.metrics = await throttle('metrics', 9 * 60, () => collectMetrics({ deadline }));

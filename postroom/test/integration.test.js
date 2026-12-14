@@ -1961,3 +1961,19 @@ test('trend alert: India X trends + headlines, picks become phone alerts once, n
   assert.equal(rep.latest.trends.length, 2);
   await sql`delete from postroom.notifications where kind = 'trend'`;
 });
+
+test('comments: newest first by default; oldest first or needs-you first when picked', { skip }, async () => {
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status)
+    values ('instagram', 'SORT1', 'sorttest', ${core.encrypt('t')}, 'active') returning *`;
+  await sql`insert into postroom.ig_comments (account_id, platform, comment_id, media_external_id, text, created_at, reply_status)
+    values (${a.id}, 'instagram', 'c-old', 'm1', 'old one', now() - interval '3 days', 'draft'),
+           (${a.id}, 'instagram', 'c-new', 'm1', 'new one', now() - interval '5 minutes', null),
+           (${a.id}, 'instagram', 'c-mid', 'm1', 'needs you', now() - interval '1 day', 'needs_you')`;
+  const { listComments } = await import('../api/_lib/inbox.js');
+  const ids = async (sort) => (await listComments({ account_id: a.id, ...(sort ? { sort } : {}) })).map((c) => c.comment_id);
+  assert.deepEqual(await ids(), ['c-new', 'c-mid', 'c-old']);
+  assert.deepEqual(await ids('old'), ['c-old', 'c-mid', 'c-new']);
+  assert.deepEqual(await ids('needs_you'), ['c-mid', 'c-new', 'c-old']);
+  await sql`delete from postroom.ig_comments where account_id = ${a.id}`;
+  await sql`update postroom.accounts set status = 'disconnected' where id = ${a.id}`;
+});

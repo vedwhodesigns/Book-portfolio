@@ -78,8 +78,11 @@ export function CommentsList({ compact = false }) {
   const [brand, setBrand] = useState('');
   const [pf, setPf] = useState('');
   const [acct, setAcct] = useState('');
-  const query = { limit: 200, ...(view === 'review' ? { review: true } : view === 'sent' ? { status: 'sent' } : {}), ...(brand ? { brand } : {}), ...(pf ? { platform: pf } : {}), ...(acct ? { account_id: acct } : {}) };
-  const { data, loading, reload } = useAsync(() => api('inbox/comments', { query }), [view, brand, pf, acct]);
+  // newest first unless you pick otherwise (remembered on this device)
+  const [sort, setSortState] = useState(() => { try { return localStorage.getItem('cm-sort') || 'new'; } catch { return 'new'; } });
+  const setSort = (v) => { setSortState(v); try { localStorage.setItem('cm-sort', v); } catch { /* private mode */ } };
+  const query = { limit: 200, sort, ...(view === 'review' ? { review: true } : view === 'sent' ? { status: 'sent' } : {}), ...(brand ? { brand } : {}), ...(pf ? { platform: pf } : {}), ...(acct ? { account_id: acct } : {}) };
+  const { data, loading, reload } = useAsync(() => api('inbox/comments', { query }), [view, brand, pf, acct, sort]);
   // pages that can have comments, for the account filter (narrowed by the platform picked)
   const acctList = (accounts || []).filter((a) => a.status === 'active' && ['instagram', 'youtube', 'facebook'].includes(a.platform) && (!pf || a.platform === pf));
   const pfs = ['instagram', 'facebook', 'youtube'].filter((p) => (accounts || []).some((a) => a.platform === p && a.status === 'active'));
@@ -115,7 +118,12 @@ export function CommentsList({ compact = false }) {
       await reload();
     } catch (e) { toast(e.message, 'bad'); } finally { setWriting(false); }
   };
-  useEffect(() => { check({ quiet: true }); }, []); // opening Comments fetches new ones; nothing runs in the background
+  useEffect(() => { check({ quiet: true }); }, []); // opening Comments fetches new ones
+  // the server fetches new comments every 5 minutes; while this screen is open the list follows by itself
+  useEffect(() => {
+    const t = setInterval(() => { if (document.visibilityState === 'visible') reload({ quiet: true }); }, 30000);
+    return () => clearInterval(t);
+  }, [view, brand, pf, acct, sort]);
   const toggle = (id) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const clearable = list.filter((c) => c.reply_status !== 'sent' && c.reply_status !== 'skipped');
   const clear = async (ids) => {
@@ -150,6 +158,11 @@ export function CommentsList({ compact = false }) {
         <span class="grow" />
         {clearable.length > 0 && !selecting && <button class="btn sm ghost" onClick={() => setSelecting(true)}>Select</button>}
         {clearable.length > 0 && !selecting && <button class="btn sm ghost" disabled={bulk} onClick={() => clear(null)}>Clear all</button>}
+        <select class="select sm" style={{ width: 'auto' }} aria-label="Order" value={sort} onChange={(e) => setSort(e.currentTarget.value)}>
+          <option value="new">Newest first</option>
+          <option value="old">Oldest first</option>
+          <option value="needs_you">Needs you first</option>
+        </select>
         <button class="btn icon" aria-label="Check for new comments" onClick={() => check()} disabled={checking}>{checking ? <Spinner /> : <Icon name="refresh" size={17} />}</button>
       </div>
       {pfs.length > 1 && (
