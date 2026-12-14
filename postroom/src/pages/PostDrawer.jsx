@@ -4,7 +4,7 @@ import { useApp, useAsync, Drawer, Icon, Avatar, StatusPill, PF, KIND, Spinner, 
 import { PostGrowth } from './Insights.jsx';
 
 export default function PostDrawer({ id, onClose }) {
-  const { toast, refresh, openPost, go } = useApp();
+  const { toast, refresh, openPost, go, accounts = [] } = useApp();
   const { data: p, loading, error, reload } = useAsync(() => api(`posts/${id}`), [id]);
   const [edit, setEdit] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -52,6 +52,9 @@ export default function PostDrawer({ id, onClose }) {
           {p.status === 'failed' && <button class="btn primary" disabled={busy} onClick={() => act(() => api(`posts/${id}/retry`, { method: 'POST' }).then(() => api('run', { method: 'POST' }).catch(() => {})), 'Retrying…')}><Icon name="refresh" size={16} /> Retry now</button>}
           {p.status === 'draft' && <button class="btn primary" disabled={busy} onClick={() => act(() => api(`posts/${id}/schedule`, { method: 'POST', body: {} }), p.group_id ? 'Scheduled on every platform' : 'Scheduled')}><Icon name="clock" size={16} /> Schedule{p.group_id ? ' all' : ''}</button>}
           {editable && !edit && <button class="btn" onClick={() => setEdit({ caption: p.caption, title: p.title || '', at: wallTime(p.scheduled_at) })}>Edit</button>}
+          {p.status === 'published' && p.platform === 'instagram' && ['reel', 'image'].includes(p.kind)
+            && accounts.some((a) => a.platform === 'x' && a.status === 'active' && a.brand?.name && a.brand.name === p.account?.brand?.name)
+            && <button class="btn" disabled={busy} onClick={() => act(async () => { const r = await api(`posts/${id}/copy-x`, { method: 'POST' }); toast(r.existed ? 'Already on X: opening it' : 'X copy made: check the caption, then tap Approve'); openPost(r.id); })}><PfMark platform="x" size={14} /> Post on X</button>}
           {p.permalink && <a class="btn" href={p.permalink} target="_blank" rel="noreferrer"><Icon name="external" size={16} /> Open</a>}
           <button class="btn" onClick={() => { onClose(); go(`compose?from=${id}`); }}><Icon name="copy" size={16} /> Duplicate</button>
           <span class="grow" />

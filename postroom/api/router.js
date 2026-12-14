@@ -362,6 +362,21 @@ export default async function handler(req, res) {
         const { approvePost } = await import('./_lib/posts.js');
         return send(res, 200, await approvePost(id, { group: (await body(req)).group !== false }));
       }
+      if (seg[2] === 'copy-x' && m === 'POST') {
+        // "Post on X" button: an X copy of a published Instagram reel or single image. It waits for the owner's Approve
+        // like any post (they see the X caption first); copies made automatically after a publish carry its approval.
+        const { copyToX } = await import('./_lib/xcopy.js');
+        const [post] = await db()`select p.*, a.brand from postroom.posts p join postroom.accounts a on a.id = p.account_id where p.id = ${id}`;
+        if (!post) throw new HttpError(404, 'Post not found.');
+        if (post.platform !== 'instagram' || !['reel', 'image'].includes(post.kind)) throw new HttpError(400, 'Only Instagram reels and single images go to X (no carousels or stories).');
+        const [xa] = await db()`select id from postroom.accounts where platform = 'x' and status = 'active' and brand->>'name' = ${post.brand?.name || ''} limit 1`;
+        if (!xa) throw new HttpError(400, 'Connect this brand\'s X account first (Accounts → X).');
+        const [dup] = await db()`select id from postroom.posts where account_id = ${xa.id} and options->>'x_source_post' = ${String(id)} limit 1`;
+        if (dup) return send(res, 200, { id: dup.id, existed: true });
+        const xid = await copyToX(post, { approve: false, when: new Date(Date.now() + 10 * 60000) });
+        if (!xid) throw new HttpError(400, 'Could not make the X copy (the post has no media file left).');
+        return send(res, 200, { id: xid, existed: false });
+      }
       if (seg[2] === 'archive' && m === 'POST') {
         const { archivePost } = await import('./_lib/posts.js');
         return send(res, 200, await archivePost(id, { undo: !!(await body(req)).undo }));

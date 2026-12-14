@@ -1846,6 +1846,17 @@ test('X: the schema updates itself; an Instagram reel or single image gets one X
     assert.equal(y.approved_at, null, 'a manual copy waits for Approve');
     assert.match(y.caption, /^Hook line/, 'without Claude the caption is trimmed to fit');
     assert.ok(y.caption.length <= 280);
+    // the "Post on X" button in the post drawer
+    const cookie = (await call('POST', 'login', { body: { password: 'pw' } })).headers['set-cookie'].split(';')[0];
+    const reel2 = await mk('reel', ['00000000-0000-0000-0000-0000000000f1']);
+    const b1 = await call('POST', `posts/${reel2.id}/copy-x`, { headers: { cookie } });
+    assert.equal(b1.status, 200);
+    assert.equal(b1.body.existed, false);
+    const [z] = await sql`select * from postroom.posts where id = ${b1.body.id}`;
+    assert.deepEqual([z.platform, z.status, z.approved_at], ['x', 'scheduled', null], 'the button\'s copy waits for Approve');
+    assert.deepEqual((await call('POST', `posts/${reel2.id}/copy-x`, { headers: { cookie } })).body, { id: b1.body.id, existed: true }, 'a second tap opens the same copy');
+    const car = await mk('carousel', ['00000000-0000-0000-0000-0000000000f9', '00000000-0000-0000-0000-0000000000f9']);
+    assert.equal((await call('POST', `posts/${car.id}/copy-x`, { headers: { cookie } })).status, 400, 'no carousels on X');
   } finally {
     await sql`delete from postroom.posts where account_id = ${xa.id}`;
     await sql`update postroom.accounts set status = 'disconnected' where id in (${ig.id}, ${xa.id})`;
