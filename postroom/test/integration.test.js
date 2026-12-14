@@ -1857,6 +1857,23 @@ test('X: the schema updates itself; an Instagram reel or single image gets one X
     assert.deepEqual((await call('POST', `posts/${reel2.id}/copy-x`, { headers: { cookie } })).body, { id: b1.body.id, existed: true }, 'a second tap opens the same copy');
     const car = await mk('carousel', ['00000000-0000-0000-0000-0000000000f9', '00000000-0000-0000-0000-0000000000f9']);
     assert.equal((await call('POST', `posts/${car.id}/copy-x`, { headers: { cookie } })).status, 400, 'no carousels on X');
+    // X times: India windows 9-11 am, 12:30-1:30 pm, 7-9:30 pm, and 2 hours between X posts
+    const { nextXSlot, backfillX } = await import('../api/_lib/xcopy.js');
+    assert.equal(nextXSlot('2026-12-14T06:51:00Z').toISOString(), '2026-12-14T07:00:00.000Z', '12:21 pm → 12:30 pm');
+    assert.equal(nextXSlot('2026-12-14T08:10:00Z').toISOString(), '2026-12-14T13:30:00.000Z', '1:40 pm → 7 pm');
+    assert.equal(nextXSlot('2026-12-14T16:30:00Z').toISOString(), '2026-12-15T03:30:00.000Z', '10 pm → 9 am next day');
+    assert.equal(nextXSlot('2026-12-14T04:00:00Z').toISOString(), '2026-12-14T04:00:00.000Z', '9:30 am is already good');
+    const times = (await sql`select scheduled_at from postroom.posts where account_id = ${xa.id} and status = 'scheduled' order by scheduled_at`).map((r) => new Date(r.scheduled_at).getTime());
+    assert.equal(times.length, 3);
+    for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 2 * 3600e3, 'two hours apart');
+    for (const t of times) assert.equal(nextXSlot(t).getTime(), t, 'each inside a good window');
+    // once per X account: the last 3 days' reels and single images are lined up, waiting for Approve
+    const img2 = await mk('image', ['00000000-0000-0000-0000-0000000000f9']);
+    const bf = await backfillX();
+    assert.deepEqual(bf, [{ account: 'bharattest', copies: 1 }], 'only the one not copied yet');
+    const [b] = await sql`select * from postroom.posts where account_id = ${xa.id} and options->>'x_source_post' = ${img2.id}`;
+    assert.equal(b.approved_at, null);
+    assert.deepEqual(await backfillX(), [], 'never again for that account');
   } finally {
     await sql`delete from postroom.posts where account_id = ${xa.id}`;
     await sql`update postroom.accounts set status = 'disconnected' where id in (${ig.id}, ${xa.id})`;

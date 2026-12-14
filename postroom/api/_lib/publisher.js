@@ -273,6 +273,7 @@ export async function housekeeping(deadline = Date.now() + 60000) {
   // enough they run here; on the PC they have their own timer (scripts/serve.mjs → longJobs).
   if (Date.now() < deadline - 60000 && !process.env.POSTROOM_HOST) Object.assign(out, await longJobs(deadline));
   out.lab = await throttle('lab-kick', 50, async () => { const lj = await import('./labjobs.js'); return (await lj.hasOpenJobs()) ? lj.kick() : false; }).catch((e) => ({ error: e.message }));
+  out.xBackfill = await throttle('x-backfill', 600, async () => (await import('./xcopy.js')).backfillX()).catch((e) => ({ error: e.message }));
   out.cleanup = await throttle('media-cleanup', 6 * 3600, cleanupMedia);
   out.prune = await throttle('prune', 86400, async () => {
     const r = await db()`delete from postroom.events where at < now() - interval '90 days'`;

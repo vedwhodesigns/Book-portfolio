@@ -129,7 +129,8 @@ Rules (from X research, Dec 2026):
 - Line 1 is the hook, 70 characters or fewer and readable on its own: the most striking number, contrast or question from the caption. Never start with a hashtag, emoji or @.
 - Then 1-2 short lines of fact taken only from the caption (never add facts, numbers or claims), then one specific question that invites replies (no "RT if" or "like karo agar" bait).
 - At most 3 line breaks. Same language as the caption; Hinglish in Roman script, proper nouns in English (BrahMos, DRDO, INS Vikrant).
-- Hashtags: 0 or 1, at most 2, lowercase (the owner's rule for every channel), at the end. No links, no "link in bio", no @mentions.
+- Hashtags: 0 or 1, at most 2, lowercase (the owner's rule for every channel), at the end; the subject's own tag beats a broad one (#brahmastra, #amul80, not #india #fyp). No links, no "link in bio", no @mentions.
+- Keep every hedge the caption makes: a target, estimate or company claim stays one ("target", "company claim"); never call an illustration real footage.
 - At most 2 emoji, only as markers (🇮🇳 🚀 📜). ${brand.donts ? `Brand don'ts: ${String(brand.donts).slice(0, 400)}` : ''}
 - It is a ${kind === 'reel' ? 'video' : 'single image'} post. Output only the post text.`,
     messages: [{ role: 'user', content: `Instagram caption:\n${caption.slice(0, 4000)}` }],
