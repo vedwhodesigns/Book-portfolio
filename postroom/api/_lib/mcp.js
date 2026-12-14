@@ -173,6 +173,7 @@ export const TOOLS = [
   { name: 'draft_dm_reply', description: 'Save a suggested reply on a DM conversation. It is NOT sent: the user reviews and sends it from Postroom → Inbox. Keep it brief, in their language, and never invent prices, dates or links.', inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Conversation id from inbox_threads' }, text: { type: 'string' } }, required: ['id', 'text'] } },
   { name: 'comment_replies', description: 'Comments on our Instagram and YouTube posts with Claude\'s suggested public replies waiting for review (status draft or needs_you, with a note why). Replies are only posted when the owner approves them in Postroom → Inbox → Comments.', inputSchema: { type: 'object', properties: { all: { type: 'boolean', description: 'Include already handled comments too' } } } },
   { name: 'copy_to_x', description: 'Make X (Twitter) copies of already-published Instagram reels or single-image posts (not carousels), with a short X caption. They wait for the owner\'s Approve in Postroom, like any post. Needs the brand\'s X account connected.', inputSchema: { type: 'object', properties: { post_ids: { type: 'array', items: { type: 'string' }, description: 'Instagram post ids (from list_posts)' }, minutes_apart: { type: 'number', description: 'Space the copies out (default 30)' } }, required: ['post_ids'] } },
+  { name: 'india_trends', description: 'What is trending on X in India right now (checked every hour, 7 am to 11 pm IST) and the trends picked in the last 24 hours as fitting Bharat in 8bit, each with what happened, a static idea and the news outlets to cite. Use it before making the day\'s news statics: post what is trending the same day. Pass refresh to check right now.', inputSchema: { type: 'object', properties: { refresh: { type: 'boolean', description: 'Check the trends now instead of returning the last hourly check' } } } },
   { name: 'sync_replied_comments', description: 'Check every waiting comment (last 14 days) on Instagram, Facebook and YouTube for a reply the owner already made in the apps themselves, and mark those replied so Postroom never answers twice. Returns counts per platform.', inputSchema: { type: 'object', properties: { debug: { type: 'boolean', description: 'Include a few raw samples of what the platforms returned' } } } },
   { name: 'edit_comment_reply', description: 'Improve the suggested reply for one comment (it is NOT posted; the owner approves it in Inbox → Comments). Keep it short, in the brand voice, facts only from the post.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] } },
   { name: 'list_automations', description: 'List DM automations: welcome message, keyword auto-replies, and comment-to-DM rules, with hit counts.', inputSchema: { type: 'object', properties: {} } },
@@ -265,6 +266,11 @@ async function callTool(name, a = {}) {
         if (typeof xid === 'string') i++;
       }
       return { copies: out, note: 'They wait for the owner to tap Approve in Postroom.' };
+    }
+    case 'india_trends': {
+      const tr = await import('./trends.js');
+      if (a.refresh) await tr.checkTrends({ force: true }).catch(() => null);
+      return tr.trendReport();
     }
     case 'sync_replied_comments': return (await import('./commentreplies.js')).sweepRepliedElsewhere({ limit: 300, force: true, debug: !!a.debug, deadline: Date.now() + 100000 });
     case 'edit_comment_reply': {

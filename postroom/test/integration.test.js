@@ -1930,3 +1930,34 @@ test('retries: a platform that fails every time gives up after 10 tries in total
     await sql`delete from postroom.posts where id = ${p.id}`;
   }
 });
+
+test('trend alert: India X trends + headlines, picks become phone alerts once, nothing new means no Claude call', { skip }, async () => {
+  const tr = await import('../api/_lib/trends.js');
+  const html = `<ol class=trend-card__list><li><span class=trend-name><a href="x" class=trend-link>#Agni6Test</a><span class=tweet-count data-count=42000>42K</span></span></li>`
+    + `<li><span class=trend-name><a href="x" class=trend-link>#GrowthWith_Brand</a><span class=tweet-count data-count=""></span></span></li>`
+    + `<li><span class=trend-name><a href="x" class=trend-link>#Agni6Test</a></span></li></ol><ol class=trend-card__list><li><a class=trend-link>Older</a></li></ol>`;
+  assert.deepEqual(tr.parseTrends24(html), [{ name: '#Agni6Test', count: 42000 }, { name: '#GrowthWith_Brand', count: null }], 'newest snapshot only, no repeats');
+  const rss = (title, src) => `<rss><channel><item><title>${title} - ${src}</title><pubDate>${new Date().toUTCString()}</pubDate><source url="https://x">${src}</source></item>`
+    + `<item><title>Old story - Paper</title><pubDate>${new Date(Date.now() - 5 * 86400e3).toUTCString()}</pubDate><source url="https://x">Paper</source></item></channel></rss>`;
+  assert.deepEqual(tr.parseNewsRss(rss('DRDO tests Agni-6 &amp; more', 'The Hindu')).map((n) => [n.title, n.source]), [['DRDO tests Agni-6 & more', 'The Hindu']], 'fresh headlines only, outlet split off');
+
+  const fetchImpl = async (url) => ({ ok: true, status: 200, text: async () => (url.includes('trends24') ? html : url.includes('Agni6Test') ? rss('DRDO tests Agni-6', 'The Hindu') : rss('Brand sale', 'Ads Daily')) });
+  let calls = 0;
+  const picker = async (trends) => { calls++; assert.deepEqual(trends.map((t) => t.name), ['#Agni6Test', '#GrowthWith_Brand']); return [{ trend: '#Agni6Test', category: 'defence', what: 'DRDO tested Agni-6.', angle: 'Agni-6: what it can reach', sources: ['The Hindu'] }]; };
+  const noon = new Date('2026-12-14T06:30:00Z'); // 12 pm IST
+  await sql`delete from postroom.kv where key like 'trends:%'`;
+  const r1 = await tr.checkTrends({ fetchImpl, picker, now: noon });
+  assert.deepEqual(r1, { trends: 2, new: 2, picks: ['#Agni6Test'] });
+  const [n] = await sql`select * from postroom.notifications where kind = 'trend' order by created_at desc limit 1`;
+  assert.equal(n.title, 'Trending: #Agni6Test (42K posts)');
+  assert.match(n.body, /DRDO tested Agni-6\.\nStatic idea: Agni-6: what it can reach\nSources: The Hindu/);
+  const r2 = await tr.checkTrends({ fetchImpl, picker, now: new Date(noon.getTime() + 3600e3) });
+  assert.deepEqual(r2, { trends: 2, new: 0, picks: [] });
+  assert.equal(calls, 1, 'nothing new: no Claude call, no second alert');
+  assert.deepEqual(await tr.checkTrends({ fetchImpl, picker, now: new Date('2026-12-14T20:00:00Z') }), { skipped: 'night (alerts run 7 am to 11 pm)' });
+  const rep = await tr.trendReport();
+  assert.equal(rep.picks_last_24h[0].trend, '#Agni6Test');
+  assert.equal(rep.picks_last_24h[0].headlines[0].source, 'The Hindu');
+  assert.equal(rep.latest.trends.length, 2);
+  await sql`delete from postroom.notifications where kind = 'trend'`;
+});

@@ -11,6 +11,8 @@ const KIND = {
   soon: ['clock', 'info'],
   upcoming: ['clock', 'info'],
   reminder: ['alert', 'bad'],
+  trend: ['chart', 'info'],
+  comment: ['chat', 'info'],
 };
 
 const b64ToBytes = (b64) => {
@@ -136,7 +138,7 @@ export default function Alerts() {
                   {a ? <Avatar src={a.profile_picture_url} name={a.username} platform={a.platform} size={32} /> : <span class={`ic ${tone}`}><Icon name={icon} size={16} /></span>}
                   <div class="grow" style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 600 }}>{n.title}</div>
-                    {n.body && <div class="small muted" style={{ overflowWrap: 'anywhere' }}>{n.body}</div>}
+                    {n.body && <div class="small muted" style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}>{n.body}</div>}
                   </div>
                   {n.image && <img src={n.image} alt="" style={{ width: 40, height: 52, objectFit: 'cover', borderRadius: 6, flex: 'none' }} loading="lazy" />}
                   <span class="tiny faint" style={{ flex: 'none' }}>{relTime(n.created_at)}</span>
