@@ -14,6 +14,9 @@ import { collectPostInsights, collectAccountInsights } from './insights.js';
 import { deleteMedia } from './media.js';
 
 const MAX_ATTEMPTS = 6;
+// failed tries in total, never reset by progress: a platform that accepts the file and then fails every time (Instagram
+// 'unknown error', 14 Dec) must not retry forever, blocking updates and the queue
+const MAX_TOTAL_ERRORS = 10;
 const PROCESSING_TIMEOUT_HOURS = 6;
 const TICK_BUDGET_MS = 250000; // function maxDuration is 300s
 const CLAIM_LIMIT = 6;
@@ -203,7 +206,10 @@ export async function handleError(post, e) {
     await notify({ kind: 'reconnect', postId: post.id, accountId: post.account_id, url: '/#/accounts', title: 'Post failed: account needs reconnecting', body: msg.slice(0, 200) });
     return 'failed: reconnect needed';
   }
-  if ((e.transient || e.retryAfterSec) && attempts < MAX_ATTEMPTS) {
+  const errorsTotal = Number(post.upload?.errors_total || 0) + 1;
+  await sql`update postroom.posts set upload = coalesce(upload, '{}'::jsonb) || ${sql.json({ errors_total: errorsTotal })}
+    where id = ${post.id} and lock_owner is not distinct from ${post.lock_owner ?? null}`;
+  if ((e.transient || e.retryAfterSec) && attempts < MAX_ATTEMPTS && errorsTotal < MAX_TOTAL_ERRORS) {
     const wait = e.retryAfterSec || Math.min(60 * 2 ** attempts, 3600);
     if (!(await sql`update postroom.posts set attempts = ${attempts}, error = ${msg},
         next_attempt_at = now() + make_interval(secs => ${wait}), locked_until = null, updated_at = now()
@@ -211,8 +217,9 @@ export async function handleError(post, e) {
     await logEvent({ postId: post.id, accountId: post.account_id, level: 'warn', message: `${msg} — retrying in ${Math.round(wait / 60)} min` });
     return `retry in ${wait}s`;
   }
-  if (!(await sql`update postroom.posts set status = 'failed', error = ${msg}, attempts = ${attempts}, locked_until = null, updated_at = now() where id = ${post.id} and lock_owner is not distinct from ${post.lock_owner ?? null} returning id`).length) return 'handed over';
-  await logEvent({ postId: post.id, accountId: post.account_id, level: 'error', message: `Failed: ${msg}` });
+  const why = errorsTotal >= MAX_TOTAL_ERRORS && (e.transient || e.retryAfterSec) ? `${msg} (gave up after ${errorsTotal} tries; tap Retry to try again)` : msg;
+  if (!(await sql`update postroom.posts set status = 'failed', error = ${why}, attempts = ${attempts}, locked_until = null, updated_at = now() where id = ${post.id} and lock_owner is not distinct from ${post.lock_owner ?? null} returning id`).length) return 'handed over';
+  await logEvent({ postId: post.id, accountId: post.account_id, level: 'error', message: `Failed: ${why}` });
   await notify({ kind: 'failed', postId: post.id, accountId: post.account_id, url: '/#/queue', title: 'A post failed', body: msg.slice(0, 200) });
   return 'failed';
 }

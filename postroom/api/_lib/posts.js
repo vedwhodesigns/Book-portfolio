@@ -235,7 +235,7 @@ function keepProgress(upload) {
   const u = upload || {};
   // an Instagram container may already be live (the "published" reply got lost): keep it so the retry checks it
   // instead of posting a second copy
-  if (u.video_id || u.media_id || u.publish_id || u.stage === 'published') return u;
+  if (u.video_id || u.media_id || u.publish_id || u.stage === 'published') return { ...u, errors_total: 0 };
   if (u.container_id && u.stage === 'processing') return { stage: 'processing', container_id: u.container_id, children: u.children || [], src: u.src };
   return {};
 }

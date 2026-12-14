@@ -1870,3 +1870,21 @@ test('stats: a blank or 0 from a platform never wipes a total already counted; r
     await sql`update postroom.accounts set status = 'disconnected' where id = ${xa.id}`;
   }
 });
+
+test('retries: a platform that fails every time gives up after 10 tries in total, even when each try looked like progress', { skip }, async () => {
+  const [p] = await sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at, approved_at, attempts, upload, lock_owner)
+    values ('00000000-0000-0000-0000-00000000000a', 'instagram', 'image', 'loop test', '{}', 'processing', now(), now(), 1,
+      ${sql.json({ errors_total: 8, container_id: 'c1', stage: 'container' })}, null) returning *`;
+  try {
+    const e = () => new core.PlatformError('Instagram: An unknown error has occurred.', { transient: true });
+    assert.match(await publisher.handleError(p, e()), /^retry/, 'the 9th failure still retries');
+    const [mid] = await sql`select * from postroom.posts where id = ${p.id}`;
+    assert.equal(mid.upload.errors_total, 9);
+    assert.equal(await publisher.handleError(mid, e()), 'failed', 'the 10th gives up');
+    const [end] = await sql`select status, error from postroom.posts where id = ${p.id}`;
+    assert.equal(end.status, 'failed');
+    assert.match(end.error, /gave up after 10 tries/);
+  } finally {
+    await sql`delete from postroom.posts where id = ${p.id}`;
+  }
+});
