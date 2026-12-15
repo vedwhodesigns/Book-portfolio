@@ -9,24 +9,25 @@ const KEYS = {
   x: { fields: [['X_CLIENT_ID', 'X OAuth 2.0 Client ID'], ['X_CLIENT_SECRET', 'X OAuth 2.0 Client Secret']], where: 'console.x.com → your app → Keys and tokens → OAuth 2.0 Client ID and Client Secret' },
 };
 
-// Flip only after Meta approves the app (App Review) and it is switched to Live: until then Meta hides replies and DMs
-// sent through Postroom from followers, so Postroom hands them to the Instagram / Facebook apps instead.
+// Meta hides what an app in Development mode writes (comment replies, DMs) from everyone without a role on the app.
+// Postroom is used only by its owner, who has a role, so Standard Access is enough: switching the Meta app to Live
+// makes replies visible without App Review (Meta docs: Access Levels). DMs to followers still need Advanced Access.
 function MetaLive() {
   const { config, toast, refresh } = useApp();
   const [busy, setBusy] = useState(false);
   const set = async (on) => {
-    if (on && !confirm('Only switch this on once Meta has approved Postroom (App Review) and the app shows "Live" in Meta for Developers. Otherwise replies stay hidden from followers.')) return;
+    if (on && !confirm('First switch the Meta app to Live: developers.facebook.com → My Apps → Postroom → "App Mode" at the top → Live. Done that?')) return;
     setBusy(true);
-    try { await api('settings', { method: 'POST', body: { META_APP_LIVE: on ? 'true' : '' } }); await refresh(); toast(on ? 'Replies and DMs now send from Postroom' : 'Replies and DMs go through the apps'); }
+    try { await api('settings', { method: 'POST', body: { META_APP_LIVE: on ? 'true' : '' } }); await refresh(); toast(on ? 'Comment replies now post from Postroom' : 'Comment replies go through the apps again'); }
     catch (e) { toast(e.message, 'bad'); } finally { setBusy(false); }
   };
   return (
     <section class="card pad">
-      <h2 class="row"><PfMark platform="instagram" size={16} /> Meta app approval</h2>
+      <h2 class="row"><PfMark platform="instagram" size={16} /> Meta app mode</h2>
       <p class="small muted" style={{ marginTop: 0 }}>{config.meta_live
-        ? 'The Meta app is Live: comment replies and DMs send straight from Postroom.'
-        : "Meta hasn't approved the Postroom app yet (it is in Development mode), so replies and DMs sent through it are hidden from your followers. Until then Postroom copies your reply and opens the post or chat in Instagram / Facebook, and automations are paused. Posting and stats are not affected."}</p>
-      <button class="btn sm" disabled={busy} onClick={() => set(!config.meta_live)}>{busy ? <Spinner /> : null}{config.meta_live ? 'Switch back to sending through the apps' : 'Meta approved it and it is Live'}</button>
+        ? 'Live: comment replies post from Postroom and everyone can see them. DMs still use Copy & open until Meta approves messaging.'
+        : 'The Meta app is in Development mode, so Meta hides replies sent through it from your followers; Postroom uses Copy & open meanwhile. Switch the app to Live in Meta for Developers (App Mode at the top), then tap below. Posting and stats are not affected.'}</p>
+      <button class="btn sm" disabled={busy} onClick={() => set(!config.meta_live)}>{busy ? <Spinner /> : null}{config.meta_live ? 'Back to Copy & open' : 'The Meta app is Live now'}</button>
     </section>
   );
 }

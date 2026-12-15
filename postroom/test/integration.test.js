@@ -9,7 +9,7 @@ const skip = !URL_ && 'set TEST_DATABASE_URL to run integration tests';
 Object.assign(process.env, {
   DATABASE_URL: URL_ || '', ENCRYPTION_KEY: 'k', SESSION_SECRET: 's', APP_URL: 'https://app.test', APP_PASSWORD: 'pw',
   CRON_SECRET: 'cron', MCP_KEY: 'mcpkey', IG_APP_ID: 'x', IG_APP_SECRET: 'y', GOOGLE_CLIENT_ID: 'g', GOOGLE_CLIENT_SECRET: 'h',
-  TIKTOK_CLIENT_KEY: 't', TIKTOK_CLIENT_SECRET: 'u', RESEARCH_KEY: 'rk', STORAGE: 'local', LOCAL_MEDIA_DIR: '/var/tmp/pr-test-media', META_APP_LIVE: 'true',
+  TIKTOK_CLIENT_KEY: 't', TIKTOK_CLIENT_SECRET: 'u', RESEARCH_KEY: 'rk', STORAGE: 'local', LOCAL_MEDIA_DIR: '/var/tmp/pr-test-media', META_APP_LIVE: 'true', META_DM_API: 'true',
 });
 const MB = 1024 * 1024;
 const VIDEO_SIZE = 70 * MB + 5;
@@ -2017,11 +2017,15 @@ test('Meta app not Live yet: Instagram/Facebook replies and DMs are not sent thr
   try {
     await assert.rejects(sendCommentReply(c.id, 'thanks'), /hidden from your followers/);
     await assert.rejects(inbox.sendDM(a, { igsid: '123', text: 'hi' }), /hidden from your followers/);
+    // Live without messaging approval: comment replies post, DMs still wait
+    process.env.META_APP_LIVE = 'true'; process.env.META_DM_API = '';
+    await assert.rejects(inbox.sendDM(a, { igsid: '123', text: 'hi' }), /hidden from your followers/);
+    process.env.META_APP_LIVE = '';
     const login = await call('POST', 'login', { body: { password: 'pw' } });
     const cfg = await call('GET', 'config', { headers: { cookie: login.headers['set-cookie'].split(';')[0] } });
     assert.equal(cfg.body.meta_live, false, 'the app shows Copy & open instead of Send');
   } finally {
-    process.env.META_APP_LIVE = 'true';
+    process.env.META_APP_LIVE = 'true'; process.env.META_DM_API = 'true';
     await sql`delete from postroom.ig_comments where account_id = ${a.id}`;
     await sql`update postroom.accounts set status = 'disconnected' where id = ${a.id}`;
   }

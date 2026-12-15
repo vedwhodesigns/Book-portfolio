@@ -213,7 +213,7 @@ export function CommentsList({ compact = false }) {
         </div>
       )}
       {metaWaiting && view === 'review' && (
-        <div class="cm-note" style={{ marginBottom: 10 }}><Icon name="alert" size={14} /> Meta hasn't approved Postroom yet, so Instagram and Facebook hide replies sent from here from your followers. Tap <b>Copy &amp; open</b>, paste the reply in the app and send it there. YouTube replies still send from here.</div>
+        <div class="cm-note" style={{ marginBottom: 10 }}><Icon name="alert" size={14} /> The Meta app is in Development mode, so Instagram and Facebook hide replies sent from here from your followers. Switch it to Live (Settings → Meta app mode) and Send works again; until then tap <b>Copy &amp; open</b> and send it in the app. YouTube replies send from here.</div>
       )}
       {view === 'review' && unwritten.length > 0 && !selecting && (
         <button class="btn block cm-all" disabled={writing || bulk} onClick={replyAll}>{writing ? <Spinner /> : <Icon name="sparkle" size={15} />} {writing ? 'Writing replies…' : `Reply to all ${unwritten.length}`}</button>
