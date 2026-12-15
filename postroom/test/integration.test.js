@@ -9,7 +9,7 @@ const skip = !URL_ && 'set TEST_DATABASE_URL to run integration tests';
 Object.assign(process.env, {
   DATABASE_URL: URL_ || '', ENCRYPTION_KEY: 'k', SESSION_SECRET: 's', APP_URL: 'https://app.test', APP_PASSWORD: 'pw',
   CRON_SECRET: 'cron', MCP_KEY: 'mcpkey', IG_APP_ID: 'x', IG_APP_SECRET: 'y', GOOGLE_CLIENT_ID: 'g', GOOGLE_CLIENT_SECRET: 'h',
-  TIKTOK_CLIENT_KEY: 't', TIKTOK_CLIENT_SECRET: 'u', RESEARCH_KEY: 'rk', STORAGE: 'local', LOCAL_MEDIA_DIR: '/var/tmp/pr-test-media', META_APP_LIVE: 'true', META_DM_API: 'true',
+  TIKTOK_CLIENT_KEY: 't', TIKTOK_CLIENT_SECRET: 'u', RESEARCH_KEY: 'rk', STORAGE: 'local', LOCAL_MEDIA_DIR: '/var/tmp/pr-test-media', 
 });
 const MB = 1024 * 1024;
 const VIDEO_SIZE = 70 * MB + 5;
@@ -2006,26 +2006,26 @@ test('phone uploads arrive in 8 MB pieces: retries and gaps resume, done joins t
   assert.equal(file.toString('utf8', 995, 1005), 'aaaaabbbbb');
 });
 
-test('Meta app not Live yet: Instagram/Facebook replies and DMs are not sent through the API (they would be hidden), YouTube still is', { skip }, async () => {
+test('replies switched to Copy & open: Instagram/Facebook replies and DMs are not sent through the API, YouTube still is', { skip }, async () => {
   const { sendCommentReply } = await import('../api/_lib/commentreplies.js');
   const inbox = await import('../api/_lib/inbox.js');
   const [a] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status)
     values ('instagram', 'LIVE1', 'livetest', ${core.encrypt('t')}, 'active') returning *`;
   const [c] = await sql`insert into postroom.ig_comments (account_id, platform, comment_id, media_external_id, text, created_at)
     values (${a.id}, 'instagram', 'c-live', 'm1', 'nice', now()) returning *`;
-  process.env.META_APP_LIVE = '';
+  process.env.META_APP_LIVE = 'false';
   try {
-    await assert.rejects(sendCommentReply(c.id, 'thanks'), /hidden from your followers/);
-    await assert.rejects(inbox.sendDM(a, { igsid: '123', text: 'hi' }), /hidden from your followers/);
+    await assert.rejects(sendCommentReply(c.id, 'thanks'), /switched off/);
+    await assert.rejects(inbox.sendDM(a, { igsid: '123', text: 'hi' }), /switched off/);
     // Live without messaging approval: comment replies post, DMs still wait
-    process.env.META_APP_LIVE = 'true'; process.env.META_DM_API = '';
-    await assert.rejects(inbox.sendDM(a, { igsid: '123', text: 'hi' }), /hidden from your followers/);
-    process.env.META_APP_LIVE = '';
+    process.env.META_APP_LIVE = ''; process.env.META_DM_API = 'false';
+    await assert.rejects(inbox.sendDM(a, { igsid: '123', text: 'hi' }), /switched off/);
+    process.env.META_APP_LIVE = 'false';
     const login = await call('POST', 'login', { body: { password: 'pw' } });
     const cfg = await call('GET', 'config', { headers: { cookie: login.headers['set-cookie'].split(';')[0] } });
     assert.equal(cfg.body.meta_live, false, 'the app shows Copy & open instead of Send');
   } finally {
-    process.env.META_APP_LIVE = 'true'; process.env.META_DM_API = 'true';
+    process.env.META_APP_LIVE = ''; process.env.META_DM_API = '';
     await sql`delete from postroom.ig_comments where account_id = ${a.id}`;
     await sql`update postroom.accounts set status = 'disconnected' where id = ${a.id}`;
   }

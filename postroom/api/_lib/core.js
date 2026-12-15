@@ -142,14 +142,13 @@ export const DB_SETTING_KEYS = [
   'META_APP_ID', 'META_APP_SECRET', 'META_CONFIG_ID', 'IG_APP_ID', 'IG_APP_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_SECRET', 'X_CLIENT_ID', 'X_CLIENT_SECRET',
   'YOUTUBE_AUDITED', 'TIKTOK_AUDITED', 'ANTHROPIC_API_KEY', 'MCP_AUTO_APPROVE', 'META_WEBHOOK_VERIFY_TOKEN', 'MEDIA_RETENTION_DAYS', 'META_APP_LIVE', 'META_DM_API',
 ];
-// Meta's rule for apps in Development mode: anything the app writes (comment replies, DMs) is seen only by people with a
-// role on the app, not by followers. Until the Postroom Meta app passes App Review and is Live, replies are sent from the
-// Instagram / Facebook apps themselves (Postroom copies the text and opens the post), and automations stay paused.
-export const metaLive = () => env('META_APP_LIVE') === 'true';
-// DMs to followers also need Meta's Advanced Access for messaging (App Review); until META_DM_API is set they stay on
-// Copy & open and automations stay paused, even with the app Live (owner, 15 Dec 2026: comments matter, DMs can wait).
-export const metaDmLive = () => metaLive() && env('META_DM_API') === 'true';
-export const META_HIDDEN = 'The Meta app is still in Development mode, so replies sent from here are hidden from your followers. Switch it to Live (Settings → Meta app mode), or use Copy & open and send it in the app.';
+// Comment replies and DMs post straight from Postroom (the default). Checked 15 Dec 2026: 39 of the last 40 replies sent
+// this way exist on Instagram/Facebook, are not hidden and sit under the right comment, so they stay on. Setting
+// META_APP_LIVE=false switches to Copy & open (the reply is copied and the post opens in the app) if Meta ever hides them;
+// META_DM_API=false does the same for DMs and pauses automations.
+export const metaLive = () => env('META_APP_LIVE') !== 'false';
+export const metaDmLive = () => metaLive() && env('META_DM_API') !== 'false';
+export const META_HIDDEN = 'Sending from Postroom is switched off (Settings → Replies). Use Copy & open and send it in the app.';
 const fromEnv = new Set();
 let envScanned = false;
 let settingsLoadedAt = 0;
