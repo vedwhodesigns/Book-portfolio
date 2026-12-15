@@ -179,6 +179,7 @@ export const TOOLS = [
   { name: 'draft_dm_reply', description: 'Save a suggested reply on a DM conversation. It is NOT sent: the user reviews and sends it from Postroom → Inbox. Keep it brief, in their language, and never invent prices, dates or links.', inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Conversation id from inbox_threads' }, text: { type: 'string' } }, required: ['id', 'text'] } },
   { name: 'comment_replies', description: 'Comments on our Instagram and YouTube posts with Claude\'s suggested public replies waiting for review (status draft or needs_you, with a note why). Replies are only posted when the owner approves them in Postroom → Inbox → Comments.', inputSchema: { type: 'object', properties: { all: { type: 'boolean', description: 'Include already handled comments too' } } } },
   { name: 'copy_to_x', description: 'Make X (Twitter) copies of already-published Instagram reels or single-image posts (not carousels), with a short X caption. They wait for the owner\'s Approve in Postroom, like any post. Needs the brand\'s X account connected.', inputSchema: { type: 'object', properties: { post_ids: { type: 'array', items: { type: 'string' }, description: 'Instagram post ids (from list_posts)' }, minutes_apart: { type: 'number', description: 'Space the copies out (default 30)' } }, required: ['post_ids'] } },
+  { name: 'meta_app_live', description: 'Tell Postroom the Meta app (Postroom, developers.facebook.com) is published (Live) or back in Development. Live: Instagram/Facebook comment replies post straight from Postroom and everyone sees them. Development: replies would be hidden, so the app uses Copy & open. Only set live=true after checking the Meta app really is Live.', inputSchema: { type: 'object', properties: { live: { type: 'boolean' } }, required: ['live'] } },
   { name: 'app_health', description: 'What went wrong lately: app crashes on the owner\'s phone (with the screen and error), posts that failed or are stuck, and post warnings, last 3 days by default. Use it when the owner says something "crashed", "didn\'t post" or "is buggy".', inputSchema: { type: 'object', properties: { days: { type: 'number', description: 'How far back (default 3)' } } } },
   { name: 'india_trends', description: 'What is trending on X in India right now (checked every hour, 7 am to 11 pm IST) and the trends picked in the last 24 hours as fitting Bharat in 8bit, each with what happened, a static idea and the news outlets to cite. Use it before making the day\'s news statics: post what is trending the same day. Pass refresh to check right now.', inputSchema: { type: 'object', properties: { refresh: { type: 'boolean', description: 'Check the trends now instead of returning the last hourly check' } } } },
   { name: 'sync_replied_comments', description: 'Check every waiting comment (last 14 days) on Instagram, Facebook and YouTube for a reply the owner already made in the apps themselves, and mark those replied so Postroom never answers twice. Returns counts per platform.', inputSchema: { type: 'object', properties: { debug: { type: 'boolean', description: 'Include a few raw samples of what the platforms returned' } } } },
@@ -291,6 +292,12 @@ async function callTool(name, a = {}) {
         if (typeof xid === 'string') i++;
       }
       return { copies: out, note: 'They wait for the owner to tap Approve in Postroom.' };
+    }
+    case 'meta_app_live': {
+      const { saveSettings, loadSettings } = await import('./core.js');
+      await saveSettings({ META_APP_LIVE: a.live ? 'true' : '' });
+      await loadSettings({ force: true });
+      return { meta_live: !!a.live, comments: a.live ? 'Replies post from Postroom' : 'Copy & open (replies would be hidden)' };
     }
     case 'app_health': {
       const days = Math.min(30, Math.max(1, Number(a.days) || 3));
