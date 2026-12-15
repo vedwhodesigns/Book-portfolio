@@ -149,6 +149,11 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('content-security-policy', "default-src 'none'; sandbox");
       return serveFile(req, res, path.join(LOCAL_DIR(), name), { cache: true });
     }
+    if (u.pathname.startsWith('/review-file/')) {
+      // film review media (renders, voice notes, stills) straight from this PC, signed-in owner only (REVIEW.md)
+      if (!core.isAuthed(req)) { res.writeHead(401, { 'content-type': 'text/plain' }); return res.end('Sign in first'); }
+      return (await import('../api/_lib/review.js')).serveReviewFile(req, res, u.pathname);
+    }
     const rel = u.pathname === '/' ? 'index.html' : decodeURIComponent(u.pathname.slice(1));
     const safe = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
     return serveFile(req, res, path.join(ROOT, 'public', safe), { cache: !NO_CACHE.has(safe) && /\.(png|svg|jpg)$/.test(safe) });

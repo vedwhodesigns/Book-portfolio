@@ -1,0 +1,500 @@
+// Film review (9 Dec 2026): the owner reviews cuts, shots and storyboard panels on the phone and leaves notes (typed,
+// drawn, spoken, photos, links); Claude reads them through MCP (review_notes) and answers each one (reply_note) with a
+// status: new → fixing → fixed → approved (owner ✓) or rejected (owner ✗, back to Claude).
+// Renders stay on this PC: versions point at mp4 files by path and are streamed with byte ranges from /review-file/…
+// Owner uploads (voice clips, drawings, photos, finger sketches) are kept in .data/review/<film>/.
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn, execFile } from 'node:child_process';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+import { db, HttpError } from './core.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const REVIEW_DIR = path.join(ROOT, '.data', 'review');
+const VIDEOS = process.env.REVIEW_VIDEOS_DIR || 'C:\\Users\\This PC\\Videos';
+/** Folders /review-file may serve from. Anything else is refused. */
+export const ROOTS = () => [VIDEOS, REVIEW_DIR, ...String(process.env.REVIEW_ROOTS || '').split(';').filter(Boolean)].map((r) => path.resolve(r));
+// Server copy (15 Dec): the database is shared, so stored paths are the PC's Windows paths. Off Windows, a path under the
+// PC's Videos folder (REVIEW_PC_VIDEOS) is read from REVIEW_VIDEOS_DIR, and one under the PC's .data/review (REVIEW_PC_DATA)
+// from this copy's .data/review. Links keep the original path, so they stay valid on both machines.
+const PC_MAP = () => [
+  [process.env.REVIEW_PC_VIDEOS || 'C:\\Users\\This PC\\Videos', VIDEOS],
+  [process.env.REVIEW_PC_DATA || 'C:\\Users\\This PC\\postroom-server\\.data\\review', REVIEW_DIR],
+];
+/** Where a stored file actually is on this machine (same path on the PC). */
+export function localPath(file) {
+  if (!file || process.platform === 'win32' || /^https?:\/\//.test(file)) return file;
+  const s = String(file).replace(/\\/g, '/');
+  for (const [from, to] of PC_MAP()) {
+    const pre = String(from).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    if (s.toLowerCase() === pre || s.toLowerCase().startsWith(pre + '/')) return path.join(to, ...s.slice(pre.length).split('/').filter(Boolean));
+  }
+  return file;
+}
+
+const STATUSES = ['new', 'fixing', 'fixed', 'approved', 'rejected'];
+const OPEN = ['new', 'fixing', 'rejected'];
+const isUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s || ''));
+const num = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+const now = () => new Date().toISOString();
+
+// ---------------------------------------------------------------- files
+const MEDIA_TYPES = {
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
+  '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.aac': 'audio/aac',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif',
+};
+const under = (file, roots = ROOTS()) => {
+  const f = path.resolve(file).toLowerCase();
+  return roots.some((r) => f === r.toLowerCase() || f.startsWith(r.toLowerCase() + path.sep));
+};
+/** Absolute path for a file the pipeline names: absolute as given, or relative to the film's folder. */
+export function resolveFile(p, folder) {
+  if (!p) return null;
+  const s = String(p).trim().replace(/^file:\/\//, '');
+  if (/^https?:\/\//.test(s)) return s;
+  return path.isAbsolute(s) ? path.resolve(s) : path.resolve(folder || VIDEOS, s);
+}
+/** URL the app uses for a stored file (relative, so it works on localhost and over Tailscale). */
+export function fileUrl(file) {
+  if (!file) return null;
+  if (/^https?:\/\//.test(file)) return file;
+  let v = '';
+  try { v = `?m=${Math.round(fs.statSync(localPath(file)).mtimeMs).toString(36)}`; } catch { /* missing file: still give a link */ }
+  return `/review-file/${Buffer.from(file, 'utf8').toString('base64url')}/${encodeURIComponent(path.basename(file))}${v}`;
+}
+
+/** Stream a file under the review roots with byte ranges (video seeking). Called by scripts/serve.mjs; auth checked there. */
+export function serveReviewFile(req, res, pathname) {
+  const m = /^\/review-file\/([A-Za-z0-9_-]+)(?:\/|$)/.exec(pathname);
+  let file = null;
+  try { file = m ? localPath(Buffer.from(m[1], 'base64url').toString('utf8')) : null; } catch { /* bad link */ }
+  const type = file && MEDIA_TYPES[path.extname(file).toLowerCase()];
+  if (!file || !type || !path.isAbsolute(file) || !under(file)) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
+    const base = { 'content-type': type, 'accept-ranges': 'bytes', 'x-content-type-options': 'nosniff', 'cache-control': 'private, no-cache',
+      'content-security-policy': "default-src 'none'; sandbox", 'last-modified': st.mtime.toUTCString() };
+    const pipe = (opts) => fs.createReadStream(file, opts).on('error', () => res.destroy()).pipe(res);
+    const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+    if (range && (range[1] || range[2])) {
+      const start = range[1] ? Number(range[1]) : Math.max(0, st.size - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), st.size - 1) : st.size - 1;
+      if (start >= st.size) { res.writeHead(416, { 'content-range': `bytes */${st.size}` }); return res.end(); }
+      res.writeHead(206, { ...base, 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${st.size}` });
+      return req.method === 'HEAD' ? res.end() : pipe({ start, end });
+    }
+    res.writeHead(200, { ...base, 'content-length': st.size });
+    return req.method === 'HEAD' ? res.end() : pipe();
+  });
+}
+
+const EXT_OK = /^(webm|m4a|mp4|ogg|wav|mp3|aac|png|jpg|jpeg|webp|heic|gif)$/;
+/** Owner upload from the phone (raw body): a voice clip, a drawing, a photo, a finger sketch. Returns the stored path. */
+export async function saveUpload(req, { film, kind, ext }) {
+  const f = await getFilm(film);
+  const e = String(ext || '').toLowerCase().replace(/^\./, '').replace(/;.*$/, '');
+  if (!EXT_OK.test(e)) throw new HttpError(400, 'That file type is not accepted here.');
+  const k = ['voice', 'drawing', 'photo', 'sketch', 'clip'].includes(kind) ? kind : 'file';
+  const dir = path.join(REVIEW_DIR, f.slug || f.id);
+  await fsp.mkdir(dir, { recursive: true });
+  const file = path.join(dir, `${k}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}.${e}`);
+  let size = 0;
+  const cap = 200 * 1024 * 1024;
+  await pipeline(req, async function* (src) { for await (const c of src) { size += c.length; if (size > cap) throw new HttpError(413, 'Too large'); yield c; } }, fs.createWriteStream(file));
+  if (!size) { await fsp.rm(file, { force: true }); throw new HttpError(400, 'The upload was empty.'); }
+  return { file, url: fileUrl(file), size };
+}
+
+// ---------------------------------------------------------------- tools on this PC (ffmpeg, whisper)
+const exe = (name) => {
+  const winget = path.join(process.env.LOCALAPPDATA || 'C:\\Users\\This PC\\AppData\\Local', 'Microsoft', 'WinGet', 'Links', `${name}.exe`);
+  return fs.existsSync(winget) ? winget : name;
+};
+const run = (cmd, args, ms = 60000) => new Promise((resolve, reject) => {
+  execFile(cmd, args, { timeout: ms, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => (err ? reject(Object.assign(err, { stderr })) : resolve(String(stdout))));
+});
+async function probeDuration(file) {
+  try { return num((await run(exe('ffprobe'), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file], 20000)).trim()); } catch { return null; }
+}
+/** A small still of a version at time t (cached). */
+export async function thumb(versionId, t) {
+  const [v] = await db()`select * from postroom.review_versions where id = ${versionId}`;
+  if (!v) throw new HttpError(404, 'Version not found.');
+  const sec = Math.max(0, num(t) || 0);
+  const dir = path.join(REVIEW_DIR, 'thumbs');
+  let mt = 0;
+  const src = localPath(v.file);
+  try { mt = Math.round(fs.statSync(src).mtimeMs / 1000); } catch { throw new HttpError(404, 'The render file is missing on the PC.'); }
+  const out = path.join(dir, `${v.id}-${mt.toString(36)}-${Math.round(sec * 1000)}.jpg`);
+  if (!fs.existsSync(out)) {
+    await fsp.mkdir(dir, { recursive: true });
+    await run(exe('ffmpeg'), ['-v', 'error', '-y', '-ss', String(sec), '-i', src, '-frames:v', '1', '-vf', 'scale=360:-2', '-q:v', '4', out], 30000);
+  }
+  return out;
+}
+
+// Voice notes are written out on this PC (faster-whisper, scripts/review_transcribe.py), one clip at a time.
+let voiceQueue = Promise.resolve();
+function transcribe(noteId, file, hint) {
+  voiceQueue = voiceQueue.then(() => new Promise((done) => {
+    const out = `${file}.txt`;
+    const p = spawn(process.env.PYTHON || 'python', [path.join(ROOT, 'scripts', 'review_transcribe.py'), file, out, hint || ''], { cwd: ROOT, windowsHide: true, env: { ...process.env, PATH: `${path.dirname(exe('ffmpeg'))};${process.env.PATH || ''}` } });
+    let err = '';
+    p.stderr.on('data', (d) => { err += d; if (err.length > 4000) err = err.slice(-4000); });
+    const finish = async (ok) => {
+      try {
+        const text = ok && fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '';
+        await db()`update postroom.review_notes set transcript = ${text || null}, transcript_status = ${ok ? 'done' : 'failed'}, updated_at = now() where id = ${noteId}`;
+        if (!ok) console.error(`${new Date().toISOString()} voice note ${noteId} not transcribed: ${err.slice(-400)}`);
+      } catch (e) { console.error(`voice note ${noteId}: ${e.message}`); }
+      done();
+    };
+    p.on('error', () => finish(false));
+    p.on('close', (code) => finish(code === 0));
+  }));
+  return voiceQueue;
+}
+
+// ---------------------------------------------------------------- shapes
+function normWords(w) {
+  if (!Array.isArray(w)) return [];
+  return w.map((x) => (Array.isArray(x) ? { w: String(x[0]), s: num(x[1]), e: num(x[2]) } : { w: String(x.w ?? x.word ?? x.text ?? ''), s: num(x.s ?? x.start), e: num(x.e ?? x.end) }))
+    .filter((x) => x.w && x.s != null).map((x) => ({ ...x, e: x.e ?? x.s + 0.3 }));
+}
+function normShots(list) {
+  // an array of shots, {shots: [...]}, or a map {T01: [start, end], …} / {shots: {T01: [start, end]}} (overlay timing files)
+  const src = Array.isArray(list) ? list : list?.shots ?? list;
+  const arr = Array.isArray(src) ? src : src && typeof src === 'object'
+    ? Object.entries(src).filter(([k, v]) => !k.startsWith('_') && (Array.isArray(v) || (v && typeof v === 'object'))).map(([k, v]) => (Array.isArray(v) ? { key: k, start: v[0], end: v[1] } : { key: k, ...v }))
+    : [];
+  return arr.map((s, i) => ({
+    key: String(s.key ?? s.id ?? s.shot ?? `S${String(i + 1).padStart(2, '0')}`).slice(0, 40),
+    idx: i,
+    name: s.name ?? s.title ?? null,
+    start_s: num(s.start_s ?? s.start ?? s.s) ?? 0,
+    end_s: num(s.end_s ?? s.end ?? s.e) ?? 0,
+    vo: s.vo ?? s.line ?? s.voice ?? null,
+    still: s.still ?? s.image ?? s.panel ?? null,
+  }));
+}
+const withUrls = (o, keys) => { const r = { ...o }; for (const k of keys) r[`${k}_url`] = fileUrl(o[k]); return r; };
+const mediaList = (list) => (Array.isArray(list) ? list : []).map((m) => ({ ...m, url: m.file ? fileUrl(m.file) : m.url || null }));
+function noteOut(n) {
+  return { ...withUrls(n, ['voice', 'drawing']), attachments: mediaList(n.attachments), reply_media: mediaList(n.reply_media) };
+}
+
+// ---------------------------------------------------------------- films
+export async function getFilm(ref) {
+  if (!ref) throw new HttpError(400, 'Which film? Give its id or slug.');
+  const r = String(ref).trim();
+  const [f] = isUuid(r) ? await db()`select * from postroom.review_films where id = ${r}`
+    : await db()`select * from postroom.review_films where lower(slug) = ${r.toLowerCase()} or lower(title) = ${r.toLowerCase()} limit 1`;
+  if (!f) throw new HttpError(404, `No review film "${r}".`);
+  return f;
+}
+const slugify = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+
+/** Create a film, or update it when its slug (or id) exists. */
+// Caption settings the owner sets in Review → Captions. Positions are fractions of the 9:16 frame; size is px at 1080 wide.
+const CAPTION_PRESETS = ['house', 'bold', 'clean'];
+export function normCaptions(c = {}) {
+  const num = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : d);
+  const fixes = {};
+  for (const [k, v] of Object.entries(c.fixes || {})) if (/^\d+$/.test(k) && String(v).trim()) fixes[k] = String(v).trim().slice(0, 60);
+  return {
+    preset: CAPTION_PRESETS.includes(c.preset) ? c.preset : 'house',
+    y: num(c.y, 0.08, 0.92, 0.72),
+    size: Math.round(num(c.size, 28, 120, 52)),
+    per_line: Math.round(num(c.per_line, 1, 6, 3)),
+    upper: c.upper !== false,
+    fixes,
+    note: c.note ? String(c.note).slice(0, 500) : undefined,
+  };
+}
+
+export async function saveFilm(input = {}) {
+  const slug = slugify(input.slug || input.title);
+  if (!slug) throw new HttpError(400, 'A film needs a title or slug.');
+  let existing = null;
+  try { existing = await getFilm(input.id || slug); } catch { /* new */ }
+  const words = input.words ? normWords(input.words) : null;
+  const idea = input.idea_id && isUuid(input.idea_id) ? input.idea_id : null;
+  if (existing) {
+    const [f] = await db()`update postroom.review_films set
+        title = ${input.title ?? existing.title}, brand = ${input.brand ?? existing.brand},
+        idea_id = ${idea ?? existing.idea_id}, folder = ${input.folder ? path.resolve(input.folder) : existing.folder},
+        words = ${words ? db().json(words) : existing.words}, status = ${input.status ?? existing.status},
+        captions = ${input.captions ? db().json({ ...normCaptions(input.captions), updated_at: new Date().toISOString() }) : db().json(existing.captions ?? {})}, updated_at = now()
+      where id = ${existing.id} returning *`;
+    return f;
+  }
+  const [f] = await db()`insert into postroom.review_films (slug, title, brand, idea_id, folder, words)
+    values (${slug}, ${input.title || slug}, ${input.brand || null}, ${idea}, ${input.folder ? path.resolve(input.folder) : null}, ${db().json(words || [])}) returning *`;
+  return f;
+}
+
+export async function listFilms({ status = 'active' } = {}) {
+  const rows = await db()`select f.*, i.title as idea_title, i.stage as idea_stage,
+      (select count(*)::int from postroom.review_versions v where v.film_id = f.id) as versions,
+      (select max(n) from postroom.review_versions v where v.film_id = f.id) as latest_n,
+      (select v.id from postroom.review_versions v where v.film_id = f.id order by n desc limit 1) as latest_id,
+      (select count(*)::int from postroom.review_shots s where s.film_id = f.id) as shots,
+      (select count(*)::int from postroom.review_shots s where s.film_id = f.id and s.locked) as locked,
+      (select count(*)::int from postroom.review_notes n where n.film_id = f.id and n.status = any(${OPEN})) as open,
+      (select count(*)::int from postroom.review_notes n where n.film_id = f.id and n.status = 'fixed') as to_check,
+      (select count(*)::int from postroom.review_notes n where n.film_id = f.id and n.status = 'approved') as approved,
+      (select max(greatest(n.updated_at, n.created_at)) from postroom.review_notes n where n.film_id = f.id) as last_note_at
+    from postroom.review_films f left join postroom.plan_ideas i on i.id = f.idea_id
+    where ${status === 'all' ? db()`true` : db()`f.status = ${status}`}
+    order by f.updated_at desc`;
+  return rows;
+}
+
+export async function filmDetail(ref) {
+  const f = await getFilm(ref);
+  const [versions, shots, panels, notes, idea] = await Promise.all([
+    db()`select * from postroom.review_versions where film_id = ${f.id} order by n desc`,
+    db()`select * from postroom.review_shots where film_id = ${f.id} order by start_s, idx`,
+    db()`select * from postroom.review_panels where film_id = ${f.id} order by idx, created_at`,
+    db()`select n.*, v.n as version_n from postroom.review_notes n left join postroom.review_versions v on v.id = n.version_id
+      where n.film_id = ${f.id} order by n.created_at desc`,
+    f.idea_id ? db()`select id, title, stage, brand from postroom.plan_ideas where id = ${f.idea_id}` : [],
+  ]);
+  return {
+    ...f,
+    words: normWords(f.words),
+    idea: idea[0] || null,
+    versions: versions.map((v) => ({ ...withUrls(v, ['file']), words: v.words ? normWords(v.words) : null })),
+    shots: shots.map((s) => withUrls(s, ['still'])),
+    panels: panels.map((p) => withUrls(p, ['image', 'sketch'])),
+    notes: notes.map(noteOut),
+  };
+}
+
+// ---------------------------------------------------------------- versions and shots (the pipeline writes these)
+/** Add a render as the film's next version. Creates the film when `film` is new and a title is given. */
+export async function addVersion({ film, title, brand, idea_id, folder, file, label, note, shots, shots_file, words, notify: wantNotify = true }) {
+  let f;
+  try { f = await getFilm(film); } catch (e) {
+    if (e.status !== 404) throw e;
+    f = await saveFilm({ slug: film, title: title || film, brand, idea_id, folder });
+  }
+  if (folder || idea_id || brand) f = await saveFilm({ id: f.id, slug: f.slug, folder, idea_id, brand });
+  const abs = resolveFile(file, f.folder);
+  if (!abs || !fs.existsSync(abs)) throw new HttpError(400, `Render not found on the PC: ${abs || file}`);
+  if (!under(abs)) throw new HttpError(400, `Renders must live under ${ROOTS().join(' or ')}.`);
+  const [{ n }] = await db()`select coalesce(max(n), 0)::int + 1 as n from postroom.review_versions where film_id = ${f.id}`;
+  const dur = await probeDuration(abs);
+  const w = words ? normWords(typeof words === 'string' ? JSON.parse(fs.readFileSync(resolveFile(words, f.folder), 'utf8')) : words) : null;
+  const [v] = await db()`insert into postroom.review_versions (film_id, n, label, file, note, duration_s, words)
+    values (${f.id}, ${n}, ${label || null}, ${abs}, ${note || null}, ${dur}, ${w ? db().json(w) : null}) returning *`;
+  if (w) await db()`update postroom.review_films set words = ${db().json(w)} where id = ${f.id}`;
+  let shotResult = null;
+  if (shots || shots_file) shotResult = await setShots({ film: f.id, shots, file: shots_file, version: v.id });
+  await db()`update postroom.review_films set updated_at = now() where id = ${f.id}`;
+  if (wantNotify !== false && process.env.REVIEW_PUSH !== 'off') {
+    const { notify } = await import('./notify.js');
+    await notify({ kind: 'review', title: `${f.title}: v${n} ready${label ? ` (${label})` : ''}`, body: note ? String(note).slice(0, 300) : 'Tap to review it.', url: `/#/review?film=${encodeURIComponent(f.slug || f.id)}` });
+  }
+  return { film: f.slug || f.id, version: { id: v.id, n, label: v.label, file: abs, duration_s: dur, url: fileUrl(abs) }, shots: shotResult };
+}
+
+/**
+ * Set the film's shots from the pipeline's JSON (array of {key|id, name, start, end, vo, still}, or {shots:[…]}), given
+ * inline or as a file path. Locked shots are never changed unless force=true; the answer lists what was held back.
+ */
+export async function setShots({ film, shots, file, version, force = false }) {
+  const f = await getFilm(film);
+  let list = shots;
+  if (!list && file) {
+    const abs = resolveFile(file, f.folder);
+    try { list = JSON.parse(fs.readFileSync(abs, 'utf8')); } catch (e) { throw new HttpError(400, `Could not read shots JSON ${abs}: ${e.message}`); }
+  }
+  if (typeof list === 'string') list = JSON.parse(list);
+  const norm = normShots(list);
+  if (!norm.length) throw new HttpError(400, 'No shots given.');
+  const existing = new Map((await db()`select * from postroom.review_shots where film_id = ${f.id}`).map((s) => [s.key, s]));
+  const held = [];
+  let saved = 0;
+  for (const s of norm) {
+    const old = existing.get(s.key);
+    const still = s.still ? resolveFile(s.still, f.folder) : null;
+    if (old?.locked && !force) {
+      const changed = Math.abs(old.start_s - s.start_s) > 0.02 || Math.abs(old.end_s - s.end_s) > 0.02 || (s.vo ?? old.vo) !== old.vo;
+      if (changed) held.push({ key: s.key, locked_at: old.locked_at, was: { start: old.start_s, end: old.end_s, vo: old.vo }, asked: { start: s.start_s, end: s.end_s, vo: s.vo } });
+      continue;
+    }
+    await db()`insert into postroom.review_shots (film_id, key, idx, name, start_s, end_s, vo, still)
+      values (${f.id}, ${s.key}, ${s.idx}, ${s.name}, ${s.start_s}, ${s.end_s}, ${s.vo}, ${still})
+      on conflict (film_id, key) do update set idx = excluded.idx, name = coalesce(excluded.name, postroom.review_shots.name),
+        start_s = excluded.start_s, end_s = excluded.end_s, vo = coalesce(excluded.vo, postroom.review_shots.vo),
+        still = coalesce(excluded.still, postroom.review_shots.still), updated_at = now()`;
+    saved++;
+  }
+  const v = version ? (await db()`select id from postroom.review_versions where (id::text = ${String(version)} or (film_id = ${f.id} and n::text = ${String(version).replace(/^v/i, '')})) limit 1`)[0]
+    : (await db()`select id from postroom.review_versions where film_id = ${f.id} order by n desc limit 1`)[0];
+  if (v) await db()`update postroom.review_versions set shots = ${db().json(norm)} where id = ${v.id}`;
+  await db()`update postroom.review_films set updated_at = now() where id = ${f.id}`;
+  return { saved, held_locked: held, note: held.length ? `${held.length} locked shot(s) were NOT changed. Ask the owner to unlock them first.` : undefined };
+}
+
+export async function updateShot(id, patch = {}) {
+  const [s] = await db()`select * from postroom.review_shots where id = ${id}`;
+  if (!s) throw new HttpError(404, 'Shot not found.');
+  const locked = patch.locked == null ? s.locked : !!patch.locked;
+  const status = ['review', 'changes', 'approved'].includes(patch.status) ? patch.status : s.status;
+  const [r] = await db()`update postroom.review_shots set locked = ${locked}, locked_at = ${locked ? (s.locked ? s.locked_at : new Date()) : null},
+      status = ${status}, updated_at = now() where id = ${id} returning *`;
+  return withUrls(r, ['still']);
+}
+
+// ---------------------------------------------------------------- storyboard panels
+export async function savePanel(filmRef, input = {}, id = null) {
+  const f = await getFilm(filmRef);
+  const pick = (k) => (input[k] === undefined ? undefined : input[k]);
+  if (id) {
+    const [p] = await db()`select * from postroom.review_panels where id = ${id} and film_id = ${f.id}`;
+    if (!p) throw new HttpError(404, 'Panel not found.');
+    const v = (k, d) => (pick(k) === undefined ? d : pick(k));
+    const [r] = await db()`update postroom.review_panels set idx = ${num(v('idx', p.idx)) ?? p.idx}, shot_key = ${v('shot_key', p.shot_key)},
+        image = ${input.image !== undefined ? resolveFile(input.image, f.folder) : p.image}, sketch = ${input.sketch !== undefined ? resolveFile(input.sketch, f.folder) : p.sketch},
+        vo = ${v('vo', p.vo)}, start_s = ${num(v('start_s', p.start_s))}, end_s = ${num(v('end_s', p.end_s))}, note = ${v('note', p.note)}, updated_at = now()
+      where id = ${id} returning *`;
+    return withUrls(r, ['image', 'sketch']);
+  }
+  const [{ next }] = await db()`select coalesce(max(idx), 0) + 1 as next from postroom.review_panels where film_id = ${f.id}`;
+  const [r] = await db()`insert into postroom.review_panels (film_id, idx, shot_key, image, sketch, vo, start_s, end_s, note, created_by)
+    values (${f.id}, ${num(input.idx) ?? next}, ${input.shot_key || null}, ${resolveFile(input.image, f.folder)}, ${resolveFile(input.sketch, f.folder)},
+      ${input.vo || null}, ${num(input.start_s)}, ${num(input.end_s)}, ${input.note || null}, ${input.created_by || 'owner'}) returning *`;
+  return withUrls(r, ['image', 'sketch']);
+}
+export async function deletePanel(id) {
+  await db()`delete from postroom.review_panels where id = ${id}`;
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- notes
+export async function addNote(filmRef, input = {}, { by = 'owner' } = {}) {
+  const f = await getFilm(filmRef);
+  const target = ['frame', 'shot', 'panel', 'word', 'film'].includes(input.target) ? input.target : 'frame';
+  const text = input.text ? String(input.text).slice(0, 8000) : null;
+  const voice = input.voice ? resolveFile(input.voice, f.folder) : null;
+  const drawing = input.drawing ? resolveFile(input.drawing, f.folder) : null;
+  for (const p of [voice, drawing]) if (p && !under(p)) throw new HttpError(400, 'File is outside the review folders.');
+  const attachments = (Array.isArray(input.attachments) ? input.attachments : []).slice(0, 12).map((a) => (
+    a.file ? { kind: a.kind || 'photo', file: resolveFile(a.file, f.folder), label: a.label || null } : { kind: 'link', url: String(a.url || '').slice(0, 1000), label: a.label || null }
+  )).filter((a) => a.file || /^https?:\/\//.test(a.url || ''));
+  if (!text && !voice && !drawing && !attachments.length) throw new HttpError(400, 'A note needs words, a voice clip, a drawing or an attachment.');
+  let versionId = input.version_id && isUuid(input.version_id) ? input.version_id : null;
+  if (!versionId) versionId = (await db()`select id from postroom.review_versions where film_id = ${f.id} order by n desc limit 1`)[0]?.id || null;
+  let shotKey = input.shot_key || null;
+  const t = num(input.t);
+  if (!shotKey && t != null) shotKey = (await db()`select key from postroom.review_shots where film_id = ${f.id} and start_s <= ${t} and end_s > ${t} order by start_s desc limit 1`)[0]?.key || null;
+  const [n] = await db()`insert into postroom.review_notes (film_id, version_id, target, shot_key, panel_id, word, t, text, drawing, voice, transcript_status, attachments, author, log)
+    values (${f.id}, ${versionId}, ${target}, ${shotKey}, ${input.panel_id && isUuid(input.panel_id) ? input.panel_id : null}, ${input.word || null}, ${t},
+      ${text}, ${drawing}, ${voice}, ${voice ? 'pending' : 'none'}, ${db().json(attachments)}, ${by},
+      ${db().json([{ at: now(), by, status: 'new', text: text ? text.slice(0, 200) : voice ? '(voice note)' : '(drawing)' }])}) returning *`;
+  await db()`update postroom.review_films set updated_at = now() where id = ${f.id}`;
+  if (voice) transcribe(n.id, voice, `${f.title}${f.brand ? `, ${f.brand}` : ''}`);
+  return noteOut(n);
+}
+
+/** Owner side: ✓ (approved), ✗ (rejected, with why), or edit the words; also reopen. */
+export async function ownerNote(id, patch = {}) {
+  const [n] = await db()`select * from postroom.review_notes where id = ${id}`;
+  if (!n) throw new HttpError(404, 'Note not found.');
+  const log = Array.isArray(n.log) ? n.log : [];
+  let status = n.status;
+  if (patch.status) {
+    if (!STATUSES.includes(patch.status)) throw new HttpError(400, 'Unknown status.');
+    status = patch.status;
+    log.push({ at: now(), by: 'owner', status, text: patch.why ? String(patch.why).slice(0, 2000) : undefined });
+  }
+  const text = patch.text !== undefined ? String(patch.text || '').slice(0, 8000) : n.text;
+  if (patch.why && !patch.status) log.push({ at: now(), by: 'owner', text: String(patch.why).slice(0, 2000) });
+  const [r] = await db()`update postroom.review_notes set status = ${status}, text = ${text}, log = ${db().json(log)},
+      decided_at = ${['approved', 'rejected'].includes(status) && status !== n.status ? new Date() : n.decided_at}, updated_at = now()
+    where id = ${id} returning *`;
+  return noteOut(r);
+}
+export async function deleteNote(id) {
+  await db()`delete from postroom.review_notes where id = ${id}`;
+  return { ok: true };
+}
+
+// "6 notes fixed" pushes: Claude's replies are gathered for a minute, then one notification per film
+const pendingFixed = new Map(); // film id → { count, timer, title, slug }
+async function sendFixedPush(f, count) {
+  pendingFixed.delete(f.id);
+  const { notify } = await import('./notify.js');
+  await notify({ kind: 'review', title: `${f.title}: ${count} note${count === 1 ? '' : 's'} fixed`, body: 'Tap to check them: ✓ or ✗ each one.', url: `/#/review?film=${encodeURIComponent(f.slug || f.id)}&tab=notes&filter=check` });
+}
+function queueFixedPush(f) {
+  if (process.env.REVIEW_PUSH === 'off') return; // the test harness never pushes
+  const cur = pendingFixed.get(f.id) || { count: 0, f };
+  clearTimeout(cur.timer);
+  cur.count += 1;
+  cur.timer = setTimeout(() => sendFixedPush(f, cur.count).catch(() => {}), Number(process.env.REVIEW_PUSH_DELAY_MS || 60000));
+  cur.timer.unref?.();
+  pendingFixed.set(f.id, cur);
+}
+/** Send the gathered "N notes fixed" pushes now (the command line calls this before it exits). */
+export async function flushFixedPushes() {
+  for (const cur of [...pendingFixed.values()]) { clearTimeout(cur.timer); await sendFixedPush(cur.f, cur.count); }
+}
+
+/** Claude side: reply to a note ("heard / changed"), move its status, attach before/after media. */
+export async function replyNote({ id, reply, status, media, notify: wantNotify = true }) {
+  const [n] = await db()`select * from postroom.review_notes where id = ${id}`;
+  if (!n) throw new HttpError(404, 'Note not found.');
+  if (status && !['new', 'fixing', 'fixed'].includes(status)) throw new HttpError(400, 'Claude can set new, fixing or fixed. Only the owner approves or rejects.');
+  const [f] = await db()`select * from postroom.review_films where id = ${n.film_id}`;
+  const add = (Array.isArray(media) ? media : media ? [media] : []).map((m) => {
+    const file = m.file ? resolveFile(m.file, f.folder) : null;
+    if (file && (!under(localPath(file)) || !fs.existsSync(localPath(file)))) throw new HttpError(400, `Media not found under the review folders: ${file}`);
+    return { kind: m.kind || 'after', file, url: file ? null : m.url || null, label: m.label || null, t: num(m.t) };
+  });
+  const log = Array.isArray(n.log) ? n.log : [];
+  log.push({ at: now(), by: 'claude', status: status || undefined, text: reply ? String(reply).slice(0, 2000) : undefined });
+  const [r] = await db()`update postroom.review_notes set reply = ${reply != null ? String(reply).slice(0, 8000) : n.reply},
+      status = ${status || n.status}, reply_media = ${db().json([...(Array.isArray(n.reply_media) ? n.reply_media : []), ...add])},
+      log = ${db().json(log)}, replied_at = now(), updated_at = now() where id = ${id} returning *`;
+  if (status === 'fixed' && n.status !== 'fixed' && wantNotify !== false) queueFixedPush(f);
+  return noteOut(r);
+}
+
+/** Notes for Claude: by film and status ("open" = new, fixing, rejected; "check" = fixed, waiting for the owner). */
+export async function listNotes({ film, status = 'open', shot, since, limit = 100 } = {}) {
+  const f = film ? await getFilm(film) : null;
+  const st = String(status || 'open');
+  const want = st === 'all' ? STATUSES : st === 'open' ? OPEN : st === 'check' ? ['fixed'] : st.split(',').map((s) => s.trim()).filter((s) => STATUSES.includes(s));
+  const rows = await db()`select n.*, f.title as film_title, f.slug as film_slug, f.folder as film_folder, v.n as version_n, v.file as version_file,
+      p.vo as panel_vo, p.image as panel_image, p.sketch as panel_sketch, s.name as shot_name, s.start_s as shot_start, s.end_s as shot_end, s.vo as shot_vo, s.locked as shot_locked
+    from postroom.review_notes n join postroom.review_films f on f.id = n.film_id
+    left join postroom.review_versions v on v.id = n.version_id
+    left join postroom.review_panels p on p.id = n.panel_id
+    left join postroom.review_shots s on s.film_id = n.film_id and s.key = n.shot_key
+    where n.status = any(${want}) ${f ? db()`and n.film_id = ${f.id}` : db()``} ${shot ? db()`and n.shot_key = ${shot}` : db()``}
+      ${since ? db()`and greatest(n.updated_at, n.created_at) > ${new Date(since)}` : db()``}
+    order by n.t nulls last, n.created_at limit ${Math.min(Number(limit) || 100, 500)}`;
+  return rows.map((n) => ({
+    id: n.id, film: n.film_slug || n.film_title, status: n.status, target: n.target, version: n.version_n ? `v${n.version_n}` : null,
+    t: n.t, shot: n.shot_key ? { key: n.shot_key, name: n.shot_name, start: n.shot_start, end: n.shot_end, vo: n.shot_vo, locked: n.shot_locked } : null,
+    word: n.word, text: n.text, transcript: n.transcript, transcript_status: n.transcript_status !== 'none' ? n.transcript_status : undefined,
+    voice_file: n.voice || undefined, drawing_file: n.drawing || undefined,
+    panel: n.panel_id ? { id: n.panel_id, vo: n.panel_vo, image: n.panel_image, sketch: n.panel_sketch } : undefined,
+    attachments: (n.attachments || []).length ? n.attachments : undefined, version_file: n.version_file || undefined,
+    reply: n.reply || undefined, reply_media: (n.reply_media || []).length ? n.reply_media : undefined,
+    log: n.log, created_at: n.created_at, updated_at: n.updated_at,
+  }));
+}
+
+export async function counts() {
+  const [r] = await db()`select count(*) filter (where n.status = 'fixed')::int as to_check, count(*) filter (where n.status = any(${OPEN}))::int as open
+    from postroom.review_notes n join postroom.review_films f on f.id = n.film_id where f.status = 'active'`;
+  return r;
+}

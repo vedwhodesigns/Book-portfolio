@@ -625,6 +625,37 @@ export default async function handler(req, res) {
       }
       if (seg[1] && !seg[2] && m === 'GET') return send(res, 200, await rp.getReport(seg[1]));
     }
+    // film review (REVIEW.md): films, versions, shots, storyboard panels, notes and Claude's replies
+    if (seg[0] === 'review') {
+      const rv = await import('./_lib/review.js');
+      const q = query(req);
+      const [, what, id, sub] = seg;
+      if (what === 'counts' && m === 'GET') return send(res, 200, await rv.counts());
+      if (what === 'upload' && m === 'POST') return send(res, 200, await rv.saveUpload(req, { film: q.film, kind: q.kind, ext: q.ext }));
+      if (what === 'thumb' && m === 'GET') {
+        const file = await rv.thumb(String(q.v || ''), q.t);
+        return redirect(res, rv.fileUrl(file), { 'cache-control': 'private, max-age=3600' });
+      }
+      if (what === 'films') {
+        if (!id && m === 'GET') return send(res, 200, await rv.listFilms({ status: q.status || 'active' }));
+        if (!id && m === 'POST') return send(res, 200, await rv.saveFilm(await body(req)));
+        if (id && !sub && m === 'GET') return send(res, 200, await rv.filmDetail(id));
+        if (id && !sub && m === 'PATCH') { const f = await rv.getFilm(id); return send(res, 200, await rv.saveFilm({ ...(await body(req)), id: f.id, slug: f.slug })); }
+        if (id && sub === 'versions' && m === 'POST') return send(res, 200, await rv.addVersion({ ...(await body(req)), film: id }));
+        if (id && sub === 'shots' && m === 'POST') return send(res, 200, await rv.setShots({ ...(await body(req)), film: id }));
+        if (id && sub === 'notes' && m === 'POST') return send(res, 200, await rv.addNote(id, await body(req)));
+        if (id && sub === 'panels' && m === 'POST') return send(res, 200, await rv.savePanel(id, await body(req)));
+      }
+      if (what === 'notes' && id) {
+        if (!sub && m === 'PATCH') return send(res, 200, await rv.ownerNote(id, await body(req)));
+        if (!sub && m === 'DELETE') return send(res, 200, await rv.deleteNote(id));
+      }
+      if (what === 'shots' && id && m === 'PATCH') return send(res, 200, await rv.updateShot(id, await body(req)));
+      if (what === 'panels' && id) {
+        if (m === 'PATCH') { const b = await body(req); return send(res, 200, await rv.savePanel(b.film, b, id)); }
+        if (m === 'DELETE') return send(res, 200, await rv.deletePanel(id));
+      }
+    }
     if (p === 'ai/captions' && m === 'POST') return send(res, 200, await writeCaptions(await body(req)));
     if (p === 'run' && m === 'POST') return send(res, 200, await tick({ budgetMs: 200000 }));
 

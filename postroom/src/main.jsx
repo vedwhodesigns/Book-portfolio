@@ -18,6 +18,7 @@ import Planner from './pages/Planner.jsx';
 import Home from './pages/Home.jsx';
 import Comments from './pages/Comments.jsx';
 import Lab from './pages/Lab.jsx';
+import Review from './pages/Review.jsx';
 import { backfillPosters } from './posters.js';
 import PostDrawer from './pages/PostDrawer.jsx';
 
@@ -28,6 +29,7 @@ const NAV = [
   { path: 'queue', label: 'Queue', icon: 'list' },
   { path: 'inbox', label: 'DMs', icon: 'inbox' },
   { path: 'alerts', label: 'Alerts', icon: 'bell' },
+  { path: 'review', label: 'Review', icon: 'film' },
   { path: 'planner', label: 'Planner', icon: 'board' },
   { path: 'plans', label: 'Approvals', icon: 'sparkle' },
   { path: 'analytics', label: 'Analytics', icon: 'chart' },
@@ -37,7 +39,7 @@ const NAV = [
   { path: 'research', label: 'Research', icon: 'layers', ext: true },
   { path: 'settings', label: 'Settings', icon: 'settings' },
 ];
-const PAGES = { home: Home, comments: Comments, calendar: Calendar, compose: Compose, queue: Queue, plans: Plans, analytics: Analytics, accounts: Accounts, library: Library, settings: Settings, research: Research, lab: Lab, inbox: Inbox, alerts: Alerts, planner: Planner };
+const PAGES = { home: Home, comments: Comments, calendar: Calendar, compose: Compose, queue: Queue, plans: Plans, analytics: Analytics, accounts: Accounts, library: Library, settings: Settings, research: Research, lab: Lab, inbox: Inbox, alerts: Alerts, planner: Planner, review: Review };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -88,8 +90,12 @@ function App() {
   const [unread, setUnread] = useState(0);
   const [alerts, setAlerts] = useState(0);
   const [toReply, setToReply] = useState(0);
+  const [toCheck, setToCheck] = useState(0);
   const [toasts, setToasts] = useState([]);
   const [openId, setOpenId] = useState(null);
+  // Side menu: full (icons + text) or slim (icons only). Remembered on this device; slim by default on narrower screens.
+  const [navMin, setNavMin] = useState(() => { const v = localStorage.getItem('pr_nav_min'); return v == null ? window.innerWidth < 1200 : v === '1'; });
+  const toggleNav = () => setNavMin((m) => { localStorage.setItem('pr_nav_min', m ? '0' : '1'); return !m; });
   const [bump, setBump] = useState(0);
   const [retrying, setRetrying] = useState(false);
 
@@ -112,6 +118,7 @@ function App() {
   const loadCounts = useCallback(() => {
     api('notifications', { query: { limit: 1 } }).then((n) => setAlerts(n.unread || 0)).catch(() => {});
     api('inbox/comments/counts').then((c) => setToReply((c.drafts || 0) + (c.needs_you || 0))).catch(() => {});
+    api('review/counts').then((c) => setToCheck(c.to_check || 0)).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -195,34 +202,41 @@ function App() {
   const needsAttention = accounts.filter((a) => a.status !== 'active').length;
   return (
     <AppCtx.Provider value={ctx}>
-      <div class="shell">
+      <div class={`shell ${navMin ? 'nav-min' : ''}`}>
         <nav class="side" aria-label="Main">
-          <div class="logo"><span class="logo-mark"><Icon name="send" size={15} /></span>Postroom</div>
-          <a href="#/compose" class="btn primary compose-btn"><Icon name="plus" size={16} /> New post</a>
+          <div class="logo">
+            <span class="logo-mark"><Icon name="send" size={15} /></span><span class="nav-lbl">Postroom</span>
+            <button class="nav-toggle" onClick={toggleNav} title={navMin ? 'Show the full menu' : 'Icons only'} aria-label={navMin ? 'Show the full menu' : 'Icons only'} aria-expanded={!navMin}>
+              <Icon name={navMin ? 'chevR' : 'chevL'} size={16} />
+            </button>
+          </div>
+          <a href="#/compose" class="btn primary compose-btn" title="New post"><Icon name="plus" size={16} /><span class="nav-lbl"> New post</span></a>
           <div class="nav col" style={{ gap: 2 }}>
             {NAV.map((n) => [
-              n.ext && <div key={`${n.path}-h`} class="tiny faint" style={{ padding: '14px 10px 4px', textTransform: 'uppercase', letterSpacing: '.05em', fontWeight: 600 }}>Extensions</div>,
-              <a key={n.path} href={`#/${n.path}`} class={route.path === n.path ? 'on' : ''}>
+              n.ext && <div key={`${n.path}-h`} class="tiny faint nav-lbl nav-head" style={{ padding: '14px 10px 4px', textTransform: 'uppercase', letterSpacing: '.05em', fontWeight: 600 }}>Extensions</div>,
+              <a key={n.path} href={`#/${n.path}`} class={route.path === n.path ? 'on' : ''} title={n.label}>
                 <Icon name={n.icon} />
-                {n.label}
+                <span class="nav-lbl">{n.label}</span>
                 {n.path === 'plans' && plansCount > 0 && <span class="badge">{plansCount}</span>}
                 {n.path === 'inbox' && unread > 0 && <span class="badge">{unread}</span>}
                 {n.path === 'alerts' && alerts > 0 && <span class="badge">{alerts}</span>}
                 {n.path === 'comments' && toReply > 0 && <span class="badge">{toReply}</span>}
+                {n.path === 'review' && toCheck > 0 && <span class="badge">{toCheck}</span>}
                 {n.path === 'accounts' && needsAttention > 0 && <span class="badge" title="Needs attention">!</span>}
               </a>,
             ])}
           </div>
-          <div class="side-foot tiny faint">Times in {config.timezone}</div>
+          <div class="side-foot tiny faint nav-lbl">Times in {config.timezone}</div>
         </nav>
         <main class="main" id="main">
           <Page params={route.params} key={route.path} />
         </main>
         <nav class="tabbar" aria-label="Main">
-          {[['home', 'Home', 'home'], ['comments', 'Comments', 'chat'], ['compose', 'Post', 'plus'], ['analytics', 'Analytics', 'chart'], ['alerts', 'Alerts', 'bell']].map(([p, l, i]) => (
+          {[['home', 'Home', 'home'], ['comments', 'Comments', 'chat'], ['compose', 'Post', 'plus'], ['review', 'Review', 'film'], ['analytics', 'Analytics', 'chart'], ['alerts', 'Alerts', 'bell']].map(([p, l, i]) => (
             <a key={p} href={`#/${p}`} aria-current={route.path === p ? 'page' : undefined} class={`${route.path === p ? 'on' : ''} ${p === 'compose' ? 'plus' : ''}`}>
               <span class="ic"><Icon name={i} size={p === 'compose' ? 22 : 21} stroke={route.path === p ? 2.2 : 1.8} /></span><span class="lbl">{l}</span>
               {p === 'comments' && toReply > 0 && <span class="badge">{toReply > 99 ? '99+' : toReply}</span>}
+              {p === 'review' && toCheck > 0 && <span class="badge">{toCheck > 99 ? '99+' : toCheck}</span>}
               {p === 'alerts' && alerts > 0 && <span class="badge">{alerts > 99 ? '99+' : alerts}</span>}
               {p === 'home' && (needsAttention > 0 || plansCount > 0) && <span class="badge dot-badge" aria-label="Needs attention" />}
             </a>
