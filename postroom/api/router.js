@@ -22,7 +22,7 @@ import { ingest, listProjects, projectOverview, searchPosts, getResearchPost, de
 // Settings the owner can paste into Postroom → Settings (stored in the database).
 const EDITABLE_SETTINGS = [
   'META_APP_ID', 'META_APP_SECRET', 'META_CONFIG_ID', 'IG_APP_ID', 'IG_APP_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_SECRET', 'X_CLIENT_ID', 'X_CLIENT_SECRET',
-  'YOUTUBE_AUDITED', 'TIKTOK_AUDITED', 'ANTHROPIC_API_KEY', 'MCP_AUTO_APPROVE', 'APP_PASSWORD',
+  'YOUTUBE_AUDITED', 'TIKTOK_AUDITED', 'ANTHROPIC_API_KEY', 'MCP_AUTO_APPROVE', 'APP_PASSWORD', 'META_APP_LIVE',
 ];
 
 function routePath(req) {
@@ -245,6 +245,7 @@ export default async function handler(req, res) {
         mcp_url: env('MCP_KEY') ? `${APP_URL()}/api/mcp/${env('MCP_KEY')}` : null,
         audited: { youtube: env('YOUTUBE_AUDITED') === 'true', tiktok: env('TIKTOK_AUDITED') === 'true' },
         cron: !!env('CRON_SECRET'),
+        meta_live: env('META_APP_LIVE') === 'true',
         research: { ingest_url: `${APP_URL()}/api/research/ingest`, key_set: !!env('RESEARCH_KEY') },
         settings: Object.fromEntries(EDITABLE_SETTINGS.map((k) => [k, settingSource(k)])),
       });
@@ -338,6 +339,33 @@ export default async function handler(req, res) {
     if (p === 'media/local-upload' && m === 'POST') {
       if (storageMode() !== 'local') throw new HttpError(404, 'Not found');
       const q = query(req);
+      // Phones upload in 8 MB pieces (owner, 15 Dec 2026: posting "keeps crashing": one 150 MB request through the
+      // tunnel failed on any blip). Each piece names its offset; a piece already received is acknowledged again, and a
+      // gap answers 409 with the size we have, so the phone carries on from there. done=1 turns the parts into the file.
+      if (q.upload_id) {
+        const uid = String(q.upload_id).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+        if (!uid) throw new HttpError(400, 'Bad upload id');
+        fs.mkdirSync(LOCAL_DIR(), { recursive: true });
+        const part = path.join(LOCAL_DIR(), `.part-${uid}`);
+        const have = fs.existsSync(part) ? fs.statSync(part).size : 0;
+        if (q.done === '1') {
+          if (Number(q.size) && have !== Number(q.size)) return send(res, 409, { error: 'Upload incomplete', have });
+          const name = `${Date.now().toString(36)}-${String(q.filename || 'upload').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+          fs.renameSync(part, path.join(LOCAL_DIR(), name));
+          return send(res, 200, { url: `${APP_URL()}/dev-media/${name}`, pathname: name });
+        }
+        const offset = Number(q.offset) || 0;
+        const len = Number(req.headers['content-length']) || 0;
+        if (offset !== have) {
+          req.resume();
+          if (len && offset + len <= have) return send(res, 200, { have }); // already got this piece (a retry)
+          return send(res, 409, { error: 'Out of order', have });
+        }
+        const chunks = [];
+        for await (const c of req) chunks.push(c);
+        fs.appendFileSync(part, Buffer.concat(chunks));
+        return send(res, 200, { have: fs.statSync(part).size });
+      }
       const name = `${Date.now().toString(36)}-${String(q.filename || 'upload').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
       fs.mkdirSync(LOCAL_DIR(), { recursive: true });
       await pipeline(req, fs.createWriteStream(path.join(LOCAL_DIR(), name)));
@@ -383,6 +411,13 @@ export default async function handler(req, res) {
       }
     }
 
+    if (p === 'client-error' && m === 'POST') {
+      // a screen crashed on a phone: keep the error and the screen, so it can be found and fixed (15 Dec 2026)
+      const b = await body(req);
+      const ok = await throttle(`client-error:${String(b.message || '').slice(0, 40)}`, 60, async () => true).catch(() => false);
+      if (ok) await logEvent({ level: 'error', message: `App crash on ${String(b.page || '?').slice(0, 60)}: ${String(b.message || '').slice(0, 300)}${b.stack ? ` | ${String(b.stack).slice(0, 900)}` : ''}${b.ua ? ` | ${String(b.ua).slice(0, 160)}` : ''}` });
+      return send(res, 200, { ok: true });
+    }
     if (p === 'home' && m === 'GET') return send(res, 200, await (await import('./_lib/home.js')).homeData());
 
     // plans

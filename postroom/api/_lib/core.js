@@ -140,8 +140,13 @@ export async function kvDel(key) {
 export const DB_SETTING_KEYS = [
   'APP_PASSWORD', 'ENCRYPTION_KEY', 'SESSION_SECRET', 'CRON_SECRET', 'RESEARCH_KEY', 'MCP_KEY', 'APP_TIMEZONE',
   'META_APP_ID', 'META_APP_SECRET', 'META_CONFIG_ID', 'IG_APP_ID', 'IG_APP_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_SECRET', 'X_CLIENT_ID', 'X_CLIENT_SECRET',
-  'YOUTUBE_AUDITED', 'TIKTOK_AUDITED', 'ANTHROPIC_API_KEY', 'MCP_AUTO_APPROVE', 'META_WEBHOOK_VERIFY_TOKEN', 'MEDIA_RETENTION_DAYS',
+  'YOUTUBE_AUDITED', 'TIKTOK_AUDITED', 'ANTHROPIC_API_KEY', 'MCP_AUTO_APPROVE', 'META_WEBHOOK_VERIFY_TOKEN', 'MEDIA_RETENTION_DAYS', 'META_APP_LIVE',
 ];
+// Meta's rule for apps in Development mode: anything the app writes (comment replies, DMs) is seen only by people with a
+// role on the app, not by followers. Until the Postroom Meta app passes App Review and is Live, replies are sent from the
+// Instagram / Facebook apps themselves (Postroom copies the text and opens the post), and automations stay paused.
+export const metaLive = () => env('META_APP_LIVE') === 'true';
+export const META_HIDDEN = 'Meta hasn\'t approved Postroom yet, so replies sent from here are hidden from your followers. Use Copy & open and send it in the app.';
 const fromEnv = new Set();
 let envScanned = false;
 let settingsLoadedAt = 0;

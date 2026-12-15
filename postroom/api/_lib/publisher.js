@@ -352,6 +352,14 @@ export async function sendReminders() {
 
 /** Delete media files N days after every post that used them is done (default 7). Library files never used are kept. */
 export async function cleanupMedia() {
+  // upload pieces of a phone upload that never finished (older than a day)
+  try {
+    const fs = await import('node:fs'); const path = await import('node:path');
+    const dir = process.env.LOCAL_MEDIA_DIR || path.resolve('.data/media');
+    for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+      if (f.startsWith('.part-') && Date.now() - fs.statSync(path.join(dir, f)).mtimeMs > 86400e3) fs.rmSync(path.join(dir, f), { force: true });
+    }
+  } catch { /* not a local store */ }
   const days = Number(process.env.MEDIA_RETENTION_DAYS || 7);
   if (!days || days < 0) return { skipped: 'retention off' };
   const rows = await db()`select m.id from postroom.media m where m.deleted_at is null

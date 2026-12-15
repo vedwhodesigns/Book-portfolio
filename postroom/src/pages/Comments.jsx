@@ -2,12 +2,14 @@
 // tap Send (or edit first), Skip, or Rewrite. Nothing posts until you tap.
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api, relTime } from '../api.js';
-import { useApp, useAsync, Icon, Spinner, Empty, PfMark, Avatar, PF } from '../ui.jsx';
+import { useApp, useAsync, Icon, Spinner, Empty, PfMark, Avatar, PF, copyAndOpen, appName } from '../ui.jsx';
 
 const VIEWS = [['review', 'To reply'], ['sent', 'Replied'], ['all', 'All']];
 
-function Card({ c, onDone, focus, selecting = false, selected = false, onToggle }) {
-  const { toast } = useApp();
+function Card({ c, onDone, focus, selecting = false, selected = false, onToggle, onHandoff }) {
+  const { toast, config } = useApp();
+  // Meta hides replies sent through Postroom until its app is Live: then the reply is copied and sent in the app itself
+  const viaApp = (c.platform || 'instagram') !== 'youtube' && !config?.meta_live;
   const [text, setText] = useState(c.reply_draft || '');
   const [busy, setBusy] = useState(null);
   const [leaving, setLeaving] = useState(false);
@@ -62,9 +64,19 @@ function Card({ c, onDone, focus, selecting = false, selected = false, onToggle 
             <button class="btn ghost cm-redraft" disabled={!!busy} aria-label="New suggestion" title="New suggestion" onClick={() => run('redraft', () => api(`inbox/comments/${c.id}/redraft`, { method: 'POST', body: {} }))}>
               {busy === 'redraft' ? <Spinner /> : <Icon name="sparkle" size={16} />}<span class="hide-xs">Rewrite</span>
             </button>
-            <button class="btn primary grow" disabled={!!busy || !text.trim()} onClick={() => run('send', () => api(`inbox/comments/${c.id}/reply`, { method: 'POST', body: { text } }), `Replied to ${name}`)}>
-              {busy === 'send' ? <Spinner /> : <Icon name="send" size={16} />} Send
-            </button>
+            {viaApp ? (
+              <button class="btn primary grow" disabled={!!busy || !text.trim()} onClick={() => {
+                copyAndOpen(text.trim(), c.post_url || profile);
+                toast(`Reply copied. Paste it under ${name}'s comment in ${appName(c.platform)}; Postroom marks it replied when you come back.`);
+                onHandoff?.();
+              }}>
+                <Icon name="copy" size={16} /> Copy &amp; open {appName(c.platform)}
+              </button>
+            ) : (
+              <button class="btn primary grow" disabled={!!busy || !text.trim()} onClick={() => run('send', () => api(`inbox/comments/${c.id}/reply`, { method: 'POST', body: { text } }), `Replied to ${name}`)}>
+                {busy === 'send' ? <Spinner /> : <Icon name="send" size={16} />} Send
+              </button>
+            )}
           </div>
         </>
       )}
@@ -73,7 +85,7 @@ function Card({ c, onDone, focus, selecting = false, selected = false, onToggle 
 }
 
 export function CommentsList({ compact = false }) {
-  const { toast, refresh, accounts } = useApp();
+  const { toast, refresh, accounts, config } = useApp();
   const [view, setView] = useState('review');
   const [brand, setBrand] = useState('');
   const [pf, setPf] = useState('');
@@ -119,6 +131,14 @@ export function CommentsList({ compact = false }) {
     } catch (e) { toast(e.message, 'bad'); } finally { setWriting(false); }
   };
   useEffect(() => { check({ quiet: true }); }, []); // opening Comments fetches new ones
+  const handedOff = useRef(false);
+  useEffect(() => {
+    const back = () => { if (document.visibilityState === 'visible' && handedOff.current) { handedOff.current = false; check({ quiet: true }); } };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, []);
+  const sendable = drafts.filter((c) => c.platform === 'youtube' || config?.meta_live); // Meta replies go through the apps for now
+  const metaWaiting = !config?.meta_live && list.some((c) => (c.platform || 'instagram') !== 'youtube');
   // the server fetches new comments every 5 minutes; while this screen is open the list follows by itself
   useEffect(() => {
     const t = setInterval(() => { if (document.visibilityState === 'visible') reload({ quiet: true }); }, 30000);
@@ -140,10 +160,10 @@ export function CommentsList({ compact = false }) {
     } catch (e) { toast(e.message, 'bad'); } finally { setBulk(false); }
   };
   const sendAll = async () => {
-    if (!confirm(`Send all ${drafts.length} suggested replies as they are?`)) return;
+    if (!confirm(`Send all ${sendable.length} suggested replies as they are?`)) return;
     setBulk(true);
     let ok = 0;
-    for (const c of drafts) {
+    for (const c of sendable) {
       try { await api(`inbox/comments/${c.id}/reply`, { method: 'POST', body: { text: c.reply_draft } }); ok++; setGone((g) => new Set(g).add(c.id)); } catch (e) { toast(`${c.username}: ${e.message}`, 'bad'); }
     }
     setBulk(false); toast(`Sent ${ok} repl${ok === 1 ? 'y' : 'ies'}`); refresh?.();
@@ -192,18 +212,21 @@ export function CommentsList({ compact = false }) {
           <button class="btn sm danger" disabled={!picked.size || bulk} onClick={() => clear([...picked])}>{bulk ? <Spinner /> : <Icon name="trash" size={14} />} Clear{picked.size ? ` ${picked.size}` : ''}</button>
         </div>
       )}
+      {metaWaiting && view === 'review' && (
+        <div class="cm-note" style={{ marginBottom: 10 }}><Icon name="alert" size={14} /> Meta hasn't approved Postroom yet, so Instagram and Facebook hide replies sent from here from your followers. Tap <b>Copy &amp; open</b>, paste the reply in the app and send it there. YouTube replies still send from here.</div>
+      )}
       {view === 'review' && unwritten.length > 0 && !selecting && (
         <button class="btn block cm-all" disabled={writing || bulk} onClick={replyAll}>{writing ? <Spinner /> : <Icon name="sparkle" size={15} />} {writing ? 'Writing replies…' : `Reply to all ${unwritten.length}`}</button>
       )}
-      {view === 'review' && drafts.length > 0 && !selecting && (
-        <button class="btn block primary cm-all" disabled={bulk || writing} onClick={sendAll}>{bulk ? <Spinner /> : <Icon name="send" size={15} />} Send all {drafts.length} {drafts.length === 1 ? 'reply' : 'replies'}</button>
+      {view === 'review' && sendable.length > 0 && !selecting && (
+        <button class="btn block primary cm-all" disabled={bulk || writing} onClick={sendAll}>{bulk ? <Spinner /> : <Icon name="send" size={15} />} Send all {sendable.length} {sendable.length === 1 ? 'reply' : 'replies'}{sendable.length < drafts.length ? ' (YouTube)' : ''}</button>
       )}
       {loading && !data ? <div class="empty"><Spinner /></div> : !list.length ? (
         <div class="card"><Empty icon="inbox" title={view === 'review' ? "You're all caught up" : 'Nothing here yet'}>{view === 'review' ? 'Tap refresh to fetch new comments. Replies you already made in the apps are picked up too.' : 'Comments on your posts show up here.'}</Empty></div>
       ) : (
         <div class="cm-list">{list.map((c, i) => {
           const can = c.reply_status !== 'sent' && c.reply_status !== 'skipped';
-          return <Card key={c.id} c={c} onDone={done} focus={!compact && i === 0 && false} selecting={selecting && can} selected={picked.has(c.id)} onToggle={toggle} />;
+          return <Card key={c.id} c={c} onDone={done} focus={!compact && i === 0 && false} selecting={selecting && can} selected={picked.has(c.id)} onToggle={toggle} onHandoff={() => { handedOff.current = true; }} />;
         })}</div>
       )}
       {!compact && <p class="tiny faint" style={{ textAlign: 'center', margin: '14px 0 0' }}>Reply to all writes replies in each brand's voice. Nothing posts until you tap Send.</p>}

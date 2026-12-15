@@ -279,6 +279,11 @@ export default {
 
   async step({ post, account, token, media, cover, upload, save }) {
     const uid = account.external_id;
+    if (post.options?.ig_safe === 'pending' && !upload.stage) {
+      const r = await (await import('../igsafe.js')).ensureIgSafe(post);
+      if (r.wait) return { waitSec: 20 }; // making an Instagram-safe copy of the video (about a minute)
+      if (r.media) media = [r.media, ...media.slice(1)];
+    }
     const caption = post.caption || '';
 
     if (!upload.stage) {
@@ -339,6 +344,14 @@ export default {
         // Often Instagram just couldn't fetch the file (the PC went offline, the link dropped, or it took too long):
         // build a fresh container from the file as it's reachable now, twice, before calling it a real failure.
         const resets = Number(upload.container_resets || 0);
+        // a video Instagram can't process: post an Instagram-safe copy instead (made once, in the background)
+        if (media[0]?.kind === 'video' && post.kind !== 'carousel' && !post.options?.ig_safe) {
+          await (await import('../core.js')).db()`update postroom.posts set options = options || ${JSON.stringify({ ig_safe: 'pending' })}::jsonb where id = ${post.id}`;
+          post.options = { ...(post.options || {}), ig_safe: 'pending' };
+          (await import('../igsafe.js')).ensureIgSafe(post).catch(() => {});
+          await save({ stage: null, container_id: null, children: [], container_resets: resets + 1 });
+          throw new PlatformError(`Instagram couldn't process the video (${s.status || s.status_code}); making an Instagram-safe copy and trying again.`, { transient: true, retryAfterSec: 60 });
+        }
         if (resets < 2) {
           await save({ stage: null, container_id: null, children: [], container_resets: resets + 1 });
           throw new PlatformError(`Instagram couldn't process the media (${s.status || s.status_code}); trying again with a fresh upload.`, { transient: true, retryAfterSec: 60 });

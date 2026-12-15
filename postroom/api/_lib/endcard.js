@@ -58,7 +58,7 @@ export async function renderCard({ handle, avatarUrl = null, w = 1080, h = 1920,
   return sharp({ create: { width: w, height: h, channels: 3, background: '#000000' } }).composite(layers).png().toBuffer();
 }
 
-function run(bin, args) {
+export function run(bin, args) {
   return new Promise((resolve) => {
     import('node:child_process').then(({ spawn }) => {
       let err = '';
@@ -72,7 +72,7 @@ function run(bin, args) {
   });
 }
 
-async function ffmpegBin() {
+export async function ffmpegBin() {
   if (env('FFMPEG_PATH')) return env('FFMPEG_PATH');
   return 'ffmpeg';
 }

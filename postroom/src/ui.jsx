@@ -107,6 +107,23 @@ export function Spinner() {
   return <span class="spinner" role="status" aria-label="Loading" />;
 }
 
+/** Copy text and open a link (the post or chat in the Instagram / Facebook app). The copy runs first and in the same tap,
+ *  so phones allow both. Used while Meta hides replies sent through Postroom (Meta app not Live yet). */
+export function copyAndOpen(text, url) {
+  let copied = false;
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+    copied = document.execCommand('copy');
+    ta.remove();
+  } catch { /* fall back below */ }
+  try { navigator.clipboard?.writeText(text).catch(() => {}); copied = true; } catch { /* nothing else to try */ }
+  if (url) window.open(url, '_blank', 'noopener');
+  return copied;
+}
+export const appName = (platform) => (platform === 'facebook' ? 'Facebook' : platform === 'youtube' ? 'YouTube' : 'Instagram');
+
 export function Empty({ icon = 'calendar', title, children, action }) {
   return (
     <div class="empty">

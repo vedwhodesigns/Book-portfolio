@@ -9,7 +9,7 @@ const skip = !URL_ && 'set TEST_DATABASE_URL to run integration tests';
 Object.assign(process.env, {
   DATABASE_URL: URL_ || '', ENCRYPTION_KEY: 'k', SESSION_SECRET: 's', APP_URL: 'https://app.test', APP_PASSWORD: 'pw',
   CRON_SECRET: 'cron', MCP_KEY: 'mcpkey', IG_APP_ID: 'x', IG_APP_SECRET: 'y', GOOGLE_CLIENT_ID: 'g', GOOGLE_CLIENT_SECRET: 'h',
-  TIKTOK_CLIENT_KEY: 't', TIKTOK_CLIENT_SECRET: 'u', RESEARCH_KEY: 'rk', STORAGE: 'local', LOCAL_MEDIA_DIR: '/var/tmp/pr-test-media',
+  TIKTOK_CLIENT_KEY: 't', TIKTOK_CLIENT_SECRET: 'u', RESEARCH_KEY: 'rk', STORAGE: 'local', LOCAL_MEDIA_DIR: '/var/tmp/pr-test-media', META_APP_LIVE: 'true',
 });
 const MB = 1024 * 1024;
 const VIDEO_SIZE = 70 * MB + 5;
@@ -1976,4 +1976,53 @@ test('comments: newest first by default; oldest first or needs-you first when pi
   assert.deepEqual(await ids('needs_you'), ['c-mid', 'c-new', 'c-old']);
   await sql`delete from postroom.ig_comments where account_id = ${a.id}`;
   await sql`update postroom.accounts set status = 'disconnected' where id = ${a.id}`;
+});
+
+test('phone uploads arrive in 8 MB pieces: retries and gaps resume, done joins them into the file', { skip }, async () => {
+  const { Readable } = await import('node:stream');
+  const fs = await import('node:fs');
+  const cookie = (await call('POST', 'login', { body: { password: 'pw' } })).headers['set-cookie'].split(';')[0];
+  const piece = (path, buf) => new Promise((resolve) => {
+    const req = Readable.from(buf ? [buf] : []);
+    Object.assign(req, { method: 'POST', url: `/api/${path}`, headers: { cookie, 'content-length': String(buf ? buf.length : 0) },
+      query: { ...Object.fromEntries(new URL(`http://x/api/${path}`).searchParams), __p: path.split('?')[0] } });
+    const res = { statusCode: 200, headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(b) { resolve({ status: this.statusCode, body: b ? JSON.parse(b) : null }); } };
+    router(req, res);
+  });
+  const a = Buffer.alloc(1000, 'a'); const b = Buffer.alloc(500, 'b');
+  const base = 'media/local-upload?filename=clip.mp4&upload_id=testup1';
+  assert.deepEqual((await piece(`${base}&offset=0`, a)).body, { have: 1000 });
+  assert.deepEqual((await piece(`${base}&offset=0`, a)).body, { have: 1000 }, 'the same piece again (a retry) is fine');
+  const gap = await piece(`${base}&offset=1500`, b);
+  assert.deepEqual([gap.status, gap.body.have], [409, 1000], 'a gap says where to carry on from');
+  assert.deepEqual((await piece(`${base}&offset=1000`, b)).body, { have: 1500 });
+  const early = await piece(`${base}&done=1&size=2000`);
+  assert.equal(early.status, 409, 'not done until every byte is in');
+  const done = await piece(`${base}&done=1&size=1500`);
+  assert.equal(done.status, 200);
+  assert.match(done.body.url, /\/dev-media\/\w+-clip\.mp4$/);
+  const file = fs.readFileSync(`/var/tmp/pr-test-media/${done.body.pathname}`);
+  assert.equal(file.length, 1500);
+  assert.equal(file.toString('utf8', 995, 1005), 'aaaaabbbbb');
+});
+
+test('Meta app not Live yet: Instagram/Facebook replies and DMs are not sent through the API (they would be hidden), YouTube still is', { skip }, async () => {
+  const { sendCommentReply } = await import('../api/_lib/commentreplies.js');
+  const inbox = await import('../api/_lib/inbox.js');
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status)
+    values ('instagram', 'LIVE1', 'livetest', ${core.encrypt('t')}, 'active') returning *`;
+  const [c] = await sql`insert into postroom.ig_comments (account_id, platform, comment_id, media_external_id, text, created_at)
+    values (${a.id}, 'instagram', 'c-live', 'm1', 'nice', now()) returning *`;
+  process.env.META_APP_LIVE = '';
+  try {
+    await assert.rejects(sendCommentReply(c.id, 'thanks'), /hidden from your followers/);
+    await assert.rejects(inbox.sendDM(a, { igsid: '123', text: 'hi' }), /hidden from your followers/);
+    const login = await call('POST', 'login', { body: { password: 'pw' } });
+    const cfg = await call('GET', 'config', { headers: { cookie: login.headers['set-cookie'].split(';')[0] } });
+    assert.equal(cfg.body.meta_live, false, 'the app shows Copy & open instead of Send');
+  } finally {
+    process.env.META_APP_LIVE = 'true';
+    await sql`delete from postroom.ig_comments where account_id = ${a.id}`;
+    await sql`update postroom.accounts set status = 'disconnected' where id = ${a.id}`;
+  }
 });

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api, relTime, fmtDateTime } from '../api.js';
-import { useApp, useAsync, Icon, Seg, Empty, Spinner, Avatar, CopyField, Toggle, PfMark } from '../ui.jsx';
+import { useApp, useAsync, Icon, Seg, Empty, Spinner, Avatar, CopyField, Toggle, PfMark, copyAndOpen, appName } from '../ui.jsx';
 import { CommentsList } from './Comments.jsx';
 
 const KIND = {
@@ -145,9 +145,11 @@ function Thread({ id, onChanged }) {
           </div>
         )}
         <div class="row" style={{ alignItems: 'flex-end' }}>
-          <textarea class="textarea" style={{ minHeight: 44 }} placeholder={left > 0 ? 'Write a reply…' : 'Reply window closed — Instagram allows replies within 24h of their last message'} disabled={left <= 0} value={text} onInput={(e) => setText(e.currentTarget.value)}
+          <textarea class="textarea" style={{ minHeight: 44 }} placeholder={left > 0 || !config.meta_live ? 'Write a reply…' : 'Reply window closed — Instagram allows replies within 24h of their last message'} disabled={left <= 0 && config.meta_live} value={text} onInput={(e) => setText(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && text.trim()) send(text); }} />
-          <button class="btn primary" disabled={!text.trim() || busy || left <= 0} onClick={() => send(text)}>{busy === 'send' ? <Spinner /> : <Icon name="send" size={16} />} Send</button>
+          {config.meta_live
+            ? <button class="btn primary" disabled={!text.trim() || busy || left <= 0} onClick={() => send(text)}>{busy === 'send' ? <Spinner /> : <Icon name="send" size={16} />} Send</button>
+            : <button class="btn primary" disabled={!text.trim()} onClick={() => { copyAndOpen(text.trim(), t.username ? `https://ig.me/m/${t.username}` : 'https://www.instagram.com/direct/inbox/'); toast(`Message copied. Paste it in your chat with @${t.username || 'them'} in Instagram.`); }}><Icon name="copy" size={16} /> Copy &amp; open Instagram</button>}
         </div>
         <span class="tiny faint">{text.length}/1000 · ⌘↵ to send</span>
       </div>
@@ -227,7 +229,8 @@ function Messages({ status }) {
 const REPLY = { draft: ['Draft ready', 'info'], needs_you: ['Needs you', 'warn'], sent: ['Replied', 'good'], skipped: ['Skipped', ''] };
 
 function CommentCard({ c, onChange }) {
-  const { toast } = useApp();
+  const { toast, config } = useApp();
+  const viaApp = (c.platform || 'instagram') !== 'youtube' && !config?.meta_live;
   const [text, setText] = useState(c.reply_draft || '');
   const [busy, setBusy] = useState(null);
   const [guide, setGuide] = useState('');
@@ -255,7 +258,9 @@ function CommentCard({ c, onChange }) {
         <>
           <textarea class="textarea" style={{ minHeight: 60 }} value={text} placeholder="Write your reply…" onInput={(e) => setText(e.currentTarget.value)} aria-label="Reply" />
           <div class="row wrap" style={{ gap: 6 }}>
-            <button class="btn primary sm" disabled={!!busy || !text.trim()} onClick={() => act('send', () => api(`inbox/comments/${c.id}/reply`, { method: 'POST', body: { text } }), 'Reply posted')}>{busy === 'send' ? <Spinner /> : <Icon name="send" size={14} />} Post reply</button>
+            {viaApp
+              ? <button class="btn primary sm" disabled={!text.trim()} onClick={() => { copyAndOpen(text.trim(), c.post_url || profile); toast(`Reply copied. Paste it under the comment in ${appName(c.platform)}.`); }}><Icon name="copy" size={14} /> Copy &amp; open {appName(c.platform)}</button>
+              : <button class="btn primary sm" disabled={!!busy || !text.trim()} onClick={() => act('send', () => api(`inbox/comments/${c.id}/reply`, { method: 'POST', body: { text } }), 'Reply posted')}>{busy === 'send' ? <Spinner /> : <Icon name="send" size={14} />} Post reply</button>}
             <button class="btn sm" disabled={!!busy} onClick={() => act('skip', () => api(`inbox/comments/${c.id}/skip`, { method: 'POST' }), 'Skipped')}>Skip</button>
             <span class="grow" />
             <input class="input" style={{ maxWidth: 220, height: 32 }} placeholder="Guidance, e.g. funnier" value={guide} onInput={(e) => setGuide(e.currentTarget.value)} />
@@ -365,7 +370,7 @@ function RuleForm({ initial, onSaved, onCancel }) {
 }
 
 function Automations() {
-  const { toast } = useApp();
+  const { toast, config } = useApp();
   const { data, loading, reload } = useAsync(() => api('inbox/rules'), []);
   const [editing, setEditing] = useState(null);
   const toggle = async (rule) => {
@@ -385,6 +390,7 @@ function Automations() {
   return (
     <div class="col" style={{ gap: 12 }}>
       <div class="row"><button class="btn primary" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> New automation</button><span class="small muted">Welcome messages, keyword auto-replies and Comment → DM.</span></div>
+      {!config.meta_live && <div class="cm-note"><Icon name="alert" size={14} /> Paused: Meta hasn't approved Postroom yet, so automatic DMs would be hidden from the people they're sent to. They start again once the Meta app is Live (Settings → Meta app is Live).</div>}
       {loading ? <Spinner /> : !data?.length ? (
         <div class="card"><Empty icon="sparkle" title="No automations yet">Try a Comment → DM: anyone who comments “LINK” on a reel gets your link in their DMs.</Empty></div>
       ) : data.map((r) => (

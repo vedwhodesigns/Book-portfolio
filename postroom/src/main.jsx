@@ -133,6 +133,15 @@ function App() {
     const onHash = () => setRoute(parseHash());
     const onOut = () => { clearScreenCache(); setAuthed(false); };
     window.addEventListener('hashchange', onHash);
+    const seen = new Set();
+    const report = (message, stack) => {
+      const key = String(message).slice(0, 80);
+      if (seen.has(key) || seen.size > 20) return;
+      seen.add(key);
+      fetch('/api/client-error', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: String(message), stack: stack ? String(stack) : null, page: location.hash || '#/', ua: navigator.userAgent }) }).catch(() => {});
+    };
+    window.addEventListener('error', (e) => report(e.message, e.error?.stack));
+    window.addEventListener('unhandledrejection', (e) => report(e.reason?.message || e.reason, e.reason?.stack));
     window.addEventListener('postroom:signedout', onOut);
     return () => { window.removeEventListener('hashchange', onHash); window.removeEventListener('postroom:signedout', onOut); };
   }, []);

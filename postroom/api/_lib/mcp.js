@@ -173,6 +173,7 @@ export const TOOLS = [
   { name: 'draft_dm_reply', description: 'Save a suggested reply on a DM conversation. It is NOT sent: the user reviews and sends it from Postroom → Inbox. Keep it brief, in their language, and never invent prices, dates or links.', inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Conversation id from inbox_threads' }, text: { type: 'string' } }, required: ['id', 'text'] } },
   { name: 'comment_replies', description: 'Comments on our Instagram and YouTube posts with Claude\'s suggested public replies waiting for review (status draft or needs_you, with a note why). Replies are only posted when the owner approves them in Postroom → Inbox → Comments.', inputSchema: { type: 'object', properties: { all: { type: 'boolean', description: 'Include already handled comments too' } } } },
   { name: 'copy_to_x', description: 'Make X (Twitter) copies of already-published Instagram reels or single-image posts (not carousels), with a short X caption. They wait for the owner\'s Approve in Postroom, like any post. Needs the brand\'s X account connected.', inputSchema: { type: 'object', properties: { post_ids: { type: 'array', items: { type: 'string' }, description: 'Instagram post ids (from list_posts)' }, minutes_apart: { type: 'number', description: 'Space the copies out (default 30)' } }, required: ['post_ids'] } },
+  { name: 'app_health', description: 'What went wrong lately: app crashes on the owner\'s phone (with the screen and error), posts that failed or are stuck, and post warnings, last 3 days by default. Use it when the owner says something "crashed", "didn\'t post" or "is buggy".', inputSchema: { type: 'object', properties: { days: { type: 'number', description: 'How far back (default 3)' } } } },
   { name: 'india_trends', description: 'What is trending on X in India right now (checked every hour, 7 am to 11 pm IST) and the trends picked in the last 24 hours as fitting Bharat in 8bit, each with what happened, a static idea and the news outlets to cite. Use it before making the day\'s news statics: post what is trending the same day. Pass refresh to check right now.', inputSchema: { type: 'object', properties: { refresh: { type: 'boolean', description: 'Check the trends now instead of returning the last hourly check' } } } },
   { name: 'sync_replied_comments', description: 'Check every waiting comment (last 14 days) on Instagram, Facebook and YouTube for a reply the owner already made in the apps themselves, and mark those replied so Postroom never answers twice. Returns counts per platform.', inputSchema: { type: 'object', properties: { debug: { type: 'boolean', description: 'Include a few raw samples of what the platforms returned' } } } },
   { name: 'edit_comment_reply', description: 'Improve the suggested reply for one comment (it is NOT posted; the owner approves it in Inbox → Comments). Keep it short, in the brand voice, facts only from the post.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] } },
@@ -266,6 +267,17 @@ async function callTool(name, a = {}) {
         if (typeof xid === 'string') i++;
       }
       return { copies: out, note: 'They wait for the owner to tap Approve in Postroom.' };
+    }
+    case 'app_health': {
+      const days = Math.min(30, Math.max(1, Number(a.days) || 3));
+      const crashes = await db()`select at, message from postroom.events where post_id is null and level = 'error' and at > now() - make_interval(days => ${days}) order by at desc limit 50`;
+      const problems = await db()`select e.at, e.level, e.message, p.id as post_id, p.platform, p.kind, p.status, p.scheduled_at, p.published_at
+        from postroom.events e join postroom.posts p on p.id = e.post_id
+        where e.level in ('warn', 'error') and e.at > now() - make_interval(days => ${days}) order by e.at desc limit 80`;
+      const stuck = await db()`select id, platform, kind, status, scheduled_at, error, attempts from postroom.posts
+        where (status = 'failed' and updated_at > now() - make_interval(days => ${days})) or (status = 'processing' and updated_at < now() - interval '20 minutes')
+          or (status = 'scheduled' and approved_at is not null and scheduled_at < now() - interval '10 minutes') order by scheduled_at desc limit 30`;
+      return { app_crashes: crashes, post_warnings_and_errors: problems, failed_or_stuck_posts: stuck };
     }
     case 'india_trends': {
       const tr = await import('./trends.js');

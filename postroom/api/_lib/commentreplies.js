@@ -3,7 +3,7 @@
 // Switched on per brand kit: defaults.comment_replies = 'review'.
 import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
-import { db, env, HttpError, fetchT, readJson, logEvent, isNetBlip } from './core.js';
+import { db, env, HttpError, fetchT, readJson, logEvent, isNetBlip, metaLive, META_HIDDEN } from './core.js';
 import { accessToken } from './accounts.js';
 import { igPost, igGet } from './platforms/instagram.js';
 import { insertComments } from './inbox.js';
@@ -333,6 +333,7 @@ export async function sendCommentReply(id, text) {
   const [c] = await db()`select c.*, a.platform as account_platform from postroom.ig_comments c join postroom.accounts a on a.id = c.account_id where c.id = ${id}`;
   if (!c) throw new HttpError(404, 'Comment not found.');
   if (c.reply_status === 'sent') throw new HttpError(409, 'Already replied.');
+  if (c.platform !== 'youtube' && !metaLive()) throw new HttpError(409, META_HIDDEN);
   const [account] = await db()`select * from postroom.accounts where id = ${c.account_id}`;
   const token = await accessToken(account);
   // never a second answer: if it was already replied to straight in the app, record that instead of posting

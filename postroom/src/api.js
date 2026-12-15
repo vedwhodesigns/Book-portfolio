@@ -72,6 +72,44 @@ function readMeta(file) {
   });
 }
 
+// Uploads to the server in 8 MB pieces: each piece is retried (up to 6 times, waiting longer each time) and the upload
+// carries on from what the server already has, so a network blip or a locked screen no longer loses the whole video.
+const PIECE = 8 * 1024 * 1024;
+async function localUpload(name, file, onProgress) {
+  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  const base = `/api/media/local-upload?filename=${encodeURIComponent(name)}&upload_id=${id}`;
+  const headers = { 'ngrok-skip-browser-warning': '1' };
+  let offset = 0;
+  let fails = 0;
+  while (offset < file.size) {
+    const piece = file.slice(offset, Math.min(offset + PIECE, file.size));
+    try {
+      const res = await fetch(`${base}&offset=${offset}`, { method: 'POST', body: piece, headers });
+      const j = await res.json().catch(() => ({}));
+      if (res.status === 409 && Number.isFinite(j.have)) { offset = j.have; continue; } // carry on from what arrived
+      if (!res.ok) throw new ApiError(j.error || `Upload failed (${res.status})`, res.status);
+      offset = Number.isFinite(j.have) ? j.have : offset + piece.size;
+      fails = 0;
+      onProgress?.(Math.min(0.99, offset / file.size));
+    } catch (e) {
+      if (++fails > 6) throw new ApiError(`Upload stopped at ${Math.round((offset / file.size) * 100)}%: ${e.message}. Check the connection and try again.`, e.status || 0);
+      await new Promise((r) => setTimeout(r, Math.min(30000, 1500 * 2 ** fails)));
+    }
+  }
+  for (let i = 0; ; i++) {
+    try {
+      const res = await fetch(`${base}&done=1&size=${file.size}`, { method: 'POST', headers });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new ApiError(j.error || `Upload failed (${res.status})`, res.status);
+      onProgress?.(1);
+      return j;
+    } catch (e) {
+      if (i >= 4) throw e;
+      await new Promise((r) => setTimeout(r, 2000 * (i + 1)));
+    }
+  }
+}
+
 export async function putToStorage(name, file, mode, onProgress) {
   if (mode === 'blob') {
     const r = await blobUpload(`media/${name}`, file, {
@@ -83,12 +121,7 @@ export async function putToStorage(name, file, mode, onProgress) {
     });
     return { url: r.url, pathname: r.pathname };
   }
-  if (mode === 'local') {
-    const res = await fetch(`/api/media/local-upload?filename=${encodeURIComponent(name)}`, { method: 'POST', body: file, headers: { 'ngrok-skip-browser-warning': '1' } });
-    if (!res.ok) throw new ApiError('Upload failed', res.status);
-    onProgress?.(1);
-    return res.json();
-  }
+  if (mode === 'local') return localUpload(name, file, onProgress);
   throw new ApiError('Media storage is not set up yet — connect a Vercel Blob store (see SETUP.md).', 500);
 }
 

@@ -3,7 +3,7 @@
 //  • Postroom stores threads/messages, runs auto-reply rules, and sends private replies to commenters.
 //  • Claude can only *draft* replies; a person sends them.
 import crypto from 'node:crypto';
-import { db, env, HttpError, PlatformError, logEvent, safeEqual, isNetBlip } from './core.js';
+import { db, env, HttpError, PlatformError, logEvent, safeEqual, isNetBlip, metaLive, META_HIDDEN } from './core.js';
 import { igGet, igPost } from './platforms/instagram.js';
 import { accessToken } from './accounts.js';
 import { notify } from './notify.js';
@@ -124,6 +124,7 @@ export async function followsUs(account, igsid) {
 export async function sendDM(account, { igsid, commentId, text, source = 'manual', ruleId = null }) {
   if (!text || !String(text).trim()) throw new HttpError(400, 'Write a message first.');
   if (String(text).length > 1000) throw new HttpError(400, 'Instagram DMs can be at most 1,000 characters.');
+  if (!metaLive()) throw new HttpError(409, META_HIDDEN);
   const token = await accessToken(account);
   const recipient = commentId ? { comment_id: String(commentId) } : { id: String(igsid) };
   const r = await igPost(`${account.external_id}/messages`, token, { recipient: JSON.stringify(recipient), message: JSON.stringify({ text: String(text) }) }, account);
@@ -156,6 +157,7 @@ async function hit(rule) {
 
 /** "Follow to unlock": they replied to the private reply, so check the follow and send the link (or ask again). */
 async function onGateReply(account, thread, gate) {
+  if (!metaLive()) return; // auto-DMs would be hidden from them until the Meta app is Live
   const [rule] = await db()`select * from postroom.auto_rules where id = ${gate.rule_id}`;
   if (!rule || !rule.link_text) return false;
   const ctx = { username: thread.username ? `@${thread.username}` : null, name: thread.name, account: `@${account.username}` };
@@ -178,6 +180,7 @@ async function onGateReply(account, thread, gate) {
 }
 
 async function onInboundDM(account, thread, text, isFirst) {
+  if (!metaLive()) return; // auto-DMs would be hidden from them until the Meta app is Live
   // the comment's author ID is normally their DM ID too; the username is the fallback match
   const [gate] = await db()`select * from postroom.link_gates where account_id = ${account.id} and status = 'waiting'
     and (igsid = ${thread.igsid} or (${thread.username || null}::text is not null and lower(username) = lower(${thread.username || ''})))
@@ -203,6 +206,7 @@ async function onInboundDM(account, thread, text, isFirst) {
 
 /** Run one comment rule on one comment: the private-reply DM (+ the "follow to unlock" gate) and the public reply. */
 async function fireCommentRule(account, rule, { commentId, from }) {
+  if (!metaLive()) return; // its DM would be hidden from them (Meta app not Live yet)
   const ctx = { username: from.username ? `@${from.username}` : null, account: `@${account.username}` };
   let dmSent = false;
   let publicReplied = false;
