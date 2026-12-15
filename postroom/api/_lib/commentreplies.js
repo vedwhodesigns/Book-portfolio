@@ -123,6 +123,40 @@ async function ownerReply(c, account, token) {
   return mine ? { text: mine.text || '', at: metaTime(mine.timestamp), id: mine.id } : null;
 }
 
+/** Ask Instagram / Facebook about each reply Postroom sent: does it still exist, and is it hidden? (owner, 15 Dec 2026:
+ *  "the comments I posted are not on the platform at all"). Read-only. */
+export async function verifySentReplies({ limit = 30 } = {}) {
+  const rows = await db()`select c.*, a.platform as account_platform from postroom.ig_comments c join postroom.accounts a on a.id = c.account_id
+    where c.reply_status = 'sent' and c.reply_external_id is not null and c.platform in ('instagram', 'facebook')
+      and coalesce(c.reply_note, '') <> 'Replied directly in the app'
+    order by c.replied_at desc limit ${Math.min(80, Number(limit) || 30)}`;
+  const tokens = new Map();
+  const out = [];
+  for (const c of rows) {
+    const r = { platform: c.platform, commenter: c.username, comment: String(c.text || '').slice(0, 60), reply: String(c.reply_sent_text || '').slice(0, 60), sent_at: c.replied_at, reply_id: c.reply_external_id };
+    try {
+      if (!tokens.has(c.account_id)) { const [acc] = await db()`select * from postroom.accounts where id = ${c.account_id}`; tokens.set(c.account_id, { acc, token: await accessToken(acc) }); }
+      const { acc, token } = tokens.get(c.account_id);
+      if (c.platform === 'instagram') {
+        const x = await igGet(`${c.reply_external_id}`, token, { fields: 'id,text,hidden,timestamp,username' }, acc);
+        Object.assign(r, { exists: !!x.id, hidden: x.hidden ?? null, author: x.username || null });
+        const under = await igGet(`${c.comment_id}/replies`, token, { fields: 'id' }, acc).catch(() => null);
+        r.listed_under_comment = under ? (under.data || []).some((y) => y.id === c.reply_external_id) : null;
+      } else {
+        const x = await fbGet(`${c.reply_external_id}`, token, { fields: 'id,message,is_hidden,created_time,permalink_url' });
+        Object.assign(r, { exists: !!x.id, hidden: x.is_hidden ?? null, link: x.permalink_url || null });
+        const under = await fbGet(`${c.comment_id}/comments`, token, { fields: 'id', limit: 50 }).catch(() => null);
+        r.listed_under_comment = under ? (under.data || []).some((y) => y.id === c.reply_external_id) : null;
+      }
+    } catch (e) {
+      Object.assign(r, { exists: false, error: String(e.message || e).slice(0, 200) });
+    }
+    out.push(r);
+  }
+  const n = (f) => out.filter(f).length;
+  return { checked: out.length, exist: n((r) => r.exists), hidden: n((r) => r.hidden === true), missing: n((r) => !r.exists), replies: out };
+}
+
 async function markRepliedElsewhere(c, found) {
   const [row] = await db()`update postroom.ig_comments set reply_status = 'sent', reply_sent_text = ${found.text.slice(0, 2000)},
       reply_external_id = ${found.id || null}, replied_at = ${found.at}, public_replied = true, reply_note = 'Replied directly in the app'

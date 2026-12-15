@@ -315,7 +315,12 @@ async function callTool(name, a = {}) {
       if (a.refresh) await tr.checkTrends({ force: true }).catch(() => null);
       return tr.trendReport();
     }
-    case 'sync_replied_comments': return (await import('./commentreplies.js')).sweepRepliedElsewhere({ limit: 300, force: true, debug: !!a.debug, deadline: Date.now() + 100000 });
+    case 'sync_replied_comments': {
+      const cr = await import('./commentreplies.js');
+      // debug: also ask Instagram / Facebook whether each reply Postroom sent still exists and is visible
+      if (a.debug) return { sent_replies: await cr.verifySentReplies({ limit: 40 }) };
+      return cr.sweepRepliedElsewhere({ limit: 300, force: true, deadline: Date.now() + 100000 });
+    }
     case 'edit_comment_reply': {
       const [row] = await db()`update postroom.ig_comments set reply_draft = ${String(a.text || '').trim().slice(0, 1000)}, reply_status = 'draft'
         where id = ${a.id} and reply_status is distinct from 'sent' returning id, reply_draft`;
