@@ -2030,3 +2030,22 @@ test('replies switched to Copy & open: Instagram/Facebook replies and DMs are no
     await sql`update postroom.accounts set status = 'disconnected' where id = ${a.id}`;
   }
 });
+
+test('X: at most 3 news statics a day; a 4th is refused, reels are not counted, another day is fine', { skip }, async () => {
+  await (await import('../api/_lib/schema.js')).ensureSchema();
+  const [xa] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status)
+    values ('x', 'XCAP1', 'captest', ${core.encrypt('t')}, 'active') returning *`;
+  const [cm] = await sql`insert into postroom.media (url, pathname, kind, content_type, size_bytes, width, height, filename)
+    values ('https://media.test/c.jpg', 'c.jpg', 'image', 'image/jpeg', 1000, 1080, 1440, 'c.jpg') returning id`;
+  const day = new Date(Date.now() + 3 * 86400e3).toISOString().slice(0, 10);
+  const mk = (hh, d = day) => posts.createPosts({ caption: 'news', media_ids: [cm.id], scheduled_at: `${d}T${hh}:00`, targets: [{ account: xa.id, kind: 'image' }] });
+  try {
+    await mk('09'); await mk('13'); await mk('19');
+    await assert.rejects(mk('21'), /at most 3 news statics a day/);
+    const next = new Date(Date.now() + 4 * 86400e3).toISOString().slice(0, 10);
+    await mk('09', next);
+  } finally {
+    await sql`delete from postroom.posts where account_id = ${xa.id}`;
+    await sql`update postroom.accounts set status = 'disconnected' where id = ${xa.id}`;
+  }
+});

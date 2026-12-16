@@ -1,6 +1,6 @@
 // Posts: cross-post validation & creation, editing, scheduling, plans (batches) from Claude.
 import crypto from 'node:crypto';
-import { db, HttpError, parseWhen, localLabel, logEvent } from './core.js';
+import { db, HttpError, parseWhen, localLabel, logEvent, env, TZ } from './core.js';
 import { platform, KIND_LABEL } from './platforms/index.js';
 import { loadMedia, mediaRow } from './media.js';
 import { accountRow } from './accounts.js';
@@ -113,6 +113,17 @@ export async function createPosts(input, { createdBy = 'app' } = {}) {
   const when = mode === 'now' ? new Date() : input.scheduled_at === 'next_slot' ? null : parseWhen(input.scheduled_at, { allowPast: mode === 'draft' || mode === 'plan' });
   const check = await checkTargets(input);
   if (!check.ok) throw new HttpError(400, 'Some accounts have problems — fix them and try again.', summariseCheck(check));
+  // X: at most 3 news statics a day (owner's organic plan, 16 Dec 2026: ~15 a day with no one engaging pushed each post
+  // down to 0-4 views). Reels don't count. Drafts in plans do, so a plan can't add a 4th once approved.
+  const xCap = Number(env('X_DAILY_STATICS') || 3);
+  for (const t of check.targets) {
+    if (t.account.platform !== 'x' || t.kind !== 'image' || !xCap) continue;
+    const at = new Date(t.scheduled_at || when || Date.now());
+    const [{ n }] = await db()`select count(*)::int as n from postroom.posts where account_id = ${t.account.id} and platform = 'x' and kind = 'image'
+      and status in ('draft', 'scheduled', 'processing', 'published')
+      and (coalesce(published_at, scheduled_at) at time zone ${TZ()})::date = (${at}::timestamptz at time zone ${TZ()})::date`;
+    if (n >= xCap) throw new HttpError(409, `X takes at most ${xCap} news statics a day (organic growth plan: fewer, stronger posts). ${localLabel(at).split(',')[0]} already has ${n}. Keep the strongest story, make it a reel, or plan it for another day.`);
+  }
 
   return db().begin(async (sql) => {
     let batchId = input.batch_id || null;
