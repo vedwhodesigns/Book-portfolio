@@ -9,7 +9,7 @@ const skip = !URL_ && 'set TEST_DATABASE_URL to run integration tests';
 Object.assign(process.env, {
   DATABASE_URL: URL_ || '', ENCRYPTION_KEY: 'k', SESSION_SECRET: 's', APP_URL: 'https://app.test', APP_PASSWORD: 'pw',
   CRON_SECRET: 'cron', MCP_KEY: 'mcpkey', IG_APP_ID: 'x', IG_APP_SECRET: 'y', GOOGLE_CLIENT_ID: 'g', GOOGLE_CLIENT_SECRET: 'h',
-  TIKTOK_CLIENT_KEY: 't', TIKTOK_CLIENT_SECRET: 'u', RESEARCH_KEY: 'rk', STORAGE: 'local', LOCAL_MEDIA_DIR: '/var/tmp/pr-test-media', X_PAUSED: 'false', 
+  TIKTOK_CLIENT_KEY: 't', TIKTOK_CLIENT_SECRET: 'u', RESEARCH_KEY: 'rk', STORAGE: 'local', LOCAL_MEDIA_DIR: '/var/tmp/pr-test-media',  
 });
 const MB = 1024 * 1024;
 const VIDEO_SIZE = 70 * MB + 5;
@@ -1882,7 +1882,8 @@ test('X: the schema updates itself; an Instagram reel or single image gets one X
     await sql`update postroom.posts set status = 'cancelled' where group_id = ${g.group_id} and platform = 'x'`;
     await sql`update postroom.posts set status = 'cancelled' where id = ${grouped.id}`;
     // once per X account: the last 3 days' reels and single images are lined up, waiting for Approve
-    const img2 = await mk('image', ['00000000-0000-0000-0000-0000000000f9']);
+    const img2 = await mk('reel', ['00000000-0000-0000-0000-0000000000f1']); // only reels are lined up
+    await mk('image', ['00000000-0000-0000-0000-0000000000f9']);
     const bf = await backfillX();
     assert.deepEqual(bf, [{ account: 'bharattest', copies: 1 }], 'only the one not copied yet');
     const [b] = await sql`select * from postroom.posts where account_id = ${xa.id} and options->>'x_source_post' = ${img2.id}`;
@@ -2031,7 +2032,7 @@ test('replies switched to Copy & open: Instagram/Facebook replies and DMs are no
   }
 });
 
-test('X: at most 3 news statics a day; a 4th is refused, reels are not counted, another day is fine', { skip }, async () => {
+test('X: at most 2 news statics a day; a 3rd is refused, reels are not counted, another day is fine', { skip }, async () => {
   await (await import('../api/_lib/schema.js')).ensureSchema();
   const [xa] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status)
     values ('x', 'XCAP1', 'captest', ${core.encrypt('t')}, 'active') returning *`;
@@ -2040,8 +2041,8 @@ test('X: at most 3 news statics a day; a 4th is refused, reels are not counted, 
   const day = new Date(Date.now() + 3 * 86400e3).toISOString().slice(0, 10);
   const mk = (hh, d = day) => posts.createPosts({ caption: 'news', media_ids: [cm.id], scheduled_at: `${d}T${hh}:00`, targets: [{ account: xa.id, kind: 'image' }] });
   try {
-    await mk('09'); await mk('13'); await mk('19');
-    await assert.rejects(mk('21'), /at most 3 news statics a day/);
+    await mk('09'); await mk('13');
+    await assert.rejects(mk('19'), /at most 2 news statics a day/);
     const next = new Date(Date.now() + 4 * 86400e3).toISOString().slice(0, 10);
     await mk('09', next);
   } finally {
@@ -2060,7 +2061,7 @@ test('X paused (spam label): approved X posts wait, no automatic copies, new X p
     values ('https://media.test/p.jpg', 'p.jpg', 'image', 'image/jpeg', 1000, 1080, 1440, 'p.jpg') returning id`;
   const [p] = await sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at, approved_at)
     values (${xa.id}, 'x', 'image', 'hi', ${[m.id]}, 'scheduled', now() - interval '1 minute', now()) returning *`;
-  process.env.X_PAUSED = '';
+  process.env.X_PAUSED = 'true';
   try {
     await publisher.tick({ budgetMs: 20000, publishOnly: true });
     const [after] = await sql`select status, upload from postroom.posts where id = ${p.id}`;
@@ -2069,7 +2070,29 @@ test('X paused (spam label): approved X posts wait, no automatic copies, new X p
     const { copyToX } = await import('../api/_lib/xcopy.js');
     assert.equal(await copyToX({ platform: 'instagram', kind: 'reel', id: p.id }), null, 'no automatic copies');
   } finally {
-    process.env.X_PAUSED = 'false';
+    process.env.X_PAUSED = '';
+    await sql`delete from postroom.posts where account_id = ${xa.id}`;
+    await sql`update postroom.accounts set status = 'disconnected' where id = ${xa.id}`;
+  }
+});
+
+test('X: a 3rd news static due today is cancelled at posting time, not posted (videos still go)', { skip }, async () => {
+  await (await import('../api/_lib/schema.js')).ensureSchema();
+  const [xa] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status)
+    values ('x', 'XCAP2', 'captest2', ${core.encrypt('t')}, 'active') returning *`;
+  const [m] = await sql`insert into postroom.media (url, pathname, kind, content_type, size_bytes, width, height, filename)
+    values ('https://media.test/q.jpg', 'q.jpg', 'image', 'image/jpeg', 1000, 1080, 1440, 'q.jpg') returning id`;
+  for (let i = 0; i < 2; i++) {
+    await sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at, published_at, approved_at, external_id)
+      values (${xa.id}, 'x', 'image', 'done', ${[m.id]}, 'published', now() - interval '1 hour', now() - interval '1 hour', now(), ${`pub${i}`})`;
+  }
+  const [third] = await sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at, approved_at)
+    values (${xa.id}, 'x', 'image', 'third', ${[m.id]}, 'scheduled', now() - interval '1 minute', now()) returning *`;
+  try {
+    await publisher.tick({ budgetMs: 20000, publishOnly: true });
+    const [r] = await sql`select status, note from postroom.posts where id = ${third.id}`;
+    assert.deepEqual([r.status, r.note], ['cancelled', 'Over the daily X limit (2 news posts a day)']);
+  } finally {
     await sql`delete from postroom.posts where account_id = ${xa.id}`;
     await sql`update postroom.accounts set status = 'disconnected' where id = ${xa.id}`;
   }

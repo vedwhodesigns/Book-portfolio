@@ -113,12 +113,12 @@ export async function createPosts(input, { createdBy = 'app' } = {}) {
   const when = mode === 'now' ? new Date() : input.scheduled_at === 'next_slot' ? null : parseWhen(input.scheduled_at, { allowPast: mode === 'draft' || mode === 'plan' });
   const check = await checkTargets(input);
   if (!check.ok) throw new HttpError(400, 'Some accounts have problems — fix them and try again.', summariseCheck(check));
-  // X: at most 3 news statics a day (owner's organic plan, 16 Dec 2026: ~15 a day with no one engaging pushed each post
-  // down to 0-4 views). Reels don't count. Drafts in plans do, so a plan can't add a 4th once approved.
+  // X: videos plus at most 2 news statics a day (owner, 18 Dec 2026, after X's spam label). Reels don't count. Drafts in
+  // plans do, so approving a plan can't add a 3rd.
   if (xPaused() && check.targets.some((t) => t.account.platform === 'x')) {
-    throw new HttpError(409, 'X posting is paused: X labelled @bharatin8bit as possible spam (18 Dec), so posts go out by hand for now. Leave X out of this post.');
+    throw new HttpError(409, 'X posting is paused in Postroom. Leave X out of this post.');
   }
-  const xCap = Number(env('X_DAILY_STATICS') || 3);
+  const xCap = Number(env('X_DAILY_STATICS') || 2);
   for (const t of check.targets) {
     if (t.account.platform !== 'x' || t.kind !== 'image' || !xCap) continue;
     const at = new Date(t.scheduled_at || when || Date.now());

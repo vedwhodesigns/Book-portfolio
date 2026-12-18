@@ -91,7 +91,7 @@ export async function backfillX({ hours = 72, max = 6 } = {}) {
     const key = `xbackfill:${xa.id}`;
     if (await kvGet(key)) continue;
     const posts = await db()`select p.* from postroom.posts p join postroom.accounts a on a.id = p.account_id
-      where a.platform = 'instagram' and a.brand->>'name' = ${xa.brand.name} and p.status = 'published' and p.kind in ('reel', 'image')
+      where a.platform = 'instagram' and a.brand->>'name' = ${xa.brand.name} and p.status = 'published' and p.kind = 'reel'
         and p.published_at > now() - make_interval(hours => ${hours}) order by p.published_at desc limit ${max}`;
     const made = [];
     for (const p of posts) {

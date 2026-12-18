@@ -246,7 +246,7 @@ export default async function handler(req, res) {
         audited: { youtube: env('YOUTUBE_AUDITED') === 'true', tiktok: env('TIKTOK_AUDITED') === 'true' },
         cron: !!env('CRON_SECRET'),
         meta_live: env('META_APP_LIVE') !== 'false',
-        x_paused: env('X_PAUSED') !== 'false',
+        x_paused: env('X_PAUSED') === 'true',
         meta_dms: env('META_APP_LIVE') !== 'false' && env('META_DM_API') !== 'false',
         research: { ingest_url: `${APP_URL()}/api/research/ingest`, key_set: !!env('RESEARCH_KEY') },
         settings: Object.fromEntries(EDITABLE_SETTINGS.map((k) => [k, settingSource(k)])),

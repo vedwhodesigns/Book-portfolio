@@ -148,9 +148,9 @@ export const DB_SETTING_KEYS = [
 // META_DM_API=false does the same for DMs and pauses automations.
 export const metaLive = () => env('META_APP_LIVE') !== 'false';
 // X put a spam / platform-manipulation label on @bharatin8bit (18 Dec 2026) after ~35 automated posts in 3 days, many
-// tagging big accounts. X posting from Postroom stays paused (posts wait, no automatic copies, new X posts refused)
-// until X_PAUSED is set to 'false' (MCP tool x_posting), so the account can act like a person while the label clears.
-export const xPaused = () => env('X_PAUSED') !== 'false';
+// tagging big accounts. The owner then set the rule: videos plus one or two news posts a day, nothing else (X_DAILY_STATICS,
+// default 2). X_PAUSED=true (MCP tool x_posting) stops X completely: posts wait, no copies, new X posts refused.
+export const xPaused = () => env('X_PAUSED') === 'true';
 export const metaDmLive = () => metaLive() && env('META_DM_API') !== 'false';
 export const META_HIDDEN = 'Sending from Postroom is switched off (Settings → Replies). Use Copy & open and send it in the app.';
 const fromEnv = new Set();

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 // The publisher. Supabase pg_cron calls /api/cron/tick every minute.
 // Each due post advances through its platform's steps (upload → processing → published),
 // as far as the time budget allows, and picks up where it left off on the next tick.
-import { db, logEvent, throttle, PlatformError, loadSettings, fetchT, isNetBlip, xPaused } from './core.js';
+import { db, logEvent, throttle, PlatformError, loadSettings, fetchT, isNetBlip, xPaused, env, TZ } from './core.js';
 import { platform, KIND_LABEL } from './platforms/index.js';
 import { accessToken } from './accounts.js';
 import { loadMedia } from './media.js';
@@ -32,6 +32,15 @@ export async function tick({ budgetMs = TICK_BUDGET_MS, publishOnly = false } = 
 
   // Each claim is stamped with its own owner id: every later write checks it, so if this run stalls past the lock and
   // another (the cloud backup, or the next tick) takes over, this one can't overwrite or undo the other's work.
+  // X: at most 2 news statics a day go out, however many were approved (owner, 18 Dec 2026); extras are cancelled, not delayed
+  const xCap = Number(env('X_DAILY_STATICS') || 2);
+  const over = await sql`update postroom.posts p set status = 'cancelled', note = ${`Over the daily X limit (${xCap} news posts a day)`}, updated_at = now()
+    where p.platform = 'x' and p.kind = 'image' and p.status = 'scheduled' and p.approved_at is not null and p.scheduled_at <= now()
+      and (select count(*) from postroom.posts q where q.account_id = p.account_id and q.platform = 'x' and q.kind = 'image'
+        and q.status in ('published', 'processing')
+        and (coalesce(q.published_at, q.scheduled_at) at time zone ${TZ()})::date = (now() at time zone ${TZ()})::date) >= ${xCap}
+    returning id, account_id`;
+  for (const o of over) await logEvent({ postId: o.id, accountId: o.account_id, level: 'warn', message: `Not posted: X already had ${xCap} news posts today` });
   const owner = crypto.randomUUID();
   const xOn = !xPaused(); // X posts wait (stay scheduled) while X posting is paused
   const claimed = await sql`update postroom.posts set locked_until = now() + interval '5 minutes', lock_owner = ${owner}
@@ -166,7 +175,7 @@ export async function advance(post, deadline) {
       await logEvent({ postId: post.id, accountId: account.id, message: `Published${r.permalink ? `: ${r.permalink}` : ''}${r.note ? ` — ${r.note}` : ''}` });
       await ideaPublished(post).catch(() => {});
       // daily X copy of Instagram reels and single images (only when the brand has an X account connected)
-      if (post.platform === 'instagram') {
+      if (post.platform === 'instagram' && post.kind === 'reel') { // only videos go to X automatically (owner, 18 Dec 2026)
         await (await import('./xcopy.js')).copyToX(post).catch((e) => logEvent({ postId: post.id, accountId: account.id, level: 'warn', message: `X copy not made: ${e.message}` }));
       }
       await notify({
