@@ -60,13 +60,13 @@ globalThis.fetch = async (input, init = {}) => {
   throw new Error(`unexpected ${method} ${url}`);
 };
 
-test('X captions are cut to fit 280, keep the hook and at most 2 hashtags, and drop links', () => {
+test('X captions are cut to fit 280, keep the hook and only the first hashtag, and drop links', () => {
   const long = `Brahmastra: India ka hypersonic missile, China ke glider ki barabari? 🇮🇳\n\n${'Bahut lambi kahani hai. '.repeat(20)}\n\nhttps://example.com\n\n#brahmastra #drdo #india #defence`;
   const out = fitForX(long);
   assert.ok(xLength(out) <= 270, `too long: ${xLength(out)}`);
   assert.match(out, /^Brahmastra: India ka hypersonic missile/);
   assert.ok(!/https?:/.test(out));
-  assert.equal((out.match(/#/g) || []).length, 2);
+  assert.equal((out.match(/#/g) || []).length, 1, 'one hashtag (spam label, 18 Dec)');
   assert.equal(fitForX('Short one #x'), 'Short one #x');
 });
 

@@ -9,7 +9,7 @@ const skip = !URL_ && 'set TEST_DATABASE_URL to run integration tests';
 Object.assign(process.env, {
   DATABASE_URL: URL_ || '', ENCRYPTION_KEY: 'k', SESSION_SECRET: 's', APP_URL: 'https://app.test', APP_PASSWORD: 'pw',
   CRON_SECRET: 'cron', MCP_KEY: 'mcpkey', IG_APP_ID: 'x', IG_APP_SECRET: 'y', GOOGLE_CLIENT_ID: 'g', GOOGLE_CLIENT_SECRET: 'h',
-  TIKTOK_CLIENT_KEY: 't', TIKTOK_CLIENT_SECRET: 'u', RESEARCH_KEY: 'rk', STORAGE: 'local', LOCAL_MEDIA_DIR: '/var/tmp/pr-test-media', 
+  TIKTOK_CLIENT_KEY: 't', TIKTOK_CLIENT_SECRET: 'u', RESEARCH_KEY: 'rk', STORAGE: 'local', LOCAL_MEDIA_DIR: '/var/tmp/pr-test-media', X_PAUSED: 'false', 
 });
 const MB = 1024 * 1024;
 const VIDEO_SIZE = 70 * MB + 5;
@@ -2045,6 +2045,31 @@ test('X: at most 3 news statics a day; a 4th is refused, reels are not counted, 
     const next = new Date(Date.now() + 4 * 86400e3).toISOString().slice(0, 10);
     await mk('09', next);
   } finally {
+    await sql`delete from postroom.posts where account_id = ${xa.id}`;
+    await sql`update postroom.accounts set status = 'disconnected' where id = ${xa.id}`;
+  }
+});
+
+test('X paused (spam label): approved X posts wait, no automatic copies, new X posts refused; captions never @mention', { skip }, async () => {
+  await (await import('../api/_lib/schema.js')).ensureSchema();
+  const { fitForX } = await import('../api/_lib/platforms/x.js');
+  assert.equal(fitForX('Big news from @isro today 🚀\nSources: PIB\n#isro #space #india'), 'Big news from isro today 🚀\nSources: PIB\n#isro', 'no @mentions, one hashtag');
+  const [xa] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status)
+    values ('x', 'XPAUSE1', 'pausetest', ${core.encrypt('t')}, 'active') returning *`;
+  const [m] = await sql`insert into postroom.media (url, pathname, kind, content_type, size_bytes, width, height, filename)
+    values ('https://media.test/p.jpg', 'p.jpg', 'image', 'image/jpeg', 1000, 1080, 1440, 'p.jpg') returning id`;
+  const [p] = await sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at, approved_at)
+    values (${xa.id}, 'x', 'image', 'hi', ${[m.id]}, 'scheduled', now() - interval '1 minute', now()) returning *`;
+  process.env.X_PAUSED = '';
+  try {
+    await publisher.tick({ budgetMs: 20000, publishOnly: true });
+    const [after] = await sql`select status, upload from postroom.posts where id = ${p.id}`;
+    assert.equal(after.status, 'scheduled', 'waits while X is paused');
+    await assert.rejects(posts.createPosts({ caption: 'x', media_ids: [m.id], scheduled_at: 'now', targets: [{ account: xa.id, kind: 'image' }] }), /X posting is paused/);
+    const { copyToX } = await import('../api/_lib/xcopy.js');
+    assert.equal(await copyToX({ platform: 'instagram', kind: 'reel', id: p.id }), null, 'no automatic copies');
+  } finally {
+    process.env.X_PAUSED = 'false';
     await sql`delete from postroom.posts where account_id = ${xa.id}`;
     await sql`update postroom.accounts set status = 'disconnected' where id = ${xa.id}`;
   }

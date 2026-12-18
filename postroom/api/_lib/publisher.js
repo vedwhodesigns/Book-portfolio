@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 // The publisher. Supabase pg_cron calls /api/cron/tick every minute.
 // Each due post advances through its platform's steps (upload → processing → published),
 // as far as the time budget allows, and picks up where it left off on the next tick.
-import { db, logEvent, throttle, PlatformError, loadSettings, fetchT, isNetBlip } from './core.js';
+import { db, logEvent, throttle, PlatformError, loadSettings, fetchT, isNetBlip, xPaused } from './core.js';
 import { platform, KIND_LABEL } from './platforms/index.js';
 import { accessToken } from './accounts.js';
 import { loadMedia } from './media.js';
@@ -33,10 +33,11 @@ export async function tick({ budgetMs = TICK_BUDGET_MS, publishOnly = false } = 
   // Each claim is stamped with its own owner id: every later write checks it, so if this run stalls past the lock and
   // another (the cloud backup, or the next tick) takes over, this one can't overwrite or undo the other's work.
   const owner = crypto.randomUUID();
+  const xOn = !xPaused(); // X posts wait (stay scheduled) while X posting is paused
   const claimed = await sql`update postroom.posts set locked_until = now() + interval '5 minutes', lock_owner = ${owner}
     where id in (
       select id from postroom.posts
-      where status in ('scheduled', 'processing') and approved_at is not null
+      where status in ('scheduled', 'processing') and approved_at is not null and (${xOn} or platform <> 'x')
         and (status = 'processing' or scheduled_at <= now())
         and (next_attempt_at is null or next_attempt_at <= now())
         and (locked_until is null or locked_until < now())

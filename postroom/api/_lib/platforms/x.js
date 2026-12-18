@@ -21,8 +21,18 @@ export function xLength(text = '') {
 }
 
 /** Shorten a caption to fit X without cutting a word: keeps whole lines, then whole words, then up to 2 hashtags. */
+/** X's automation rules ban automated @mentions, and many tags in a row read as spam (X labelled the account on 18 Dec 2026
+ *  after posts tagging big accounts): drop the @ from every handle (the name stays as text) and keep only the first hashtag. */
+export function cleanForX(caption = '') {
+  let first = null;
+  return String(caption)
+    .replace(/(^|[^\w@])@(\w{1,15})/g, '$1$2')
+    .replace(/(^|\s)#([\p{L}\p{N}_]+)/gu, (m, sp, tag) => { if (first) return sp ? sp.replace(/\s+$/, '') : ''; first = tag; return `${sp}#${tag.toLowerCase()}`; })
+    .replace(/[ \t]+\n/g, '\n').trim();
+}
+
 export function fitForX(caption = '', limit = X_LIMIT - 10) {
-  const text = String(caption).replace(/https?:\/\/\S+/g, '').trim();
+  const text = cleanForX(String(caption).replace(/https?:\/\/\S+/g, '')).trim();
   if (xLength(text) <= limit) return text;
   const tags = (text.match(/(^|\s)#[\p{L}\p{N}_]+/gu) || []).map((t) => t.trim()).slice(0, 2);
   const body = text.replace(/(^|\s)#[\p{L}\p{N}_]+/gu, ' ').split('\n').map((l) => l.trim()).filter(Boolean);

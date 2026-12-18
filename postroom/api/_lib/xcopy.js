@@ -1,7 +1,7 @@
 // Daily X copies (owner, 14 Dec 2026: "post reels and statics on X as well, no carousels, post them every day").
 // When an Instagram reel or single-image post of a brand goes live, the same file goes to that brand's X account,
 // with a short X caption. It carries the Instagram post's approval: the owner asked for these copies every day.
-import { db, logEvent, kvGet, kvSet } from './core.js';
+import { db, logEvent, kvGet, kvSet, xPaused } from './core.js';
 import { fitForX } from './platforms/x.js';
 import { xCaption } from './ai.js';
 
@@ -39,6 +39,7 @@ async function freeXSlot(accountId, when) {
 /** Make the X copy of a published Instagram post (once). Returns the new post id, or null when nothing to do. */
 export async function copyToX(post, { approve = true, when = new Date(), writer = xCaption } = {}) {
   if (post.platform !== 'instagram' || !KIND[post.kind]) return null; // carousels and stories stay on Instagram
+  if (xPaused()) return null; // X posting is paused (spam label, 18 Dec 2026)
   const [src] = await db()`select p.*, a.brand, a.username as account_username from postroom.posts p
     join postroom.accounts a on a.id = p.account_id where p.id = ${post.id}`;
   if (!src?.brand?.name || !src.media_ids?.length) return null;
@@ -83,6 +84,7 @@ export async function copyToX(post, { approve = true, when = new Date(), writer 
  *  from the last 3 days (newest first), each waiting for the owner's Approve. */
 export async function backfillX({ hours = 72, max = 6 } = {}) {
   const out = [];
+  if (xPaused()) return out;
   const xs = await db()`select * from postroom.accounts where platform = 'x' and status = 'active' and brand ? 'name'
     and connected_at > now() - interval '7 days'`;
   for (const xa of xs) {

@@ -1,6 +1,6 @@
 // Posts: cross-post validation & creation, editing, scheduling, plans (batches) from Claude.
 import crypto from 'node:crypto';
-import { db, HttpError, parseWhen, localLabel, logEvent, env, TZ } from './core.js';
+import { db, HttpError, parseWhen, localLabel, logEvent, env, TZ, xPaused } from './core.js';
 import { platform, KIND_LABEL } from './platforms/index.js';
 import { loadMedia, mediaRow } from './media.js';
 import { accountRow } from './accounts.js';
@@ -115,6 +115,9 @@ export async function createPosts(input, { createdBy = 'app' } = {}) {
   if (!check.ok) throw new HttpError(400, 'Some accounts have problems — fix them and try again.', summariseCheck(check));
   // X: at most 3 news statics a day (owner's organic plan, 16 Dec 2026: ~15 a day with no one engaging pushed each post
   // down to 0-4 views). Reels don't count. Drafts in plans do, so a plan can't add a 4th once approved.
+  if (xPaused() && check.targets.some((t) => t.account.platform === 'x')) {
+    throw new HttpError(409, 'X posting is paused: X labelled @bharatin8bit as possible spam (18 Dec), so posts go out by hand for now. Leave X out of this post.');
+  }
   const xCap = Number(env('X_DAILY_STATICS') || 3);
   for (const t of check.targets) {
     if (t.account.platform !== 'x' || t.kind !== 'image' || !xCap) continue;

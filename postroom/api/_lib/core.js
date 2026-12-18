@@ -140,13 +140,17 @@ export async function kvDel(key) {
 export const DB_SETTING_KEYS = [
   'APP_PASSWORD', 'ENCRYPTION_KEY', 'SESSION_SECRET', 'CRON_SECRET', 'RESEARCH_KEY', 'MCP_KEY', 'APP_TIMEZONE',
   'META_APP_ID', 'META_APP_SECRET', 'META_CONFIG_ID', 'IG_APP_ID', 'IG_APP_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_SECRET', 'X_CLIENT_ID', 'X_CLIENT_SECRET',
-  'YOUTUBE_AUDITED', 'TIKTOK_AUDITED', 'ANTHROPIC_API_KEY', 'MCP_AUTO_APPROVE', 'META_WEBHOOK_VERIFY_TOKEN', 'MEDIA_RETENTION_DAYS', 'META_APP_LIVE', 'META_DM_API',
+  'YOUTUBE_AUDITED', 'TIKTOK_AUDITED', 'ANTHROPIC_API_KEY', 'MCP_AUTO_APPROVE', 'META_WEBHOOK_VERIFY_TOKEN', 'MEDIA_RETENTION_DAYS', 'META_APP_LIVE', 'META_DM_API', 'X_PAUSED',
 ];
 // Comment replies and DMs post straight from Postroom (the default). Checked 15 Dec 2026: 39 of the last 40 replies sent
 // this way exist on Instagram/Facebook, are not hidden and sit under the right comment, so they stay on. Setting
 // META_APP_LIVE=false switches to Copy & open (the reply is copied and the post opens in the app) if Meta ever hides them;
 // META_DM_API=false does the same for DMs and pauses automations.
 export const metaLive = () => env('META_APP_LIVE') !== 'false';
+// X put a spam / platform-manipulation label on @bharatin8bit (18 Dec 2026) after ~35 automated posts in 3 days, many
+// tagging big accounts. X posting from Postroom stays paused (posts wait, no automatic copies, new X posts refused)
+// until X_PAUSED is set to 'false' (MCP tool x_posting), so the account can act like a person while the label clears.
+export const xPaused = () => env('X_PAUSED') !== 'false';
 export const metaDmLive = () => metaLive() && env('META_DM_API') !== 'false';
 export const META_HIDDEN = 'Sending from Postroom is switched off (Settings → Replies). Use Copy & open and send it in the app.';
 const fromEnv = new Set();
