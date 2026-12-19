@@ -1180,6 +1180,16 @@ test('comment replies: YouTube comments collected, Claude drafts per brand, noth
   assert.equal(state.ytReply, undefined, 'nothing posted before approval');
   const [n] = await sql`select title from postroom.notifications where kind = 'comment' order by created_at desc limit 1`;
   assert.match(n.title, /2 new comment replies to review/);
+  assert.match(prompt, /reply length: (TINY|SHORT|A LITTLE LONGER)/, 'each comment gets a length to aim for');
+  assert.match(prompt, /NO TEMPLATE/);
+  // a later comment on the same post sees what we already wrote there, so it doesn't repeat it
+  await sql`insert into postroom.ig_comments (account_id, comment_id, media_external_id, username, text) values (${ig.id}, 'igc4', 'fbmedia1', 'fan3', 'Loved it')`;
+  await cr.draftCommentReplies({ ask });
+  assert.match(prompt, /Replies we already wrote on these posts[^]*- Soon!/);
+  assert.doesNotMatch(prompt, /Replies we already wrote[^]*Loved it/);
+  const mix = cr.lengthMix(8);
+  assert.equal(mix.length, 8);
+  assert.ok(['tiny', 'short', 'longer'].every((l) => mix.includes(l)), 'a batch mixes tiny, short and longer replies');
 
   // approve: YouTube + Instagram
   const [ytRow] = await sql`select id from postroom.ig_comments where comment_id = 'ytc1'`;
