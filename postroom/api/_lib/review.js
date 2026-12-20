@@ -76,8 +76,16 @@ export function serveReviewFile(req, res, pathname) {
   if (!file || !type || !path.isAbsolute(file) || !under(file)) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
-    const base = { 'content-type': type, 'accept-ranges': 'bytes', 'x-content-type-options': 'nosniff', 'cache-control': 'private, no-cache',
+    // links carry ?m=<mtime>, so a changed file gets a new link: the phone can keep these and never download a cut twice
+    const versioned = /[?&]m=/.test(req.url || '');
+    const etag = `"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"`;
+    const base = { 'content-type': type, 'accept-ranges': 'bytes', 'x-content-type-options': 'nosniff',
+      'cache-control': versioned ? 'private, max-age=31536000, immutable' : 'private, no-cache', etag,
       'content-security-policy': "default-src 'none'; sandbox", 'last-modified': st.mtime.toUTCString() };
+    const since = Date.parse(req.headers['if-modified-since'] || '');
+    if (req.headers['if-none-match'] === etag || (!req.headers['if-none-match'] && since && Math.floor(st.mtimeMs / 1000) * 1000 <= since)) {
+      res.writeHead(304, base); return res.end();
+    }
     const pipe = (opts) => fs.createReadStream(file, opts).on('error', () => res.destroy()).pipe(res);
     const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
     if (range && (range[1] || range[2])) {
@@ -120,21 +128,50 @@ const run = (cmd, args, ms = 60000) => new Promise((resolve, reject) => {
 async function probeDuration(file) {
   try { return num((await run(exe('ffprobe'), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file], 20000)).trim()); } catch { return null; }
 }
+// Thumbnails: a film opens with one request per shot (30+). Each used to look the version up in the database and start its
+// own ffmpeg, all at once, which held up the video and the page. Now: versions are remembered, the same still is made only
+// once, at most two ffmpeg run at a time, and a new version's stills are made as soon as it is added.
+const versionFiles = new Map(); // version id -> file
+const making = new Map(); // out path -> promise
+let thumbSlots = 2;
+const thumbWaiters = [];
+async function thumbSlot(fn) {
+  if (thumbSlots > 0) thumbSlots--; else await new Promise((r) => thumbWaiters.push(r));
+  try { return await fn(); } finally { const next = thumbWaiters.shift(); if (next) next(); else thumbSlots++; }
+}
 /** A small still of a version at time t (cached). */
 export async function thumb(versionId, t) {
-  const [v] = await db()`select * from postroom.review_versions where id = ${versionId}`;
-  if (!v) throw new HttpError(404, 'Version not found.');
+  let file = versionFiles.get(versionId);
+  if (!file) {
+    const [v] = isUuid(versionId) ? await db()`select id, file from postroom.review_versions where id = ${versionId}` : [];
+    if (!v) throw new HttpError(404, 'Version not found.');
+    file = v.file;
+    if (versionFiles.size > 500) versionFiles.clear();
+    versionFiles.set(versionId, file);
+  }
   const sec = Math.max(0, num(t) || 0);
   const dir = path.join(REVIEW_DIR, 'thumbs');
   let mt = 0;
-  const src = localPath(v.file);
-  try { mt = Math.round(fs.statSync(src).mtimeMs / 1000); } catch { throw new HttpError(404, 'The render file is missing on the PC.'); }
-  const out = path.join(dir, `${v.id}-${mt.toString(36)}-${Math.round(sec * 1000)}.jpg`);
-  if (!fs.existsSync(out)) {
-    await fsp.mkdir(dir, { recursive: true });
-    await run(exe('ffmpeg'), ['-v', 'error', '-y', '-ss', String(sec), '-i', src, '-frames:v', '1', '-vf', 'scale=360:-2', '-q:v', '4', out], 30000);
+  const src = localPath(file);
+  try { mt = Math.round((await fsp.stat(src)).mtimeMs / 1000); } catch { throw new HttpError(404, 'The render file is missing on the PC.'); }
+  const out = path.join(dir, `${versionId}-${mt.toString(36)}-${Math.round(sec * 1000)}.jpg`);
+  if (fs.existsSync(out)) return out;
+  if (!making.has(out)) {
+    making.set(out, thumbSlot(async () => {
+      if (fs.existsSync(out)) return;
+      await fsp.mkdir(dir, { recursive: true });
+      const tmp = `${out}.${process.pid}.tmp.jpg`;
+      await run(exe('ffmpeg'), ['-v', 'error', '-y', '-ss', String(sec), '-i', src, '-frames:v', '1', '-vf', 'scale=360:-2', '-q:v', '4', tmp], 30000);
+      await fsp.rename(tmp, out);
+    }).finally(() => making.delete(out)));
   }
+  await making.get(out);
   return out;
+}
+/** Make a version's stills in the background (the film list's t=1 and the middle of every shot, as the page asks for them). */
+export function premakeThumbs(versionId, shots = []) {
+  const times = [1, ...shots.map((s) => Number(((Number(s.start_s) + Number(s.end_s)) / 2).toFixed(2)))];
+  (async () => { for (const t of times) await thumb(versionId, t).catch(() => {}); })();
 }
 
 // Voice notes are written out on this PC (faster-whisper, scripts/review_transcribe.py), one clip at a time.
@@ -296,6 +333,10 @@ export async function addVersion({ film, title, brand, idea_id, folder, file, la
   let shotResult = null;
   if (shots || shots_file) shotResult = await setShots({ film: f.id, shots, file: shots_file, version: v.id });
   await db()`update postroom.review_films set updated_at = now() where id = ${f.id}`;
+  if (process.env.REVIEW_PREMAKE !== 'off') {
+    const list = shotResult ? await db()`select start_s, end_s from postroom.review_shots where film_id = ${f.id}` : [];
+    premakeThumbs(v.id, list);
+  }
   if (wantNotify !== false && process.env.REVIEW_PUSH !== 'off') {
     const { notify } = await import('./notify.js');
     await notify({ kind: 'review', title: `${f.title}: v${n} ready${label ? ` (${label})` : ''}`, body: note ? String(note).slice(0, 300) : 'Tap to review it.', url: `/#/review?film=${encodeURIComponent(f.slug || f.id)}` });

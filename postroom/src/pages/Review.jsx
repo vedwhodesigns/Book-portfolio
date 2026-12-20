@@ -222,9 +222,14 @@ function FilmView({ slug, params }) {
   // Show the last copy at once (the database link can be slow), then the live one.
   const cacheKey = `rv_film_${slug}`;
   useEffect(() => { try { const c = JSON.parse(localStorage.getItem(cacheKey) || 'null'); if (c) { setFilm((f) => f || c); setVid((v) => v || c.versions[0]?.id || null); } } catch { /* no copy */ } }, [cacheKey]);
+  const lastJson = useRef('');
   const load = useCallback(() => api(`review/films/${encodeURIComponent(slug)}`).then((f) => {
-    setFilm(f); setErr(null); setFresh(true);
-    try { localStorage.setItem(cacheKey, JSON.stringify(f)); } catch { /* storage full: fine */ }
+    setErr(null); setFresh(true);
+    const json = JSON.stringify(f);
+    if (json === lastJson.current) return; // nothing changed: no redraw, no re-save
+    lastJson.current = json;
+    setFilm(f);
+    try { localStorage.setItem(cacheKey, json); } catch { /* storage full: fine */ }
     setVid((v) => (v && f.versions.some((x) => x.id === v) ? v : f.versions[0]?.id || null));
   }).catch((e) => setErr(e.message)), [slug]);
   useEffect(() => { load(); }, [load]);
