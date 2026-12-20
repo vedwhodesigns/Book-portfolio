@@ -922,6 +922,7 @@ td.up { color: var(--good); }
 .rv-controls { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
 .rv-ic { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); display: grid; place-items: center; cursor: pointer; flex: none; font: inherit; }
 .rv-ic.rv-play { background: var(--accent); color: var(--accent-text); border-color: var(--accent); width: 54px; }
+.rv-ic.rv-hd b { font-size: 12px; letter-spacing: .04em; }
 .rv-time { font-variant-numeric: tabular-nums; font-weight: 600; margin-left: 4px; margin-right: auto; font-size: 14px; }
 .rv-tl { position: relative; height: 40px; margin-top: 8px; background: var(--surface-2); border-radius: 10px; touch-action: none; cursor: pointer; overflow: hidden; }
 .rv-shot { position: absolute; top: 4px; bottom: 12px; border-right: 2px solid var(--bg); background: var(--surface-3); font-size: 9px; color: var(--text-3); padding: 2px 3px; overflow: hidden; white-space: nowrap; box-sizing: border-box; }

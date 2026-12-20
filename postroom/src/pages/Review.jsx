@@ -241,6 +241,21 @@ function FilmView({ slug, params }) {
 
   const version = film?.versions.find((v) => v.id === vid) || null;
   const versionB = compare && film?.versions.find((v) => v.id === compare.b);
+  // the phone copy plays first (small, quick to arrive); HD plays the full file. A cut keeps the link it started with, so a
+  // phone copy that becomes ready mid-review doesn't restart the video.
+  const [hd, setHd] = useState(() => { try { return localStorage.getItem('rv_hd') === '1'; } catch { return false; } });
+  const srcs = useRef(new Map());
+  const resume = useRef(null);
+  const srcOf = (v) => {
+    if (!v) return undefined;
+    const key = `${v.id}|${hd ? 1 : 0}`;
+    if (!srcs.current.has(key)) srcs.current.set(key, hd ? v.full_url || v.file_url : v.file_url);
+    return srcs.current.get(key);
+  };
+  const toggleHd = () => {
+    resume.current = active()?.currentTime ?? null;
+    setHd((h) => { try { localStorage.setItem('rv_hd', h ? '0' : '1'); } catch { /* fine */ } return !h; });
+  };
   const words = (version?.words?.length ? version.words : film?.words) || [];
   const shots = film?.shots || [];
   const active = () => (compare?.showB ? vb.current : va.current);
@@ -411,6 +426,9 @@ function FilmView({ slug, params }) {
               <Icon name="chevD" size={16} />
             </label>
           )}
+          {(version?.full_url || hd) && (
+            <button class={`rv-ic rv-hd ${hd ? 'on' : ''}`} onClick={toggleHd} aria-pressed={hd} aria-label="Full quality" title={hd ? 'Full quality (slower to load)' : 'Quick copy: tap for full quality'}><b>HD</b></button>
+          )}
           {film.versions.length > 1 && (
             <button class={`rv-ic ${compare ? 'on' : ''}`} onClick={startCompare} aria-pressed={!!compare} aria-label="Compare two versions" title="Compare two versions"><Icon name="compare" size={20} /></button>
           )}
@@ -418,10 +436,10 @@ function FilmView({ slug, params }) {
         <div class="rv-stage-wrap">
           {version ? (
             <div class="rv-stage">
-              <video ref={va} class={compare?.showB ? 'off' : ''} src={version.file_url} playsInline preload="auto"
-                onLoadedMetadata={(e) => setDur(e.currentTarget.duration || 0)} onPlay={() => setPlaying(true)} onPause={(e) => { setPlaying(false); setT(e.currentTarget.currentTime); }}
+              <video ref={va} class={compare?.showB ? 'off' : ''} src={srcOf(version)} playsInline preload="auto"
+                onLoadedMetadata={(e) => { setDur(e.currentTarget.duration || 0); if (resume.current != null) { e.currentTarget.currentTime = resume.current; resume.current = null; } }} onPlay={() => setPlaying(true)} onPause={(e) => { setPlaying(false); setT(e.currentTarget.currentTime); }}
                 onClick={drawing ? undefined : togglePlay} />
-              {compare && versionB && <video ref={vb} class={compare.showB ? '' : 'off'} src={versionB.file_url} playsInline preload="auto"
+              {compare && versionB && <video ref={vb} class={compare.showB ? '' : 'off'} src={srcOf(versionB)} playsInline preload="auto"
                 onPlay={() => setPlaying(true)} onPause={(e) => { setPlaying(false); setT(e.currentTarget.currentTime); }} onClick={togglePlay} />}
               {overlay && !drawing && <img class="rv-ink" src={overlay} alt="" />}
               {tab === 'captions' && !drawing && words.length > 0 && <CapOverlay cap={cap} words={words} i={capWord} playing={playing} onY={(y) => setCap({ y })} />}

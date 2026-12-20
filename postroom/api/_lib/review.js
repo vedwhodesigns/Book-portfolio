@@ -168,6 +168,50 @@ export async function thumb(versionId, t) {
   await making.get(out);
   return out;
 }
+// Phone copies (20 Dec 2026): the link from the server to the phone runs at about 1-3 MB/s, so a full cut (70+ MB) took up to
+// a minute to arrive. Each cut also gets a 720p copy (about 10-15 MB a minute, a keyframe every second so scrubbing is quick)
+// that the page plays first; the full file stays one tap away (HD). Made one at a time, in the background, on the server
+// only (the PC serves its own files over its own network). REVIEW_PROXY=off switches it off.
+const PROXY_DIR = () => path.join(REVIEW_DIR, 'proxies');
+const proxyOn = () => process.platform !== 'win32' && process.env.REVIEW_PROXY !== 'off';
+const proxyMaking = new Map(); // out path -> promise
+let proxyQueue = Promise.resolve();
+function proxyFor(versionId, src) {
+  let st;
+  try { st = fs.statSync(src); } catch { return null; }
+  return { out: path.join(PROXY_DIR(), `${versionId}-${Math.round(st.mtimeMs / 1000).toString(36)}.mp4`), size: st.size };
+}
+/** The phone copy of a version if it is ready; otherwise starts making it and returns null. */
+export function phoneCopy(versionId, file) {
+  if (!proxyOn() || !file || /^https?:\/\//.test(file)) return null;
+  const src = localPath(file);
+  const p = proxyFor(versionId, src);
+  if (!p) return null;
+  if (p.size < 12 * 1024 * 1024) return null; // small already: nothing to gain
+  if (fs.existsSync(p.out)) return p.out;
+  if (!proxyMaking.has(p.out)) {
+    const job = proxyQueue.then(async () => {
+      if (fs.existsSync(p.out)) return;
+      await fsp.mkdir(PROXY_DIR(), { recursive: true });
+      const tmp = `${p.out}.${process.pid}.tmp.mp4`;
+      try {
+        await run('nice', ['-n', '15', exe('ffmpeg'), '-v', 'error', '-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?',
+          '-vf', "scale='min(720,iw)':-2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-maxrate', '2000k', '-bufsize', '4000k',
+          '-pix_fmt', 'yuv420p', '-g', '30', '-keyint_min', '30', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', '-threads', '2', tmp], 15 * 60000);
+        const small = (await fsp.stat(tmp)).size;
+        if (small >= p.size * 0.8) { await fsp.rm(tmp, { force: true }); await fsp.copyFile(src, p.out).catch(() => {}); return; } // no saving: use the original
+        await fsp.rename(tmp, p.out);
+      } catch (e) {
+        await fsp.rm(tmp, { force: true }).catch(() => {});
+        console.error(`${new Date().toISOString()} review phone copy ${versionId}: ${String(e.stderr || e.message).slice(-300)}`);
+      }
+    });
+    proxyQueue = job.catch(() => {});
+    proxyMaking.set(p.out, job.finally(() => proxyMaking.delete(p.out)));
+  }
+  return null;
+}
+
 /** Make a version's stills in the background (the film list's t=1 and the middle of every shot, as the page asks for them). */
 export function premakeThumbs(versionId, shots = []) {
   const times = [1, ...shots.map((s) => Number(((Number(s.start_s) + Number(s.end_s)) / 2).toFixed(2)))];
@@ -305,7 +349,12 @@ export async function filmDetail(ref) {
     ...f,
     words: normWords(f.words),
     idea: idea[0] || null,
-    versions: versions.map((v) => ({ ...withUrls(v, ['file']), words: v.words ? normWords(v.words) : null })),
+    versions: versions.map((v) => {
+      const out = { ...withUrls(v, ['file']), words: v.words ? normWords(v.words) : null };
+      const copy = phoneCopy(v.id, v.file);
+      if (copy) { out.full_url = out.file_url; out.file_url = fileUrl(copy); }
+      return out;
+    }),
     shots: shots.map((s) => withUrls(s, ['still'])),
     panels: panels.map((p) => withUrls(p, ['image', 'sketch'])),
     notes: notes.map(noteOut),
@@ -337,6 +386,7 @@ export async function addVersion({ film, title, brand, idea_id, folder, file, la
     const list = shotResult ? await db()`select start_s, end_s from postroom.review_shots where film_id = ${f.id}` : [];
     premakeThumbs(v.id, list);
   }
+  phoneCopy(v.id, abs);
   if (wantNotify !== false && process.env.REVIEW_PUSH !== 'off') {
     const { notify } = await import('./notify.js');
     await notify({ kind: 'review', title: `${f.title}: v${n} ready${label ? ` (${label})` : ''}`, body: note ? String(note).slice(0, 300) : 'Tap to review it.', url: `/#/review?film=${encodeURIComponent(f.slug || f.id)}` });
