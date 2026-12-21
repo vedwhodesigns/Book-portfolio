@@ -302,7 +302,8 @@ export async function housekeeping(deadline = Date.now() + 60000) {
   }).catch((e) => ({ error: e.message }));
   out.xBackfill = await throttle('x-backfill', 600, async () => (await import('./xcopy.js')).backfillX()).catch((e) => ({ error: e.message }));
   out.cleanup = await throttle('media-cleanup', 6 * 3600, cleanupMedia);
-  out.postedVideos = await throttle('posted-videos', 3600, () => cleanPostedVideos());
+  // orphans too: videos removed from the library whose files were left on this server's disk (21 Dec 2026: Dec 12-14 videos)
+  out.postedVideos = await throttle('posted-videos', 3600, () => cleanPostedVideos({ orphans: process.platform !== 'win32' })); // the server only, never the PC
   out.prune = await throttle('prune', 86400, async () => {
     const r = await db()`delete from postroom.events where at < now() - interval '90 days'`;
     const m = await db()`delete from postroom.post_metrics where at < now() - interval '180 days'`;

@@ -2140,6 +2140,16 @@ test('posted videos are cleaned from the server: only when every post using them
     for (const k of ['fresh', 'upcoming', 'never']) assert.ok(fs.existsSync(`${dir}/cl-${k}.mp4`), `${k} is kept`);
     const [m] = await sql`select deleted_at from postroom.media where id = ${ids.old}`;
     assert.ok(m.deleted_at);
+    // leftovers: a video file nothing points at (older than 2 days) goes; a fresh one and a live one stay
+    fs.writeFileSync(`${dir}/cl-orphan.mp4`, Buffer.alloc(4096, 1));
+    fs.utimesSync(`${dir}/cl-orphan.mp4`, daysAgo(3), daysAgo(3));
+    fs.writeFileSync(`${dir}/cl-orphan-new.mp4`, Buffer.alloc(4096, 1));
+    fs.utimesSync(`${dir}/cl-never.mp4`, daysAgo(3), daysAgo(3));
+    const o = await cleanPostedVideos({ orphans: true });
+    assert.ok(o.orphan_files >= 1);
+    assert.ok(!fs.existsSync(`${dir}/cl-orphan.mp4`), 'old leftover deleted');
+    assert.ok(fs.existsSync(`${dir}/cl-orphan-new.mp4`) && fs.existsSync(`${dir}/cl-never.mp4`), 'new leftovers and library videos stay');
+    fs.rmSync(`${dir}/cl-orphan-new.mp4`, { force: true });
     const now0 = await cleanPostedVideos({ hours: 0 });
     assert.ok(now0.deleted >= 1);
     assert.ok(!fs.existsSync(`${dir}/cl-fresh.mp4`), 'hours: 0 cleans everything posted');
