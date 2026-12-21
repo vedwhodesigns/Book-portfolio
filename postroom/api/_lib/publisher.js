@@ -302,6 +302,7 @@ export async function housekeeping(deadline = Date.now() + 60000) {
   }).catch((e) => ({ error: e.message }));
   out.xBackfill = await throttle('x-backfill', 600, async () => (await import('./xcopy.js')).backfillX()).catch((e) => ({ error: e.message }));
   out.cleanup = await throttle('media-cleanup', 6 * 3600, cleanupMedia);
+  out.postedVideos = await throttle('posted-videos', 3600, () => cleanPostedVideos());
   out.prune = await throttle('prune', 86400, async () => {
     const r = await db()`delete from postroom.events where at < now() - interval '90 days'`;
     const m = await db()`delete from postroom.post_metrics where at < now() - interval '180 days'`;
@@ -383,6 +384,59 @@ export async function cleanupMedia() {
     try { await deleteMedia(r.id); deleted++; } catch { /* in use or already gone */ }
   }
   return { deleted };
+}
+
+/**
+ * Posted videos (owner, 21 Dec 2026: "the ones that are posted, you can delete them"): once every post using a video has
+ * gone out (published, or cancelled with at least one published), the video file and its cloud backup are deleted from the
+ * server after VIDEO_RETENTION_HOURS (default 24). The preview picture stays, so post cards keep their thumbnail. Anything
+ * a draft, an upcoming, processing or failed post uses is kept, and so is every video that was never posted.
+ * orphans: also video files in the media folder that no live media row or unfinished post points at (older than 2 days).
+ */
+export async function cleanPostedVideos({ hours = Number(env('VIDEO_RETENTION_HOURS') || 24), dryRun = false, orphans = false } = {}) {
+  const fs = await import('node:fs'); const path = await import('node:path');
+  const { deleteFile } = await import('./storage.js');
+  const dir = process.env.LOCAL_MEDIA_DIR || path.resolve('.data/media');
+  const free = () => { try { const st = fs.statfsSync(dir); return Math.round((st.bavail * st.bsize) / 1e8) / 10; } catch { return null; } };
+  const before = free();
+  const h = Math.max(0, Number(hours) || 0);
+  const rows = await db()`select m.id, m.url, m.filename, m.size_bytes, m.backup_path from postroom.media m
+    where m.deleted_at is null and m.kind = 'video'
+      and exists (select 1 from postroom.posts p where (m.id = any(p.media_ids) or p.cover_media_id = m.id) and p.status = 'published')
+      and not exists (select 1 from postroom.posts p where (m.id = any(p.media_ids) or p.cover_media_id = m.id)
+        and (p.status not in ('published', 'cancelled') or coalesce(p.published_at, p.updated_at) > now() - make_interval(hours => ${h})))
+    order by m.created_at limit 1000`;
+  let bytes = 0, deleted = 0;
+  for (const m of rows) {
+    let size = Number(m.size_bytes) || 0;
+    try { if (m.url?.includes('/dev-media/')) size = fs.statSync(path.join(dir, path.basename(new URL(m.url).pathname))).size; } catch { size = 0; } // already gone
+    bytes += size;
+    if (dryRun) continue;
+    const [gone] = await db()`update postroom.media set deleted_at = now() where id = ${m.id} and deleted_at is null returning id`;
+    if (!gone) continue;
+    await deleteFile(m.url);
+    if (m.backup_path) await (await import('./failsafe.js')).deleteBackup(m).catch(() => {});
+    deleted++;
+  }
+  const out = { posted_videos: rows.length, deleted, freed_mb: Math.round(bytes / 1e6), sample: rows.slice(0, 15).map((m) => m.filename || m.id) };
+  if (orphans) {
+    const live = new Set((await db()`select url, poster_url from postroom.media where deleted_at is null`)
+      .flatMap((r) => [r.url, r.poster_url]).filter(Boolean).map((u) => { try { return path.basename(new URL(u, 'http://x').pathname); } catch { return ''; } }));
+    const pending = (await db()`select coalesce(options::text, '') || coalesce(upload::text, '') as t from postroom.posts
+      where status in ('draft', 'scheduled', 'processing', 'failed')`).map((r) => r.t).join('\n');
+    let n = 0, ob = 0;
+    for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+      if (!/\.(mp4|mov|m4v|webm)$/i.test(f) || live.has(f) || pending.includes(f)) continue;
+      const full = path.join(dir, f);
+      let st; try { st = fs.statSync(full); } catch { continue; }
+      if (!st.isFile() || Date.now() - st.mtimeMs < 2 * 86400e3) continue;
+      n++; ob += st.size;
+      if (!dryRun) fs.rmSync(full, { force: true });
+    }
+    out.orphan_files = n; out.orphan_mb = Math.round(ob / 1e6);
+  }
+  if (!dryRun && (deleted || out.orphan_files)) await logEvent({ message: `Cleaned ${deleted} posted video(s)${out.orphan_files ? ` and ${out.orphan_files} leftover file(s)` : ''} from the server` });
+  return { ...out, dry_run: !!dryRun, disk_free_gb_before: before, disk_free_gb_after: dryRun ? before : free() };
 }
 
 async function refreshTokens() {

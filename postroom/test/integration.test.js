@@ -2107,3 +2107,45 @@ test('X: a 3rd news static due today is cancelled at posting time, not posted (v
     await sql`update postroom.accounts set status = 'disconnected' where id = ${xa.id}`;
   }
 });
+
+test('posted videos are cleaned from the server: only when every post using them is out, preview kept, never-posted kept', { skip }, async () => {
+  const { cleanPostedVideos } = await import('../api/_lib/publisher.js');
+  const [acct] = await sql`select id from postroom.accounts where platform = 'instagram' order by id limit 1`;
+  const dir = '/var/tmp/pr-test-media';
+  fs.mkdirSync(dir, { recursive: true });
+  const ids = { old: '00000000-0000-0000-0000-0000000000c1', fresh: '00000000-0000-0000-0000-0000000000c2', upcoming: '00000000-0000-0000-0000-0000000000c3', never: '00000000-0000-0000-0000-0000000000c4' };
+  await sql`delete from postroom.posts where caption = 'Cleanup test'`;
+  await sql`delete from postroom.media where id = any(${Object.values(ids)}::uuid[])`;
+  for (const [k, id] of Object.entries(ids)) {
+    fs.writeFileSync(`${dir}/cl-${k}.mp4`, Buffer.alloc(4096, 1));
+    fs.writeFileSync(`${dir}/cl-${k}.jpg`, Buffer.alloc(100, 1));
+    await sql`insert into postroom.media (id, url, pathname, kind, content_type, size_bytes, filename, poster_url)
+      values (${id}, ${`https://app.test/dev-media/cl-${k}.mp4`}, ${`cl-${k}.mp4`}, 'video', 'video/mp4', 4096, ${`cl-${k}.mp4`}, ${`https://app.test/dev-media/cl-${k}.jpg`})`;
+  }
+  const post = (media, status, at) => sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at, published_at)
+    values (${acct.id}, 'instagram', 'reel', 'Cleanup test', ${[media]}::uuid[], ${status}, ${at}, ${status === 'published' ? at : null})`;
+  const daysAgo = (d) => new Date(Date.now() - d * 86400e3);
+  await post(ids.old, 'published', daysAgo(2));
+  await post(ids.fresh, 'published', daysAgo(0.1)); // posted an hour or two ago: kept until a day has passed
+  await post(ids.upcoming, 'published', daysAgo(3));
+  await post(ids.upcoming, 'scheduled', daysAgo(-1)); // the same video still has a post to go out
+  try {
+    const dry = await cleanPostedVideos({ dryRun: true });
+    assert.equal(dry.deleted, 0);
+    assert.ok(fs.existsSync(`${dir}/cl-old.mp4`), 'a dry run deletes nothing');
+    const r = await cleanPostedVideos({});
+    assert.ok(r.deleted >= 1);
+    assert.ok(!fs.existsSync(`${dir}/cl-old.mp4`), 'posted 2 days ago: deleted');
+    assert.ok(fs.existsSync(`${dir}/cl-old.jpg`), 'its preview picture stays for the post card');
+    for (const k of ['fresh', 'upcoming', 'never']) assert.ok(fs.existsSync(`${dir}/cl-${k}.mp4`), `${k} is kept`);
+    const [m] = await sql`select deleted_at from postroom.media where id = ${ids.old}`;
+    assert.ok(m.deleted_at);
+    const now0 = await cleanPostedVideos({ hours: 0 });
+    assert.ok(now0.deleted >= 1);
+    assert.ok(!fs.existsSync(`${dir}/cl-fresh.mp4`), 'hours: 0 cleans everything posted');
+    assert.ok(fs.existsSync(`${dir}/cl-upcoming.mp4`) && fs.existsSync(`${dir}/cl-never.mp4`));
+  } finally {
+    await sql`delete from postroom.posts where caption = 'Cleanup test'`;
+    await sql`delete from postroom.media where id = any(${Object.values(ids)}::uuid[])`;
+  }
+});
