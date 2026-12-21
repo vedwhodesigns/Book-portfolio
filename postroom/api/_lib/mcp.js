@@ -182,6 +182,7 @@ export const TOOLS = [
   { name: 'x_posting', description: 'Pause or resume posting to X from Postroom. Paused: approved X posts wait, no automatic X copies, new X posts are refused. Pause or resume only when the owner asks.', inputSchema: { type: 'object', properties: { paused: { type: 'boolean' } }, required: ['paused'] } },
   { name: 'meta_app_live', description: 'Instagram/Facebook comment replies: live=true (default) posts them straight from Postroom; live=false switches the app to Copy & open (copy the reply, open the post in the app). Use false only if Meta starts hiding replies sent through Postroom (check with sync_replied_comments debug=true).', inputSchema: { type: 'object', properties: { live: { type: 'boolean' } }, required: ['live'] } },
   { name: 'clean_server_videos', description: 'Free space on the server: delete the video files of posts that have all gone out (the preview picture stays). Never touches drafts, upcoming, processing or failed posts, or videos that were never posted. Runs by itself every hour for videos posted over a day ago; call it to clean now. dry_run shows what would go and how much space it frees.', inputSchema: { type: 'object', properties: { dry_run: { type: 'boolean' }, hours: { type: 'number', description: 'Only videos posted at least this many hours ago (default 24; 0 = everything posted)' }, orphans: { type: 'boolean', description: 'Also remove leftover video files nothing points at (older than 2 days)' } } } },
+  { name: 'delete_media', description: 'Delete files from the media library (and their files on the server) when the owner asks. Refused for a file an upcoming, draft or processing post uses. Get ids from list_media.', inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } } }, required: ['ids'] } },
   { name: 'app_health', description: 'What went wrong lately: app crashes on the owner\'s phone (with the screen and error), posts that failed or are stuck, and post warnings, last 3 days by default. Use it when the owner says something "crashed", "didn\'t post" or "is buggy".', inputSchema: { type: 'object', properties: { days: { type: 'number', description: 'How far back (default 3)' } } } },
   { name: 'india_trends', description: 'What is trending on X in India right now (checked every hour, 7 am to 11 pm IST) and the trends picked in the last 24 hours as fitting Bharat in 8bit, each with what happened, a static idea and the news outlets to cite. Use it before making the day\'s news statics: post what is trending the same day. Pass refresh to check right now.', inputSchema: { type: 'object', properties: { refresh: { type: 'boolean', description: 'Check the trends now instead of returning the last hourly check' } } } },
   { name: 'sync_replied_comments', description: 'Check every waiting comment (last 14 days) on Instagram, Facebook and YouTube for a reply the owner already made in the apps themselves, and mark those replied so Postroom never answers twice. Returns counts per platform.', inputSchema: { type: 'object', properties: { debug: { type: 'boolean', description: 'Include a few raw samples of what the platforms returned' } } } },
@@ -310,6 +311,12 @@ async function callTool(name, a = {}) {
     case 'clean_server_videos': {
       const { cleanPostedVideos } = await import('./publisher.js');
       return cleanPostedVideos({ dryRun: !!a.dry_run, hours: a.hours ?? undefined, orphans: !!a.orphans });
+    }
+    case 'delete_media': {
+      const { deleteMedia } = await import('./media.js');
+      const out = [];
+      for (const id of a.ids || []) out.push({ id, ...(await deleteMedia(id).catch((e) => ({ ok: false, error: e.message }))) });
+      return out;
     }
     case 'app_health': {
       const days = Math.min(30, Math.max(1, Number(a.days) || 3));
