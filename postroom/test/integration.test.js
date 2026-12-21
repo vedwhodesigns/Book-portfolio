@@ -2149,7 +2149,24 @@ test('posted videos are cleaned from the server: only when every post using them
     assert.ok(o.orphan_files >= 1);
     assert.ok(!fs.existsSync(`${dir}/cl-orphan.mp4`), 'old leftover deleted');
     assert.ok(fs.existsSync(`${dir}/cl-orphan-new.mp4`) && fs.existsSync(`${dir}/cl-never.mp4`), 'new leftovers and library videos stay');
+    assert.ok(o.kept_files.in_library >= 1 && o.kept_files.new >= 1, 'it reports why files were kept');
     fs.rmSync(`${dir}/cl-orphan-new.mp4`, { force: true });
+    // a failed post keeps its file for a week (it may be retried); after that the leftover goes
+    for (const k of ['failold', 'failnew']) {
+      fs.writeFileSync(`${dir}/cl-${k}.mp4`, Buffer.alloc(4096, 1));
+      fs.utimesSync(`${dir}/cl-${k}.mp4`, daysAgo(10), daysAgo(10));
+    }
+    for (const [k, d] of [['failold', 10], ['failnew', 2]]) {
+      await sql`insert into postroom.posts (account_id, platform, kind, caption, status, scheduled_at, options, updated_at)
+        values (${acct.id}, 'instagram', 'reel', 'Cleanup test', 'failed', ${daysAgo(d)}, ${sql.json({ file: `cl-${k}.mp4` })}, ${daysAgo(d)})`;
+    }
+    const f = await cleanPostedVideos({ orphans: true });
+    assert.ok(!fs.existsSync(`${dir}/cl-failold.mp4`), 'failed 10 days ago: its leftover is deleted');
+    assert.ok(fs.existsSync(`${dir}/cl-failnew.mp4`), 'failed 2 days ago: kept for a retry');
+    assert.ok(f.kept_files.for_posts >= 1);
+    const { lastCleanup } = await import('../api/_lib/publisher.js');
+    assert.ok(lastCleanup?.at && lastCleanup.kept_files, 'the health check can show the last cleanup');
+    fs.rmSync(`${dir}/cl-failnew.mp4`, { force: true });
     const now0 = await cleanPostedVideos({ hours: 0 });
     assert.ok(now0.deleted >= 1);
     assert.ok(!fs.existsSync(`${dir}/cl-fresh.mp4`), 'hours: 0 cleans everything posted');

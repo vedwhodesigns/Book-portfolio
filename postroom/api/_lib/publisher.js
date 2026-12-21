@@ -301,9 +301,13 @@ export async function housekeeping(deadline = Date.now() + 60000) {
     return Promise.all(rows.map((p) => ec.ensureEndCard(p).then((r) => (r.wait ? 'rendering' : r.skip || 'done')).catch((e) => e.message)));
   }).catch((e) => ({ error: e.message }));
   out.xBackfill = await throttle('x-backfill', 600, async () => (await import('./xcopy.js')).backfillX()).catch((e) => ({ error: e.message }));
-  out.cleanup = await throttle('media-cleanup', 6 * 3600, cleanupMedia);
-  // orphans too: videos removed from the library whose files were left on this server's disk (21 Dec 2026: Dec 12-14 videos)
-  out.postedVideos = await throttle('posted-videos', 3600, () => cleanPostedVideos({ orphans: process.platform !== 'win32' })); // the server only, never the PC
+  out.cleanup = await throttle('media-cleanup', 6 * 3600, cleanupMedia).catch((e) => ({ error: e.message }));
+  // The server only, with its own timer: the PC shares the database, so on the shared 'posted-videos' timer it took the
+  // turn and deleted only its own copies, leaving the server's files behind (21 Dec 2026: the Dec 12-14 videos).
+  if (process.platform !== 'win32') {
+    out.postedVideos = await throttle('server-videos', 3600, () => cleanPostedVideos({ orphans: true }))
+      .catch((e) => { lastCleanup = { at: new Date().toISOString(), error: e.message }; return { error: e.message }; });
+  }
   out.prune = await throttle('prune', 86400, async () => {
     const r = await db()`delete from postroom.events where at < now() - interval '90 days'`;
     const m = await db()`delete from postroom.post_metrics where at < now() - interval '180 days'`;
@@ -394,6 +398,11 @@ export async function cleanupMedia() {
  * a draft, an upcoming, processing or failed post uses is kept, and so is every video that was never posted.
  * orphans: also video files in the media folder that no live media row or unfinished post points at (older than 2 days).
  */
+/** What the server's last cleanup did (counts only), shown by /api/health so it can be checked from outside. */
+export let lastCleanup = null;
+// a failed post keeps its video for a week, in case it is retried (the same week cleanupMedia gives it)
+const FAILED_KEEP_DAYS = 7;
+
 export async function cleanPostedVideos({ hours = Number(env('VIDEO_RETENTION_HOURS') || 24), dryRun = false, orphans = false } = {}) {
   const fs = await import('node:fs'); const path = await import('node:path');
   const { deleteFile } = await import('./storage.js');
@@ -405,7 +414,9 @@ export async function cleanPostedVideos({ hours = Number(env('VIDEO_RETENTION_HO
     where m.deleted_at is null and m.kind = 'video'
       and exists (select 1 from postroom.posts p where (m.id = any(p.media_ids) or p.cover_media_id = m.id) and p.status = 'published')
       and not exists (select 1 from postroom.posts p where (m.id = any(p.media_ids) or p.cover_media_id = m.id)
-        and (p.status not in ('published', 'cancelled') or coalesce(p.published_at, p.updated_at) > now() - make_interval(hours => ${h})))
+        and (p.status not in ('published', 'cancelled', 'failed')
+          or (p.status = 'failed' and p.updated_at > now() - make_interval(days => ${FAILED_KEEP_DAYS}))
+          or coalesce(p.published_at, p.updated_at) > now() - make_interval(hours => ${h})))
     order by m.created_at limit 1000`;
   let bytes = 0, deleted = 0;
   for (const m of rows) {
@@ -424,20 +435,27 @@ export async function cleanPostedVideos({ hours = Number(env('VIDEO_RETENTION_HO
     const live = new Set((await db()`select url, poster_url from postroom.media where deleted_at is null`)
       .flatMap((r) => [r.url, r.poster_url]).filter(Boolean).map((u) => { try { return path.basename(new URL(u, 'http://x').pathname); } catch { return ''; } }));
     const pending = (await db()`select coalesce(options::text, '') || coalesce(upload::text, '') as t from postroom.posts
-      where status in ('draft', 'scheduled', 'processing', 'failed')`).map((r) => r.t).join('\n');
+      where status in ('draft', 'scheduled', 'processing')
+        or (status = 'failed' and updated_at > now() - make_interval(days => ${FAILED_KEEP_DAYS}))`).map((r) => r.t).join('\n');
     let n = 0, ob = 0;
+    const kept = { in_library: 0, for_posts: 0, new: 0 };
     for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
-      if (!/\.(mp4|mov|m4v|webm)$/i.test(f) || live.has(f) || pending.includes(f)) continue;
+      if (!/\.(mp4|mov|m4v|webm)$/i.test(f)) continue;
+      if (live.has(f)) { kept.in_library++; continue; }
+      if (pending.includes(f)) { kept.for_posts++; continue; }
       const full = path.join(dir, f);
       let st; try { st = fs.statSync(full); } catch { continue; }
-      if (!st.isFile() || Date.now() - st.mtimeMs < 2 * 86400e3) continue;
+      if (!st.isFile()) continue;
+      if (Date.now() - st.mtimeMs < 2 * 86400e3) { kept.new++; continue; }
       n++; ob += st.size;
       if (!dryRun) fs.rmSync(full, { force: true });
     }
-    out.orphan_files = n; out.orphan_mb = Math.round(ob / 1e6);
+    out.orphan_files = n; out.orphan_mb = Math.round(ob / 1e6); out.kept_files = kept;
   }
   if (!dryRun && (deleted || out.orphan_files)) await logEvent({ message: `Cleaned ${deleted} posted video(s)${out.orphan_files ? ` and ${out.orphan_files} leftover file(s)` : ''} from the server` });
-  return { ...out, dry_run: !!dryRun, disk_free_gb_before: before, disk_free_gb_after: dryRun ? before : free() };
+  const result = { ...out, dry_run: !!dryRun, disk_free_gb_before: before, disk_free_gb_after: dryRun ? before : free() };
+  if (!dryRun) lastCleanup = { at: new Date().toISOString(), deleted, orphan_files: out.orphan_files ?? null, freed_mb: out.freed_mb + (out.orphan_mb || 0), kept_files: out.kept_files ?? null, disk_free_gb: result.disk_free_gb_after };
+  return result;
 }
 
 async function refreshTokens() {

@@ -7,7 +7,7 @@ import { APP_URL, TZ, env, HttpError, body, send, redirect, isAuthed, sessionCoo
 import { listAccounts, platformStatus, startConnect, finishConnect, syncAccount, disconnectAccount, getAccount, accessToken } from './_lib/accounts.js';
 import { listMedia, registerMedia, importFromUrl, deleteMedia, updateMediaMeta, uploadConfig, ALLOWED_TYPES, MAX_UPLOAD_BYTES } from './_lib/media.js';
 import { checkTargets, summariseCheck, createPosts, listPosts, getPost, updatePost, schedulePost, cancelPost, retryPost, deletePost, listPlans, approvePlan, discardPlan } from './_lib/posts.js';
-import { tick } from './_lib/publisher.js';
+import { tick, lastCleanup } from './_lib/publisher.js';
 import { overview } from './_lib/analytics.js';
 import { writeCaptions, aiEnabled, draftDMReply } from './_lib/ai.js';
 import * as inbox from './_lib/inbox.js';
@@ -143,7 +143,8 @@ export default async function handler(req, res) {
       try {
         await db()`select 1`;
         // which version this copy runs (first 7 characters of the commit), so an update can be confirmed from outside
-        return send(res, 200, { ok: true, ...(process.env.POSTROOM_VERSION ? { version: process.env.POSTROOM_VERSION } : {}) });
+        // and what the server's last video cleanup did (counts only, no file names)
+        return send(res, 200, { ok: true, ...(process.env.POSTROOM_VERSION ? { version: process.env.POSTROOM_VERSION } : {}), ...(lastCleanup ? { cleanup: lastCleanup } : {}) });
       } catch (e) {
         // Details only for the signed-in owner; outsiders just learn it's down.
         if (!isAuthed(req)) return send(res, 503, { ok: false, error: 'Database not reachable' });
