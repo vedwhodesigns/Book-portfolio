@@ -615,21 +615,27 @@ export async function wipeReview({ dryRun = false } = {}) {
   }
   const videos = path.resolve(VIDEOS);
   const linked = videosLinkedToPc(videos);
-  const out = { films: rows.review_films, versions: rows.review_versions, notes: rows.review_notes, cut_copies_deleted: 0, cut_copies_mb: 0, cuts_kept_linked_to_pc: 0, review_folder_mb: 0, linked_reason: linked || null };
+  const out = { films: rows.review_films, versions: rows.review_versions, notes: rows.review_notes, cut_copies_deleted: 0, cut_copies_mb: 0, cuts_kept_linked_to_pc: 0, cuts_no_permission: 0, review_folder_mb: 0, linked_reason: linked || null };
   for (const p of paths) {
     const file = path.resolve(localPath(p));
     if (!under(file, [videos]) || under(file, [path.resolve(REVIEW_DIR)])) continue; // the Review folder goes as a whole below
     let st; try { st = fs.statSync(file); } catch { continue; }
     if (!st.isFile()) continue;
     if (linked) { out.cuts_kept_linked_to_pc++; continue; }
+    if (!dryRun) {
+      // the server's cut folder can belong to another user (21 Dec 2026: EACCES): those copies stay, the rest still goes
+      try { fs.rmSync(file, { force: true }); } catch { out.cuts_no_permission++; continue; }
+    }
     out.cut_copies_deleted++; out.cut_copies_mb += st.size / 1e6;
-    if (!dryRun) fs.rmSync(file, { force: true });
   }
   const du = (d) => { let n = 0; try { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); n += e.isDirectory() ? du(f) : (fs.statSync(f).size || 0); } } catch { /* gone */ } return n; };
   out.review_folder_mb = Math.round(du(REVIEW_DIR) / 1e6);
   out.cut_copies_mb = Math.round(out.cut_copies_mb);
   if (dryRun) return { ...out, dry_run: true };
-  if (fs.existsSync(REVIEW_DIR)) for (const e of fs.readdirSync(REVIEW_DIR)) fs.rmSync(path.join(REVIEW_DIR, e), { recursive: true, force: true });
+  out.review_folder_errors = 0;
+  if (fs.existsSync(REVIEW_DIR)) for (const e of fs.readdirSync(REVIEW_DIR)) {
+    try { fs.rmSync(path.join(REVIEW_DIR, e), { recursive: true, force: true }); } catch { out.review_folder_errors++; }
+  }
   versionFiles.clear();
   await db().begin(async (sql) => { for (const t of tables) await sql.unsafe(`delete from postroom.${t}`); });
   return out;

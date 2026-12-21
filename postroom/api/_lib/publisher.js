@@ -308,7 +308,8 @@ export async function housekeeping(deadline = Date.now() + 60000) {
     out.postedVideos = await throttle('server-videos', 3600, () => cleanPostedVideos({ orphans: true }))
       .catch((e) => { lastCleanup = { at: new Date().toISOString(), error: e.message }; return { error: e.message }; });
     // once: the owner asked (21 Dec 2026) to delete everything in Review (films, notes, and the server's Review files)
-    out.reviewWipe = await throttle('owner-review-wipe-2026-12-21', 365 * 86400, async () => {
+    out.reviewWipe = await throttle('owner-review-wipe-2026-12-21b', 365 * 86400, // b: the first try stopped at a cut copy it may not delete
+       async () => {
       reviewWipe = { at: new Date().toISOString(), ...(await (await import('./review.js')).wipeReview()) };
       return reviewWipe;
     }).catch((e) => { reviewWipe = { at: new Date().toISOString(), error: e.message }; return reviewWipe; });
