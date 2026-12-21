@@ -32,8 +32,8 @@ function routePath(req) {
 }
 /** The competitor watch's last run for /api/health, once it has run (counts only). */
 async function competitorStatus() {
-  const { lastWatch } = await import('./_lib/competitors.js');
-  return lastWatch ? { competitor_watch: lastWatch } : {};
+  const last = await kvGet('competitor-watch:last').catch(() => null);
+  return last ? { competitor_watch: last } : {};
 }
 
 function query(req) {

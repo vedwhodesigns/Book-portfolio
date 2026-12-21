@@ -2,7 +2,7 @@
 // Each brand keeps a list of Instagram and YouTube accounts. Every couple of hours Postroom re-reads their latest posts
 // through the official APIs (Instagram Business Discovery, YouTube Data API), the same lookups Research uses: captions,
 // type, time, likes, comments, views and the platform's own thumbnail link. Nothing is downloaded.
-import { db, HttpError } from './core.js';
+import { db, HttpError, kvSet } from './core.js';
 import { lookupInstagram, lookupYoutube } from './research.js';
 
 export const CHECK_EVERY_H = 2;
@@ -114,10 +114,10 @@ export async function removeCompetitor({ id, brand, platform, handle }) {
 }
 
 /** Scheduler: re-read the accounts not checked for CHECK_EVERY_H hours, a few per run. */
-/** The scheduler's last run (counts only), shown by /api/health. */
-export let lastWatch = null;
+/** The scheduler's last run (counts only), kept in the database so /api/health shows it whichever machine ran it. */
+const saveStatus = (s) => kvSet('competitor-watch:last', { at: new Date().toISOString(), host: process.platform === 'win32' ? 'pc' : 'server', ...s }).catch(() => {});
 export async function watchTick({ deadline = Date.now() + 40000, max = 4 } = {}) {
-  try { await ensureTables(); } catch (e) { lastWatch = { at: new Date().toISOString(), error: e.message }; throw e; }
+  try { await ensureTables(); } catch (e) { await saveStatus({ error: e.message }); throw e; }
   const due = await db()`select platform, handle from postroom.competitors group by platform, handle
     having max(last_checked_at) is null or max(last_checked_at) < now() - make_interval(hours => ${CHECK_EVERY_H})
     order by max(last_checked_at) nulls first limit ${max}`;
@@ -128,7 +128,7 @@ export async function watchTick({ deadline = Date.now() + 40000, max = 4 } = {})
     out.push(`${c.platform}:${c.handle}${r.ok ? '' : ' failed'}`);
   }
   const [{ n }] = await db()`select count(*)::int as n from postroom.competitors`;
-  lastWatch = { at: new Date().toISOString(), watching: n, checked: out.length, failed: out.filter((x) => x.endsWith(' failed')).length };
+  await saveStatus({ watching: n, checked: out.length, failed: out.filter((x) => x.endsWith(' failed')).length });
   return out;
 }
 
