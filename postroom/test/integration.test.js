@@ -60,6 +60,8 @@ async function fakeFetch(input, init = {}) {
     if (p === 'igsid-gate') return (url.searchParams.get('fields') || '').includes('is_user_follow_business') ? json({ is_user_follow_business: !!state.follows }) : json({ username: 'gate.fan' });
     if (p === 'me/assigned_instagram_accounts') return json({ data: [{ id: '17841400000000001', username: 'brand.one' }, { id: '17841400000000002', username: 'brand.two' }] });
     if (/^1784140000000000[12]$/.test(p) && (url.searchParams.get('fields') || '').startsWith('business_discovery')) {
+      if (state.bdMissing) return json({ error: { message: 'Invalid user id', type: 'OAuthException', code: 110 } }, 400);
+      if (state.bd) return json({ business_discovery: state.bd });
       assert.match(url.searchParams.get('fields'), /username\(rival\.crime\)/);
       return json({ business_discovery: { username: 'rival.crime', followers_count: 50000, media: { data: [
         { id: 'b1', caption: 'Case 1 #TrueCrime #fyp', media_product_type: 'REELS', like_count: 900, comments_count: 100, timestamp: '2026-11-01T10:00:00+0000', permalink: 'https://www.instagram.com/reel/b1/' },
@@ -706,6 +708,57 @@ test('research: study any public Instagram account through Business Discovery', 
   const rows = await sql`select type from postroom.research_posts where author = 'rival.crime' order by external_id`;
   assert.deepEqual(rows.map((x) => x.type), ['reel', 'carousel']);
   await assert.rejects(research.lookupInstagram({ username: 'bad name!' }), /username/);
+});
+
+test('competitor watch: add by link, feed with standouts, scheduled re-check, follower change, remove', { skip }, async () => {
+  const cw = await import('../api/_lib/competitors.js');
+  const ts = (h) => new Date(Date.now() - h * 3600e3).toISOString().replace(/\.\d+Z$/, '+0000');
+  const usual = Array.from({ length: 7 }, (_, i) => ({ id: `wu${i}`, caption: `Normal ${i}`, media_type: 'IMAGE', like_count: 95 + i, comments_count: 5, timestamp: ts(48 + i * 48), permalink: `https://www.instagram.com/p/wu${i}/` }));
+  state.bd = { username: 'rival.watch', name: 'Rival', followers_count: 1000, profile_picture_url: 'https://cdn.test/p.jpg', media: { data: [
+    { id: 'w1', caption: '\nBig one\nmore text', media_product_type: 'REELS', like_count: 900, comments_count: 100, timestamp: ts(5), permalink: 'https://www.instagram.com/reel/w1/', thumbnail_url: 'https://cdn.test/w1.jpg' },
+    ...usual,
+  ] } };
+  try {
+    const c = await cw.addCompetitor({ brand: 'Watch Brand', platform: 'youtube', handle: 'https://www.instagram.com/Rival.Watch/' });
+    assert.equal(c.platform, 'instagram', 'a profile link decides the platform');
+    assert.equal(c.handle, 'rival.watch');
+    assert.equal(Number(c.followers), 1000);
+    const f = await cw.competitorFeed({ brand: 'Watch Brand', days: 7 });
+    assert.equal(f.summary.accounts, 1);
+    assert.equal(f.posts[0].first_line, 'Big one');
+    assert.equal(f.posts[0].type, 'reel');
+    assert.equal(f.posts[0].thumb_url, 'https://cdn.test/w1.jpg', 'the platform\'s own picture link, nothing downloaded');
+    assert.equal(f.posts[0].standout, true);
+    assert.equal(f.posts[0].vs_usual, 9.7); // 1000 vs the median of its 8 posts (103)
+    assert.ok(f.posts.slice(1).every((p) => !p.standout));
+    assert.equal(f.competitors[0].usual_engagement, 103);
+    assert.equal((await cw.competitorFeed({ brand: 'Watch Brand', standoutsOnly: true })).posts.length, 1);
+    assert.deepEqual(await cw.watchTick({}), [], 'checked a moment ago: not due');
+    await sql`update postroom.competitors set last_checked_at = now() - interval '3 hours' where handle = 'rival.watch'`;
+    state.bd.followers_count = 1100;
+    await sql`insert into postroom.competitor_followers (platform, handle, day, followers) values ('instagram', 'rival.watch', current_date - 8, 900)`;
+    assert.deepEqual(await cw.watchTick({}), ['instagram:rival.watch']);
+    const f2 = await cw.competitorFeed({ brand: 'Watch Brand' });
+    assert.equal(f2.competitors[0].followers, 1100);
+    assert.equal(f2.competitors[0].followers_change_7d, 200);
+    // the same account for a second brand: one row each, one read
+    await cw.addCompetitor({ brand: 'Other Brand', platform: 'instagram', handle: '@rival.watch' });
+    assert.equal((await cw.competitorFeed({})).competitors.length, 2);
+    // an account Instagram won't share is refused and not kept
+    state.bdMissing = true;
+    await assert.rejects(cw.addCompetitor({ brand: 'Watch Brand', platform: 'instagram', handle: '@private.one' }), /Business and Creator/);
+    state.bdMissing = false;
+    assert.equal((await sql`select count(*)::int as n from postroom.competitors where handle = 'private.one'`)[0].n, 0);
+    const sug = await cw.suggestions({ brand: 'Watch Brand' });
+    assert.ok(!sug.some((s) => s.handle === 'rival.watch'), 'already watched accounts are not suggested');
+    assert.equal((await cw.removeCompetitor({ brand: 'Watch Brand', platform: 'instagram', handle: '@rival.watch' })).removed, 1);
+    assert.equal((await cw.competitorFeed({ brand: 'Watch Brand' })).competitors.length, 0);
+    assert.throws(() => cw.parseHandle('instagram', 'bad name!'), /username/);
+    assert.deepEqual(cw.parseHandle('instagram', 'https://youtube.com/@WarIndex/shorts'), { platform: 'youtube', handle: 'warindex' });
+  } finally {
+    delete state.bd; delete state.bdMissing;
+    await sql`delete from postroom.competitors where handle in ('rival.watch', 'private.one')`;
+  }
 });
 
 test('reminders: one heads-up ~1 day before and one 10 minutes before, per cross-post group', { skip }, async () => {

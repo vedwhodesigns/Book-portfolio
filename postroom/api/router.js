@@ -30,6 +30,12 @@ function routePath(req) {
   const u = new URL(req.url, 'http://x');
   return u.pathname.replace(/^\/api\/?/, '').replace(/\/+$/, '');
 }
+/** The competitor watch's last run for /api/health, once it has run (counts only). */
+async function competitorStatus() {
+  const { lastWatch } = await import('./_lib/competitors.js');
+  return lastWatch ? { competitor_watch: lastWatch } : {};
+}
+
 function query(req) {
   if (req.query) return req.query;
   return Object.fromEntries(new URL(req.url, 'http://x').searchParams);
@@ -144,7 +150,7 @@ export default async function handler(req, res) {
         await db()`select 1`;
         // which version this copy runs (first 7 characters of the commit), so an update can be confirmed from outside
         // and what the server's last video cleanup did (counts only, no file names)
-        return send(res, 200, { ok: true, ...(process.env.POSTROOM_VERSION ? { version: process.env.POSTROOM_VERSION } : {}), ...(lastCleanup ? { cleanup: lastCleanup } : {}), ...(reviewWipe ? { review_wipe: reviewWipe } : {}) });
+        return send(res, 200, { ok: true, ...(process.env.POSTROOM_VERSION ? { version: process.env.POSTROOM_VERSION } : {}), ...(lastCleanup ? { cleanup: lastCleanup } : {}), ...(reviewWipe ? { review_wipe: reviewWipe } : {}), ...(await competitorStatus()) });
       } catch (e) {
         // Details only for the signed-in owner; outsiders just learn it's down.
         if (!isAuthed(req)) return send(res, 503, { ok: false, error: 'Database not reachable' });
@@ -502,6 +508,20 @@ export default async function handler(req, res) {
       const b = await body(req);
       if (seg[1] === 'posts') return send(res, 200, await vl.analyzeVideo(seg[2], { brand: b.brand || null, auto: !!b.auto }));
       if (seg[1] === 'projects') return send(res, 200, await vl.analyzeChannel(seg[2], { brand: b.brand || null }));
+    }
+    // Video Lab → Competitors: what the accounts a brand watches are posting (competitors.js; read only, nothing downloaded)
+    if (seg[0] === 'lab' && seg[1] === 'competitors') {
+      const cw = await import('./_lib/competitors.js');
+      const q = query(req);
+      if (!seg[2] && m === 'GET') return send(res, 200, await cw.competitorFeed({ brand: q.brand || null, days: q.days, standoutsOnly: q.standouts === '1' }));
+      if (seg[2] === 'suggest' && m === 'GET') return send(res, 200, await cw.suggestions({ brand: q.brand }));
+      if (!seg[2] && m === 'POST') return send(res, 200, await cw.addCompetitor(await body(req)));
+      if (seg[2] && !seg[3] && m === 'DELETE') return send(res, 200, await cw.removeCompetitor({ id: seg[2] }));
+      if (seg[2] && seg[3] === 'check' && m === 'POST') {
+        const [c] = await db()`select platform, handle from postroom.competitors where id = ${seg[2]}`;
+        if (!c) return send(res, 404, { error: 'Not found' });
+        return send(res, 200, await cw.checkAccount(c.platform, c.handle));
+      }
     }
     // Video Lab from a link: Vercel downloads + analyses it (labjobs.js)
     if (seg[0] === 'lab' && seg[1] === 'jobs') {

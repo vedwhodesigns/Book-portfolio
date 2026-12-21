@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api, relTime } from '../api.js';
-import { useApp, Icon, Spinner, PfMark } from '../ui.jsx';
+import { useApp, Icon, Spinner, PfMark, Seg } from '../ui.jsx';
+import LabCompetitors from './LabCompetitors.jsx';
 
 const OPEN = ['queued', 'reading', 'writing'];
 const pfOf = (url) => (/youtu/.test(url) ? 'youtube' : /tiktok/.test(url) ? 'tiktok' : 'instagram');
@@ -48,6 +49,8 @@ export default function Lab({ params = {} }) {
   const [link, setLink] = useState(params.url || '');
   const [brand, setBrand] = useState(store.get('lab-brand') || '');
   const [busy, setBusy] = useState(false);
+  const [tab, setTabState] = useState(params.tab || store.get('lab-tab') || 'analyse');
+  const setTab = (t) => { setTabState(t); store.set('lab-tab', t); };
   const [jobs, setJobs] = useState(null);
   const nudged = useRef(0);
   const load = async () => {
@@ -81,8 +84,15 @@ export default function Lab({ params = {} }) {
   };
   return (
     <>
-      <div class="page-head"><h1>Video Lab</h1><span class="sub">Paste a reel or video link. Postroom downloads it, Claude studies it, and you get a report for your channel.</span></div>
+      <div class="page-head"><h1>Video Lab</h1><span class="sub">{tab === 'competitors' ? 'What the accounts you watch are posting, checked every couple of hours. Nothing is downloaded.' : 'Paste a reel or video link. Postroom downloads it, Claude studies it, and you get a report for your channel.'}</span></div>
       <div class="lab-page">
+        <Seg value={tab} onChange={setTab} options={[{ value: 'analyse', label: 'Analyse a video' }, { value: 'competitors', label: 'Competitors' }]} />
+        {tab === 'competitors' ? (
+          <>
+            <div class="lab-chips">{brands.map((b) => <button key={b} class={`chip-filter ${brand === b ? 'on' : ''}`} onClick={() => { setBrand(b); store.set('lab-brand', b); }}>{b}</button>)}</div>
+            <LabCompetitors brand={brand} onAnalyse={(url) => { setLink(url); setTab('analyse'); window.scrollTo(0, 0); }} />
+          </>
+        ) : (<>
         <section class="card pad lab-new">
           <div class="row" style={{ gap: 8 }}>
             <input class="input grow" type="url" inputMode="url" placeholder="Paste a reel or video link" value={link} onInput={(e) => setLink(e.currentTarget.value)} />
@@ -95,6 +105,7 @@ export default function Lab({ params = {} }) {
         </section>
         <h2 class="lab-h">Recent</h2>
         {!jobs ? <Spinner /> : !jobs.length ? <p class="small muted">Nothing yet. Paste a link above.</p> : <div class="lab-jobs">{jobs.map((j) => <JobCard key={j.id} j={j} onChange={load} />)}</div>}
+        </>)}
       </div>
     </>
   );

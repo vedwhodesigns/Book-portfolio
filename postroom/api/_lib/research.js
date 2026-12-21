@@ -215,7 +215,7 @@ async function yt(path, token) {
 }
 
 /** Look up any public channel by @handle, channel URL or channel id; saves it as a research project. */
-export async function lookupYoutube({ channel, limit = 50 }) {
+export async function lookupYoutube({ channel, limit = 50, quiet = false }) {
   const [acc] = await db()`select * from postroom.accounts where platform = 'youtube' and status = 'active' order by connected_at limit 1`;
   if (!acc) throw new HttpError(400, 'Connect a YouTube account first — lookups use its access (no extra setup).');
   const token = await accessToken(acc);
@@ -251,7 +251,7 @@ export async function lookupYoutube({ channel, limit = 50 }) {
     })} on conflict (project_id, external_id) do update set likes = excluded.likes, comments = excluded.comments,
       views = excluded.views, caption = excluded.caption, thumb_url = excluded.thumb_url, updated_at = now()`;
   }
-  await logEvent({ message: `Research: looked up YouTube ${name} (${videos.length} videos)` });
+  if (!quiet) await logEvent({ message: `Research: looked up YouTube ${name} (${videos.length} videos)` });
   // Hidden YouTube tags (set in Studio, not shown to viewers) and hashtags used in titles/descriptions.
   const tagCount = new Map();
   for (const v of videos) for (const t of new Set((v.snippet?.tags || []).map((x) => String(x).toLowerCase()))) tagCount.set(t, (tagCount.get(t) || 0) + 1);
@@ -285,7 +285,7 @@ export function hashtagStats(posts) {
  * Study any public Instagram professional account through the official Business Discovery API
  * (uses a connected Instagram account's login, no scraping). Saved as a research project.
  */
-export async function lookupInstagram({ username, limit = 50 }) {
+export async function lookupInstagram({ username, limit = 50, quiet = false }) {
   const u = String(username || '').trim().replace(/^https?:\/\/(www\.)?instagram\.com\//, '').replace(/^@/, '').replace(/\/.*$/, '');
   if (!/^[\w.]{1,30}$/.test(u)) throw new HttpError(400, 'Give an Instagram @username.');
   const [acc] = await db()`select * from postroom.accounts where platform = 'instagram' and status = 'active' order by (meta->>'login' = 'unified') desc nulls last, connected_at limit 1`;
@@ -336,7 +336,7 @@ export async function lookupInstagram({ username, limit = 50 }) {
     })} on conflict (project_id, external_id) do update set likes = excluded.likes, comments = excluded.comments,
       caption = excluded.caption, thumb_url = excluded.thumb_url, updated_at = now()`;
   }
-  await logEvent({ message: `Research: looked up Instagram @${bd.username} (${media.length} posts)` });
+  if (!quiet) await logEvent({ message: `Research: looked up Instagram @${bd.username} (${media.length} posts)` });
   return {
     project_id: project.id,
     username: bd.username,

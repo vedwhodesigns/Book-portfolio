@@ -292,6 +292,8 @@ export async function housekeeping(deadline = Date.now() + 60000) {
   // enough they run here; on the PC they have their own timer (scripts/serve.mjs → longJobs).
   if (Date.now() < deadline - 60000 && !process.env.POSTROOM_HOST) Object.assign(out, await longJobs(deadline));
   out.lab = await throttle('lab-kick', 50, async () => { const lj = await import('./labjobs.js'); return (await lj.hasOpenJobs()) ? lj.kick() : false; }).catch((e) => ({ error: e.message }));
+  // competitors' latest posts, a few accounts per run, each every couple of hours (read only, nothing downloaded)
+  if (Date.now() < deadline - 30000) out.competitors = await throttle('competitor-watch', 300, async () => (await import('./competitors.js')).watchTick({ deadline })).catch((e) => ({ error: e.message }));
   if (Date.now() < deadline - 30000) out.trends = await throttle('india-trends', 3600, async () => (await import('./trends.js')).checkTrends()).catch((e) => ({ error: e.message }));
   // X reel copies get their "Follow on X" end card ahead of time, so the owner sees the finished video before approving
   out.xEndCards = await throttle('x-endcards', 120, async () => {

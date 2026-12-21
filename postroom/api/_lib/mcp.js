@@ -184,6 +184,8 @@ export const TOOLS = [
   { name: 'clean_server_videos', description: 'Free space on the server: delete the video files of posts that have all gone out (the preview picture stays). Never touches drafts, upcoming, processing or failed posts, or videos that were never posted. Runs by itself every hour for videos posted over 7 days ago; call it to clean now. dry_run shows what would go and how much space it frees.', inputSchema: { type: 'object', properties: { dry_run: { type: 'boolean' }, hours: { type: 'number', description: 'Only videos posted at least this many hours ago (default 168 = 7 days; 0 = everything posted)' }, orphans: { type: 'boolean', description: 'Also remove leftover video files nothing points at (older than 2 days)' } } } },
   { name: 'delete_media', description: 'Delete files from the media library (and their files on the server) when the owner asks. Refused for a file an upcoming, draft or processing post uses. Get ids from list_media.', inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } } }, required: ['ids'] } },
   { name: 'app_health', description: 'What went wrong lately: app crashes on the owner\'s phone (with the screen and error), posts that failed or are stuck, and post warnings, last 3 days by default. Use it when the owner says something "crashed", "didn\'t post" or "is buggy".', inputSchema: { type: 'object', properties: { days: { type: 'number', description: 'How far back (default 3)' } } } },
+  { name: 'competitor_watch', description: 'What the competitors a brand watches (Video Lab → Competitors) posted lately: per account the posts per week, follower change over 7 days, their usual engagement and top post; then every post newest first with type, caption, likes, comments, views, link, and how it did against that account\'s usual (standout = at least 2x). Read only: nothing is downloaded. Rechecked every 2 hours.', inputSchema: { type: 'object', properties: { brand: { type: 'string', description: 'e.g. "Bharat in 8bit"; leave out for all brands' }, days: { type: 'number', description: 'How far back (default 7)' }, standouts_only: { type: 'boolean' } } } },
+  { name: 'watch_competitor', description: 'Add an Instagram (Business/Creator) or YouTube account to a brand\'s competitor watch, or remove it (remove=true). Add only accounts the owner names or agrees to.', inputSchema: { type: 'object', properties: { brand: { type: 'string' }, platform: { type: 'string', enum: ['instagram', 'youtube'] }, handle: { type: 'string', description: '@username, @handle or profile/channel link' }, remove: { type: 'boolean' } }, required: ['brand', 'handle'] } },
   { name: 'india_trends', description: 'What is trending on X in India right now (checked every hour, 7 am to 11 pm IST) and the trends picked in the last 24 hours as fitting Bharat in 8bit, each with what happened, a static idea and the news outlets to cite. Use it before making the day\'s news statics: post what is trending the same day. Pass refresh to check right now.', inputSchema: { type: 'object', properties: { refresh: { type: 'boolean', description: 'Check the trends now instead of returning the last hourly check' } } } },
   { name: 'sync_replied_comments', description: 'Check every waiting comment (last 14 days) on Instagram, Facebook and YouTube for a reply the owner already made in the apps themselves, and mark those replied so Postroom never answers twice. Returns counts per platform.', inputSchema: { type: 'object', properties: { debug: { type: 'boolean', description: 'Include a few raw samples of what the platforms returned' } } } },
   { name: 'edit_comment_reply', description: 'Improve the suggested reply for one comment (it is NOT posted; the owner approves it in Inbox → Comments). Keep it short, in the brand voice, facts only from the post.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] } },
@@ -328,6 +330,17 @@ async function callTool(name, a = {}) {
         where (status = 'failed' and updated_at > now() - make_interval(days => ${days})) or (status = 'processing' and updated_at < now() - interval '20 minutes')
           or (status = 'scheduled' and approved_at is not null and scheduled_at < now() - interval '10 minutes') order by scheduled_at desc limit 30`;
       return { app_crashes: crashes, post_warnings_and_errors: problems, failed_or_stuck_posts: stuck };
+    }
+    case 'competitor_watch': {
+      const cw = await import('./competitors.js');
+      const f = await cw.competitorFeed({ brand: a.brand || null, days: a.days, standoutsOnly: !!a.standouts_only, limit: 80 });
+      // compact for chat: no long captions or picture links
+      return { ...f, posts: f.posts.map(({ caption, thumb_url, competitor_id, ...p }) => ({ ...p, first_line: p.first_line.slice(0, 160) })), competitors: f.competitors.map(({ picture, ...c }) => c) };
+    }
+    case 'watch_competitor': {
+      const cw = await import('./competitors.js');
+      if (a.remove) return cw.removeCompetitor({ brand: a.brand, platform: a.platform || 'instagram', handle: a.handle });
+      return cw.addCompetitor({ brand: a.brand, platform: a.platform || 'instagram', handle: a.handle });
     }
     case 'india_trends': {
       const tr = await import('./trends.js');
