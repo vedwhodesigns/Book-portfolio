@@ -307,13 +307,11 @@ export async function housekeeping(deadline = Date.now() + 60000) {
     out.cleanup = await throttle('server-media-cleanup', 6 * 3600, cleanupMedia).catch((e) => ({ error: e.message }));
     out.postedVideos = await throttle('server-videos', 3600, () => cleanPostedVideos({ orphans: true }))
       .catch((e) => { lastCleanup = { at: new Date().toISOString(), error: e.message }; return { error: e.message }; });
-    // once: the owner asked (21 Dec 2026) to delete the BrahMos and clock-quiz videos from the library
-    out.ownerDelete = await throttle('owner-delete-2026-12-21', 365 * 86400, async () => {
-      const ids = ['26ecf625-466a-4961-b04d-d60584ef933e', '11aa3d25-8fd3-4add-9b7b-800faf07f124', '04515a82-2764-4bde-b2c1-b3a4ded09f8e', 'c1980320-135d-4622-b859-caa2e107a366'];
-      const r = [];
-      for (const id of ids) r.push((await deleteMedia(id).then(() => 'deleted', (e) => e.message)));
-      return r;
-    }).catch((e) => ({ error: e.message }));
+    // once: the owner asked (21 Dec 2026) to delete everything in Review (films, notes, and the server's Review files)
+    out.reviewWipe = await throttle('owner-review-wipe-2026-12-21', 365 * 86400, async () => {
+      reviewWipe = { at: new Date().toISOString(), ...(await (await import('./review.js')).wipeReview()) };
+      return reviewWipe;
+    }).catch((e) => { reviewWipe = { at: new Date().toISOString(), error: e.message }; return reviewWipe; });
   }
   out.prune = await throttle('prune', 86400, async () => {
     const r = await db()`delete from postroom.events where at < now() - interval '90 days'`;
@@ -407,6 +405,8 @@ export async function cleanupMedia() {
  */
 /** What the server's last cleanup did (counts only), shown by /api/health so it can be checked from outside. */
 export let lastCleanup = null;
+/** What the one-time Review wipe did (counts only), also shown by /api/health. */
+export let reviewWipe = null;
 // a failed post keeps its video for a week, in case it is retried (the same week cleanupMedia gives it)
 const FAILED_KEEP_DAYS = 7;
 
