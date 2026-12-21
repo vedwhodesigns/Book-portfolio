@@ -39,6 +39,13 @@ export async function deleteFile(url) {
   }
 }
 
+/**
+ * The PC and the server share the database and the web address, but the media files are on the server's disk. On the PC a
+ * missing …/dev-media/ file is not gone, it is on the server, so a job that needs the file leaves it to the server
+ * (20 Dec 2026: the PC took the X end-card job and posted the Modi carpet reel without its card, "the video file is gone").
+ */
+export const onOtherMachine = (file) => process.platform === 'win32' && !fsSync.existsSync(file);
+
 /** Read bytes [start, end] (inclusive) of a stored file. */
 /** A file this PC stores itself (…/dev-media/<name>, whatever address it was saved under): read it from disk. */
 function localFileFor(url) {

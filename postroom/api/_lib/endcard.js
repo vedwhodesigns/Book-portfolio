@@ -117,7 +117,7 @@ export function ensureEndCard(post, { fetchImpl = fetch } = {}) {
     const local = env('STORAGE') === 'local' && m.url.startsWith(`${APP_URL()}/dev-media/`);
     if (!local) return finish(post, null, 'the video is not stored on this server');
     const input = path.join(dir, path.basename(new URL(m.url).pathname));
-    if (!fs.existsSync(input)) return finish(post, null, 'the video file is gone');
+    if (!fs.existsSync(input)) return (await import('./storage.js')).onOtherMachine(input) ? null : finish(post, null, 'the video file is gone');
     const w = Number(m.width) || 1080;
     const h = Number(m.height) || 1920;
     const card = await renderCard({ handle: acc?.username || 'x', avatarUrl: acc?.profile_picture_url, w: w - (w % 2), h: h - (h % 2), fetchImpl });

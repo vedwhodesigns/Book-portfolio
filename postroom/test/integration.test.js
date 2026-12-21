@@ -2125,8 +2125,8 @@ test('posted videos are cleaned from the server: only when every post using them
   const post = (media, status, at) => sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at, published_at)
     values (${acct.id}, 'instagram', 'reel', 'Cleanup test', ${[media]}::uuid[], ${status}, ${at}, ${status === 'published' ? at : null})`;
   const daysAgo = (d) => new Date(Date.now() - d * 86400e3);
-  await post(ids.old, 'published', daysAgo(2));
-  await post(ids.fresh, 'published', daysAgo(0.1)); // posted an hour or two ago: kept until a day has passed
+  await post(ids.old, 'published', daysAgo(8));
+  await post(ids.fresh, 'published', daysAgo(3)); // posted 3 days ago: kept until 7 days have passed
   await post(ids.upcoming, 'published', daysAgo(3));
   await post(ids.upcoming, 'scheduled', daysAgo(-1)); // the same video still has a post to go out
   try {
@@ -2135,7 +2135,7 @@ test('posted videos are cleaned from the server: only when every post using them
     assert.ok(fs.existsSync(`${dir}/cl-old.mp4`), 'a dry run deletes nothing');
     const r = await cleanPostedVideos({});
     assert.ok(r.deleted >= 1);
-    assert.ok(!fs.existsSync(`${dir}/cl-old.mp4`), 'posted 2 days ago: deleted');
+    assert.ok(!fs.existsSync(`${dir}/cl-old.mp4`), 'posted 8 days ago: deleted');
     assert.ok(fs.existsSync(`${dir}/cl-old.jpg`), 'its preview picture stays for the post card');
     for (const k of ['fresh', 'upcoming', 'never']) assert.ok(fs.existsSync(`${dir}/cl-${k}.mp4`), `${k} is kept`);
     const [m] = await sql`select deleted_at from postroom.media where id = ${ids.old}`;

@@ -27,7 +27,7 @@ export function ensureIgSafe(post) {
     const dir = env('LOCAL_MEDIA_DIR', path.resolve('.data/media'));
     if (!(env('STORAGE') === 'local' && m.url.startsWith(`${APP_URL()}/dev-media/`))) return finish(post, null, 'the video is not stored on this server');
     const input = path.join(dir, path.basename(new URL(m.url).pathname));
-    if (!fs.existsSync(input)) return finish(post, null, 'the video file is gone');
+    if (!fs.existsSync(input)) return (await import('./storage.js')).onOtherMachine(input) ? null : finish(post, null, 'the video file is gone');
     const name = `${Date.now().toString(36)}-ig-${path.basename(input, path.extname(input)).slice(0, 60)}.mp4`;
     const out = path.join(dir, name);
     const r = await run(await ffmpegBin(), igSafeArgs(input, out));

@@ -118,8 +118,9 @@ export async function backupUpcomingMedia({ limit = 4, fetchImpl = fetch } = {})
 async function readMediaFile(m, dir) {
   const local = env('STORAGE') === 'local' && m.url.startsWith(`${APP_URL()}/dev-media/`);
   const file = path.join(dir, 'in' + (path.extname(new URL(m.url).pathname) || ''));
-  if (local) fs.copyFileSync(path.join(env('LOCAL_MEDIA_DIR', path.resolve('.data/media')), path.basename(new URL(m.url).pathname)), file);
-  else {
+  const src = local && path.join(env('LOCAL_MEDIA_DIR', path.resolve('.data/media')), path.basename(new URL(m.url).pathname));
+  if (src && fs.existsSync(src)) fs.copyFileSync(src, file);
+  else { // stored on the other machine (the PC backing up a file that is on the server): read it over the web
     const r = await fetch(m.url, { signal: AbortSignal.timeout(5 * 60000) });
     if (!r.ok) throw new Error(`couldn't read the file (HTTP ${r.status})`);
     fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));

@@ -301,10 +301,10 @@ export async function housekeeping(deadline = Date.now() + 60000) {
     return Promise.all(rows.map((p) => ec.ensureEndCard(p).then((r) => (r.wait ? 'rendering' : r.skip || 'done')).catch((e) => e.message)));
   }).catch((e) => ({ error: e.message }));
   out.xBackfill = await throttle('x-backfill', 600, async () => (await import('./xcopy.js')).backfillX()).catch((e) => ({ error: e.message }));
-  out.cleanup = await throttle('media-cleanup', 6 * 3600, cleanupMedia).catch((e) => ({ error: e.message }));
-  // The server only, with its own timer: the PC shares the database, so on the shared 'posted-videos' timer it took the
-  // turn and deleted only its own copies, leaving the server's files behind (21 Dec 2026: the Dec 12-14 videos).
+  // File cleanups run on the server only, with their own timers: the PC shares the database, so on a shared timer it took
+  // the turn and deleted only its own copies, leaving the server's files behind (21 Dec 2026: the Dec 12-14 videos).
   if (process.platform !== 'win32') {
+    out.cleanup = await throttle('server-media-cleanup', 6 * 3600, cleanupMedia).catch((e) => ({ error: e.message }));
     out.postedVideos = await throttle('server-videos', 3600, () => cleanPostedVideos({ orphans: true }))
       .catch((e) => { lastCleanup = { at: new Date().toISOString(), error: e.message }; return { error: e.message }; });
     // once: the owner asked (21 Dec 2026) to delete the BrahMos and clock-quiz videos from the library
@@ -401,7 +401,7 @@ export async function cleanupMedia() {
 /**
  * Posted videos (owner, 21 Dec 2026: "the ones that are posted, you can delete them"): once every post using a video has
  * gone out (published, or cancelled with at least one published), the video file and its cloud backup are deleted from the
- * server after VIDEO_RETENTION_HOURS (default 24). The preview picture stays, so post cards keep their thumbnail. Anything
+ * server after VIDEO_RETENTION_HOURS (default 7 days; owner, 21 Dec 2026: "once the video is posted keep it on the server for 7 days"). The preview picture stays, so post cards keep their thumbnail. Anything
  * a draft, an upcoming, processing or failed post uses is kept, and so is every video that was never posted.
  * orphans: also video files in the media folder that no live media row or unfinished post points at (older than 2 days).
  */
@@ -410,7 +410,7 @@ export let lastCleanup = null;
 // a failed post keeps its video for a week, in case it is retried (the same week cleanupMedia gives it)
 const FAILED_KEEP_DAYS = 7;
 
-export async function cleanPostedVideos({ hours = Number(env('VIDEO_RETENTION_HOURS') || 24), dryRun = false, orphans = false } = {}) {
+export async function cleanPostedVideos({ hours = Number(env('VIDEO_RETENTION_HOURS') || 7 * 24), dryRun = false, orphans = false } = {}) {
   const fs = await import('node:fs'); const path = await import('node:path');
   const { deleteFile } = await import('./storage.js');
   const dir = process.env.LOCAL_MEDIA_DIR || path.resolve('.data/media');
