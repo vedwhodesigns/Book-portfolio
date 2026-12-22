@@ -1878,6 +1878,41 @@ test('comments answered straight in Instagram/Facebook leave the queue, and Post
   }
 });
 
+test('a comment the commenter deleted leaves the list with a plain message, at Send time and in the background check', { skip }, async () => {
+  const cr = await import('../api/_lib/commentreplies.js');
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, name, access_token_enc, status, brand)
+    values ('facebook', 'PAGE9', 'page9', 'Page Nine', ${core.encrypt('page9-tok')}, 'active', ${sql.json({ name: 'Brand Nine' })})
+    on conflict (platform, external_id) do update set status = 'active' returning *`;
+  const mk = async (id) => (await sql`insert into postroom.ig_comments (account_id, platform, comment_id, username, text, reply_status, reply_draft)
+    values (${a.id}, 'facebook', ${id}, 'narasingh', '1 Garib Rath', 'draft', 'Number 1 right!') returning id`)[0].id;
+  const del1 = await mk('FB9_gone1');
+  const del2 = await mk('FB9_gone2');
+  const perm = await mk('FB9_perm');
+  const gone = { error: { message: "Unsupported post request. Object with ID 'x' does not exist, cannot be loaded due to missing permissions, or does not support this operation.", type: 'GraphMethodException', code: 100, error_subcode: 33 } };
+  let posts = 0;
+  state.fb = (p, url, method) => {
+    if (p.startsWith('FB9_gone')) return gone;
+    // the same words for a comment that does exist: not treated as deleted
+    if (p === 'FB9_perm/comments' && method === 'POST') { posts++; return gone; }
+    if (p === 'FB9_perm/comments') return { data: [] };
+    if (p === 'FB9_perm') return { id: 'FB9_perm' };
+    return null;
+  };
+  try {
+    await assert.rejects(cr.sendCommentReply(del1, 'Number 1 right!'), (e) => e.status === 410 && /@narasingh deleted this comment/.test(e.message));
+    assert.deepEqual(Object.values((await sql`select reply_status, reply_note from postroom.ig_comments where id = ${del1}`)[0]), ['skipped', 'Deleted by the commenter']);
+    await assert.rejects(cr.sendCommentReply(perm, 'Thanks'), (e) => e.status === 502 && /does not exist/.test(e.message));
+    assert.equal((await sql`select reply_status from postroom.ig_comments where id = ${perm}`)[0].reply_status, 'draft', 'still there: kept');
+    const r = await cr.sweepRepliedElsewhere({ force: true });
+    assert.ok(r.deleted >= 1);
+    assert.equal((await sql`select reply_status from postroom.ig_comments where id = ${del2}`)[0].reply_status, 'skipped', 'the background check clears deleted ones too');
+    assert.equal(posts, 1);
+  } finally {
+    state.fb = null;
+    await sql`update postroom.accounts set status = 'disconnected' where id = ${a.id}`;
+  }
+});
+
 test('X: the schema updates itself; an Instagram reel or single image gets one X copy (never carousels), carrying its approval', { skip }, async () => {
   const { ensureSchema } = await import('../api/_lib/schema.js');
   assert.deepEqual((await ensureSchema()).applied, ['accounts_platform_check: x']);

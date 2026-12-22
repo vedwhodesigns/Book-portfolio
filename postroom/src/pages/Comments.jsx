@@ -26,7 +26,10 @@ function Card({ c, onDone, focus, selecting = false, selected = false, onToggle,
       const r = await fn();
       if (kind === 'redraft') { setText(r.reply_draft || ''); toast('New suggestion'); }
       else { setLeaving(true); toast(msg); setTimeout(() => onDone(c.id), 220); }
-    } catch (e) { toast(e.message, 'bad'); } finally { setBusy(null); }
+    } catch (e) {
+      toast(e.message, 'bad');
+      if (e.status === 410) { setLeaving(true); setTimeout(() => onDone(c.id), 220); } // the comment was deleted
+    } finally { setBusy(null); }
   };
   const profile = c.platform === 'youtube' ? (c.from_id ? `https://www.youtube.com/channel/${c.from_id}` : null)
     : c.platform === 'facebook' ? (c.from_id ? `https://www.facebook.com/${c.from_id}` : null)
@@ -164,7 +167,7 @@ export function CommentsList({ compact = false }) {
     setBulk(true);
     let ok = 0;
     for (const c of sendable) {
-      try { await api(`inbox/comments/${c.id}/reply`, { method: 'POST', body: { text: c.reply_draft } }); ok++; setGone((g) => new Set(g).add(c.id)); } catch (e) { toast(`${c.username}: ${e.message}`, 'bad'); }
+      try { await api(`inbox/comments/${c.id}/reply`, { method: 'POST', body: { text: c.reply_draft } }); ok++; setGone((g) => new Set(g).add(c.id)); } catch (e) { if (e.status === 410) setGone((g) => new Set(g).add(c.id)); toast(`${c.username}: ${e.message}`, 'bad'); }
     }
     setBulk(false); toast(`Sent ${ok} repl${ok === 1 ? 'y' : 'ies'}`); refresh?.();
   };

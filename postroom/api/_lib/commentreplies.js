@@ -157,6 +157,31 @@ export async function verifySentReplies({ limit = 30 } = {}) {
   return { checked: out.length, exist: n((r) => r.exists), hidden: n((r) => r.hidden === true), missing: n((r) => !r.exists), replies: out };
 }
 
+/** Instagram/Facebook's answer for a comment that no longer exists (code 100, subcode 33), or YouTube's "not found". */
+const looksGone = (e) => (e?.code === 100 && (e.raw?.error_subcode === 33 || /does not exist/i.test(e.message))) || /commentNotFound|comment.*not found/i.test(String(e?.message || ''));
+/**
+ * The commenter deleted the comment (owner, 22 Dec 2026: a reply failed with "Object … does not exist" because
+ * @_narasingh__o07 deleted "1 Garib Rath Express" and wrote a fuller one). Confirmed by asking for the comment itself,
+ * since Meta words a permission problem the same way; then it leaves the list.
+ */
+async function goneForGood(c, account, token) {
+  try {
+    if (c.platform === 'youtube') {
+      const res = await fetchT(`${YT}/comments?part=id&id=${encodeURIComponent(c.comment_id)}`, { headers: { authorization: `Bearer ${token}` } });
+      const j = await readJson(res);
+      return res.ok && !(j.items || []).length;
+    }
+    if (c.platform === 'facebook') await fbGet(c.comment_id, token, { fields: 'id' });
+    else await igGet(c.comment_id, token, { fields: 'id' }, account);
+    return false;
+  } catch (e) { return looksGone(e); }
+}
+async function markDeleted(c) {
+  const [row] = await db()`update postroom.ig_comments set reply_status = 'skipped', reply_note = 'Deleted by the commenter',
+    reply_checked_at = now() where id = ${c.id} and reply_status is distinct from 'sent' returning *`;
+  return row;
+}
+
 async function markRepliedElsewhere(c, found) {
   const [row] = await db()`update postroom.ig_comments set reply_status = 'sent', reply_sent_text = ${found.text.slice(0, 2000)},
       reply_external_id = ${found.id || null}, replied_at = ${found.at}, public_replied = true, reply_note = 'Replied directly in the app'
@@ -197,6 +222,10 @@ export async function sweepRepliedElsewhere({ limit = 80, deadline = Date.now() 
       await db()`update postroom.ig_comments set reply_checked_at = now() where id = ${c.id}`;
       if (found && (await markRepliedElsewhere(c, found))) { out.marked++; bp.marked++; }
     } catch (e) {
+      if (looksGone(e) || c.platform === 'youtube') {
+        const { a, token } = await accounts.get(c.account_id).catch(() => ({}));
+        if (a && (await goneForGood(c, a, token)) && (await markDeleted(c))) { out.deleted = (out.deleted || 0) + 1; return; }
+      }
       out.errors++;
       if (errors.length < 5) errors.push(`${c.platform}: ${e.message.slice(0, 160)}`);
       if (!isNetBlip(e) && !/permission|\(#10\)|\(#200\)/i.test(e.message)) console.error(`reply check ${c.platform}: ${e.message}`);
@@ -419,7 +448,8 @@ export async function sendCommentReply(id, text) {
       try {
         externalId = (await fbPost(`${c.comment_id}/comments`, token, { message: msg })).id;
       } catch (e) {
-        if (/permission|\(#200\)|\(#10\)|pages_manage_engagement/i.test(e.message)) throw new Error('reconnect the Facebook Page once (Accounts → Facebook Page → Connect) to allow replies');
+        // "does not exist … missing permissions" is a deleted comment, not a missing permission
+        if (!looksGone(e) && /permission|\(#200\)|\(#10\)|pages_manage_engagement/i.test(e.message)) throw new Error('reconnect the Facebook Page once (Accounts → Facebook Page → Connect) to allow replies');
         throw e;
       }
     } else {
@@ -427,6 +457,10 @@ export async function sendCommentReply(id, text) {
       externalId = (await igPost(`${c.comment_id}/replies`, token, { message: msg }, account)).id;
     }
   } catch (e) {
+    if (!e.status && looksGone(e) && (await goneForGood(c, account, token))) {
+      await markDeleted(c);
+      throw new HttpError(410, `@${c.username || 'They'} deleted this comment, so there's nothing to reply to. It's off your list.`);
+    }
     await db()`update postroom.ig_comments set reply_note = ${`Not sent: ${e.message}`.slice(0, 300)} where id = ${id}`;
     throw e.status ? e : new HttpError(502, `Couldn't post the reply: ${e.message}`);
   }
