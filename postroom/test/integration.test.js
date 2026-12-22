@@ -128,11 +128,14 @@ async function fakeFetch(input, init = {}) {
   if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/videos' && method === 'PUT') { const b = JSON.parse(init.body); state.ytStatusPut = b; state.ytPrivacy = b.status.privacyStatus; return json(b); }
   if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/commentThreads' && method === 'GET') {
     if (state.ytQuota) return json({ error: { code: 403, message: 'The request cannot be completed because you have exceeded your quota.', errors: [{ reason: 'quotaExceeded' }] } }, 403);
+    const ms = url.searchParams.get('moderationStatus');
+    if (ms) return json({ items: state.ytHeld?.[ms] || [] });
     const vid = url.searchParams.get('videoId');
     if (vid) return json({ items: state.ytByVideo?.[vid] || [] });
     return json({ items: state.ytThreads || [] });
   }
   if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/comments' && method === 'POST') { state.ytReply = JSON.parse(init.body).snippet; return json({ id: 'ytreply1' }); }
+  if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/comments/setModerationStatus' && method === 'POST') { (state.ytApproved ||= []).push(url.searchParams.get('id')); return new Response(null, { status: 204 }); }
   if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/commentThreads' && method === 'POST') { state.ytComment = JSON.parse(init.body).snippet; return json({ id: 'ct1' }); }
   if (url.host === 'oauth2.googleapis.com') return json({ access_token: 'yt-new', expires_in: 3600 });
   if (url.host === 'www.googleapis.com' && url.pathname === '/upload/youtube/v3/videos') {
@@ -1258,6 +1261,17 @@ test('YouTube comments: each video from the last 3 days is also asked directly; 
     assert.equal((await sql`select count(*)::int as n from postroom.ig_comments where comment_id in ('ytshort1', 'ytshort2') and media_external_id = 'shortvid1'`)[0].n, 2);
     const ok = await core.kvGet(`yt-comments:${ytId}`);
     assert.equal(ok.error, null);
+    // held for review / likely spam: fetched too, marked, and approved on Send before the reply
+    state.ytHeld = { heldForReview: [c('ytheld1', 'Tejas, Duronto, Garib Rath 🔥')], likelySpam: [c('ytspam1', 'nice')] };
+    await cr.pollYoutubeComments();
+    const [h] = await sql`select id, reply_note from postroom.ig_comments where comment_id = 'ytheld1'`;
+    assert.match(h.reply_note, /^Held for review on YouTube/);
+    assert.equal((await sql`select count(*)::int as n from postroom.ig_comments where comment_id = 'ytspam1'`)[0].n, 1);
+    state.ytApproved = [];
+    await cr.sendCommentReply(h.id, 'Sahi jawab!');
+    assert.deepEqual(state.ytApproved, ['ytheld1'], 'approved first');
+    assert.equal((await sql`select reply_status, reply_note from postroom.ig_comments where id = ${h.id}`)[0].reply_status, 'sent');
+    delete state.ytHeld;
     state.ytQuota = true;
     const r2 = await cr.pollYoutubeComments();
     assert.ok(Object.values(r2).some((v) => /daily limit is used up/.test(v)), JSON.stringify(r2));
@@ -1267,7 +1281,8 @@ test('YouTube comments: each video from the last 3 days is also asked directly; 
     assert.equal(warned[0].n, 1, 'one warning an hour, not one every 5 minutes');
   } finally {
     delete state.ytQuota; delete state.ytByVideo;
-    await sql`delete from postroom.ig_comments where comment_id in ('ytshort1', 'ytshort2')`;
+    delete state.ytHeld; delete state.ytComment; delete state.ytReply; delete state.ytApproved;
+    await sql`delete from postroom.ig_comments where comment_id in ('ytshort1', 'ytshort2', 'ytheld1', 'ytspam1')`;
     await sql`delete from postroom.posts where id = ${p.id}`;
     await sql`update postroom.accounts set brand = ${before.brand ? sql.json(before.brand) : null}, status = ${before.status} where id = ${ytId}`;
   }

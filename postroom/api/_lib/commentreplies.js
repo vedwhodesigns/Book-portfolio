@@ -38,23 +38,31 @@ export async function pollYoutubeComments() {
     try {
       const token = await accessToken(a);
       const rows = [];
-      const take = (j) => {
+      const held = new Set();
+      const take = (j, { hold = false } = {}) => {
         for (const it of j.items || []) {
           const top = it.snippet?.topLevelComment;
           const s = top?.snippet || {};
           fetched++;
           if (!top?.id || s.authorChannelId?.value === a.external_id) continue; // our own comments
+          if (hold) held.add(top.id);
           rows.push({ account_id: a.id, platform: 'youtube', comment_id: top.id, media_external_id: it.snippet.videoId || null, from_id: s.authorChannelId?.value || null,
             username: s.authorDisplayName || null, text: s.textOriginal || s.textDisplay || '', created_at: s.publishedAt ? new Date(s.publishedAt) : new Date() });
         }
       };
-      const get = async (q) => {
+      const get = async (q, opts) => {
         const res = await fetchT(`${YT}/commentThreads?part=snippet&${q}&maxResults=50&order=time&textFormat=plainText`, { headers: { authorization: `Bearer ${token}` } });
         const j = await readJson(res);
         if (!res.ok) throw ytError(j, res);
-        take(j);
+        take(j, opts);
       };
       await get(`allThreadsRelatedToChannelId=${encodeURIComponent(a.external_id)}`).catch((e) => errors.push(e));
+      // comments YouTube holds back (owner, 22 Dec 2026: "still the YouTube comments are not working"): the API leaves out
+      // "Held for review" and "Likely spam" unless the channel asks for them; on Shorts that is often most comments
+      for (const m of ['heldForReview', 'likelySpam']) {
+        if (errors.some((e) => /daily limit/.test(e.message))) break;
+        await get(`allThreadsRelatedToChannelId=${encodeURIComponent(a.external_id)}&moderationStatus=${m}`, { hold: true }).catch((e) => errors.push(e));
+      }
       const recent = await db()`select external_id from postroom.posts where account_id = ${a.id} and status = 'published' and external_id is not null
         and published_at > now() - interval '3 days' group by external_id order by max(published_at) desc limit 4`;
       for (const v of recent) {
@@ -63,6 +71,10 @@ export async function pollYoutubeComments() {
         await get(`videoId=${encodeURIComponent(v.external_id)}`).catch((e) => { if (!/disabled comments|commentsDisabled/i.test(e.message)) errors.push(e); });
       }
       out[a.username] = (await insertComments(rows)).size;
+      if (held.size) {
+        await db()`update postroom.ig_comments set reply_note = 'Held for review on YouTube: Send approves it, then replies'
+          where comment_id = any(${[...held]}) and reply_status is distinct from 'sent' and reply_note is null`;
+      }
       if (errors.length && !fetched) throw errors[0];
     } catch (e) {
       out[a.username] = `error: ${e.message}`;
@@ -413,7 +425,7 @@ async function draftBatch(brand, list, ask) {
       if (!c) continue;
       const status = r.action === 'skip' ? 'skipped' : r.action === 'needs_you' ? 'needs_you' : 'draft';
       await db()`update postroom.ig_comments set reply_status = ${status}, reply_draft = ${String(r.reply || '').trim().slice(0, 1000) || null},
-        reply_note = ${String(r.note || '').trim().slice(0, 300) || null} where id = ${c.id} and reply_status is null`;
+        reply_note = case when reply_note like 'Held for review%' then reply_note else ${String(r.note || '').trim().slice(0, 300) || null} end where id = ${c.id} and reply_status is null`;
       if (status !== 'skipped') drafted++;
     }
   }
@@ -478,7 +490,8 @@ export async function redraftComment(id, { guidance = '', ask = askClaude } = {}
   const out = await ask(guidance ? `${base}\n\nThe owner's guidance for this reply: ${guidance}\nAlways choose "reply" this time.` : base);
   const r = (out.replies || [])[0] || {};
   const [row] = await db()`update postroom.ig_comments set reply_status = ${r.action === 'skip' ? 'skipped' : r.action === 'needs_you' ? 'needs_you' : 'draft'},
-    reply_draft = ${String(r.reply || '').trim() || null}, reply_note = ${String(r.note || '').trim() || null} where id = ${id} returning *`;
+    reply_draft = ${String(r.reply || '').trim() || null},
+    reply_note = case when reply_note like 'Held for review%' then reply_note else ${String(r.note || '').trim() || null} end where id = ${id} returning *`;
   return row;
 }
 
@@ -502,6 +515,12 @@ export async function sendCommentReply(id, text) {
   try {
     if (c.platform === 'youtube') {
       if (msg.length > 10000) throw new HttpError(400, 'Too long for YouTube.');
+      if (/^Held for review/.test(c.reply_note || '')) {
+        // a held comment can't be answered until it's published: approve it first, as "Approve" in YouTube Studio does
+        const ap = await fetchT(`${YT}/comments/setModerationStatus?id=${encodeURIComponent(c.comment_id)}&moderationStatus=published`, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+        if (!ap.ok) { const j = await readJson(ap); throw new Error(`couldn't approve the held comment: ${j.error?.message || `HTTP ${ap.status}`}`); }
+        await db()`update postroom.ig_comments set reply_note = null where id = ${id}`;
+      }
       const res = await fetchT(`${YT}/comments?part=snippet`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ snippet: { parentId: c.comment_id, textOriginal: msg } }) });
       const j = await readJson(res);
       if (!res.ok) throw new Error(/insufficient|scope|permission/i.test(j.error?.message || '') ? 'reconnect this YouTube channel (Accounts → Reconnect) to allow replies' : j.error?.message || `HTTP ${res.status}`);
