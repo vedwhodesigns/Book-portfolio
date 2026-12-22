@@ -1204,6 +1204,36 @@ test('Instagram publishes but answers with an error: Postroom finds the live pos
   state.ghost = null;
 });
 
+test('Facebook comments: a post Facebook refuses is skipped and the other posts\' comments still come in', { skip }, async () => {
+  const cr = await import('../api/_lib/commentreplies.js');
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, name, access_token_enc, status, brand)
+    values ('facebook', 'PAGE10', 'page10', 'Page Ten', ${core.encrypt('page10-tok')}, 'active', ${sql.json({ name: 'Brand Ten', defaults: { comment_replies: 'review' } })})
+    on conflict (platform, external_id) do update set status = 'active', brand = excluded.brand returning *`;
+  for (const id of ['FB10_good', 'FB10_bad']) {
+    await sql`insert into postroom.posts (account_id, platform, kind, caption, status, external_id, published_at, scheduled_at)
+      values (${a.id}, 'facebook', 'video', 'x', 'published', ${id}, now() - interval '1 hour', now() - interval '1 hour')`;
+  }
+  let badCalls = 0;
+  state.fb = (p, url, method) => {
+    if (p === 'FB10_bad/comments') { badCalls++; return { error: { message: '(#100) Tried accessing nonexisting field (comments) on node type (Photo)', type: 'OAuthException', code: 100 } }; }
+    if (p === 'FB10_good/comments') return { data: [{ id: 'FB10_c1', message: 'Great video', created_time: '2026-12-22T09:00:00+0000', from: { id: 'fan', name: 'Fan' } }] };
+    return null;
+  };
+  try {
+    const r = await cr.pollFacebookComments();
+    assert.equal(r.page10, 1, JSON.stringify(r));
+    assert.equal((await sql`select count(*)::int as n from postroom.ig_comments where comment_id = 'FB10_c1'`)[0].n, 1);
+    await cr.pollFacebookComments();
+    assert.equal(badCalls, 1, 'the refused post is not asked again for a day');
+    assert.equal((await sql`select count(*)::int as n from postroom.events where account_id = ${a.id} and message like 'Facebook comments:%'`)[0].n, 0, 'no warning for a post without comments');
+  } finally {
+    state.fb = null;
+    await sql`delete from postroom.ig_comments where comment_id = 'FB10_c1'`;
+    await sql`delete from postroom.posts where account_id = ${a.id}`;
+    await sql`update postroom.accounts set status = 'disconnected' where id = ${a.id}`;
+  }
+});
+
 test('YouTube comments: each video from the last 3 days is also asked directly; a used-up daily limit is reported plainly', { skip }, async () => {
   const cr = await import('../api/_lib/commentreplies.js');
   const ytId = '00000000-0000-0000-0000-00000000000b';

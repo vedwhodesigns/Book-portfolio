@@ -114,11 +114,24 @@ export async function pollFacebookComments() {
       const token = await accessToken(a);
       const posts = await db()`select external_id from postroom.posts where account_id = ${a.id} and status = 'published' and archived_at is null
         and external_id is not null and published_at > now() - interval '30 days' order by published_at desc limit 25`;
+      // One post Facebook refuses ("(#100) Tried accessing nonexisting field (comments)": not a post with comments) used
+      // to stop the whole check, so no Facebook comments came in for two days (found 22 Dec 2026, 532 warnings). Each post
+      // is now on its own; refused ones are skipped for a day.
+      const noComments = new Set((await kvGet(`fb-no-comments:${a.id}`).catch(() => null)) || []);
+      const refused = [];
+      const failed = [];
       // 8 posts at a time: one after another made a manual refresh slow
       const lists = [];
       for (let i = 0; i < posts.length; i += 8) {
-        lists.push(...await Promise.all(posts.slice(i, i + 8).map(async (p) => ({ p, r: await fbComments(p.external_id, token) }))));
+        lists.push(...await Promise.all(posts.slice(i, i + 8).filter((p) => !noComments.has(p.external_id)).map(async (p) => {
+          try { return { p, r: await fbComments(p.external_id, token) }; } catch (e) {
+            if (/nonexisting field|does not exist|\(#100\)/i.test(e.message)) refused.push(p.external_id); else failed.push(e);
+            return { p, r: { data: [] } };
+          }
+        })));
       }
+      if (refused.length) await kvSet(`fb-no-comments:${a.id}`, [...noComments, ...refused], 86400).catch(() => {});
+      if (failed.length && failed.length === lists.length) throw failed[0];
       const rows = [];
       for (const { p, r } of lists) {
         for (const c of r.data || []) {
@@ -130,7 +143,12 @@ export async function pollFacebookComments() {
       out[a.username] = (await insertComments(rows)).size;
     } catch (e) {
       out[a.username] = `error: ${e.message}`;
-      if (!isNetBlip(e)) await logEvent({ accountId: a.id, level: 'warn', message: `Facebook comments: ${e.message}` });
+      // one warning an hour, not one every 5 minutes
+      const last = await kvGet(`fb-comments-warned:${a.id}`).catch(() => null);
+      if (!isNetBlip(e) && (!last || Date.now() - last > 3600e3)) {
+        await logEvent({ accountId: a.id, level: 'warn', message: `Facebook comments: ${e.message}` });
+        await kvSet(`fb-comments-warned:${a.id}`, Date.now()).catch(() => {});
+      }
     }
   }
   return out;
