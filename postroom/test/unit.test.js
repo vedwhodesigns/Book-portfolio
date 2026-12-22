@@ -149,3 +149,23 @@ test('PC host: yt-dlp JSON is reduced to what Video Lab needs', async () => {
   assert.equal(info.title, 'T');
   assert.equal(pickInfo({ _type: 'playlist', entries: [null, { id: 'e1' }] }).id, 'e1');
 });
+
+test('comment replies: no hearts, no "bro"-style words, never long (owner, 22 Dec 2026)', async () => {
+  const { cleanReply, lengthMix, replyPrompt } = await import('../api/_lib/commentreplies.js');
+  assert.equal(cleanReply('Number 1 bilkul right bro ❤️ 2 aur 3 ka guess bhi batao?'), 'Number 1 bilkul right. 2 aur 3 ka guess bhi batao?');
+  assert.equal(cleanReply('Bro, sahi hai'), 'Sahi hai');
+  assert.equal(cleanReply('Sahi jawab bhai! 💯'), 'Sahi jawab! 💯');
+  assert.equal(cleanReply('Thank you yaar ❤️!'), 'Thank you!');
+  assert.equal(cleanReply('Perfect 😍'), 'Perfect');
+  assert.equal(cleanReply('Brotherhood strong'), 'Brotherhood strong', 'real words stay');
+  const long = cleanReply('Ekdum sahi jawab! Garib Rath, Tejas aur Duronto teeno sahi hain aur aapne bahut dhyan se dekha hai video ko, kamaal ka observation hai yeh sach mein');
+  assert.equal(long, 'Ekdum sahi jawab!', 'a long reply keeps its first whole sentences');
+  const mix = lengthMix(12);
+  assert.ok(mix.filter((x) => x === 'tiny' || x === 'short').length >= 8, 'mostly short');
+  assert.ok(mix.includes('longer'), 'some a little longer');
+  const p = replyPrompt('Bharat in 8bit', '', [{ ref: 'C1', platform: 'instagram', username: 'a', text: 'Tejas, Duronto, Garib Rath', length: 'tiny' }]);
+  assert.match(p, /right in any order/);
+  assert.match(p, /never use bro/i);
+  assert.match(p, /Never use a heart emoji/);
+  assert.doesNotMatch(p, /Nahi bro/);
+});

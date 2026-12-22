@@ -334,15 +334,35 @@ const SCHEMA = {
 };
 
 // Reply length is picked in code, not left to the model: left alone it writes every reply the same length and shape.
+// Owner, 22 Dec 2026: "the replies are really really long… shorten them… some a little longer, some shorter… no heart
+// emoji… stop using bro… don't over explain… sahi jawab". Mostly tiny and short; a longer one is still one line.
 const LENGTHS = {
-  tiny: 'TINY: 1 to 4 words plus maybe an emoji, e.g. "Nahi bro 😄"',
-  short: 'SHORT: one quick line, about 5 to 10 words',
-  longer: 'A LITTLE LONGER: two short lines, about 12 to 25 words, still casual',
+  tiny: 'TINY: 1 to 3 words, e.g. "Sahi jawab!" or "Ekdum sahi 👏"',
+  short: 'SHORT: one quick line, 4 to 8 words',
+  longer: 'A LITTLE LONGER: one line, 9 to 14 words, no explanation',
 };
+const MAX_REPLY = 90;
+const HEARTS = /(?:❤️|❤|♥️|♥|❣️|❣|💖|💕|💗|💓|💞|💘|💝|💟|💔|🧡|💛|💚|💙|💜|🖤|🤍|🤎|😍|🥰|😘|😻|🫶)\uFE0F?/gu;
+const PALS = /(^|[\s,!.?…-])(?:bro|bruh|broo+|dude|buddy|bhai|bhaiya|yaar|boss)(?=$|[\s,!.?…-])/giu;
+/** Owner's rules enforced after Claude writes: no hearts, no "bro"-style words, and never a long reply. */
+export function cleanReply(text) {
+  // a heart between two thoughts becomes a full stop ("right ❤️ 2 aur 3?" → "right. 2 aur 3?"); at the end it just goes
+  let t = String(text || '').replace(HEARTS, ' \u0000 ').replace(/\s*\u0000[\s\u0000]*$/, '').replace(/([!.?…])\s*\u0000\s*/g, '$1 ').replace(/\s*\u0000\s*/g, '. ');
+  t = t.replace(PALS, '$1');
+  t = t.replace(/\s+([,!.?…])/g, '$1').replace(/([,!.?…])\1+/g, '$1').replace(/\.([!?])/g, '$1').replace(/^\s*\.\s*/, '').replace(/^[\s,!.?…-]+/, '').replace(/\s{2,}/g, ' ').replace(/,([!.?])/g, '$1').trim();
+  if (t.length > MAX_REPLY + 20) {
+    // keep whole sentences that fit; failing that, whole words
+    const cut = t.slice(0, MAX_REPLY + 20);
+    const end = Math.max(cut.lastIndexOf('! '), cut.lastIndexOf('? '), cut.lastIndexOf('. '));
+    t = end > 4 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '').replace(/[\s,;:–-]+$/, '');
+  }
+  return t ? t[0].toUpperCase() + t.slice(1) : '';
+}
+
 /** A mixed set of lengths for a batch: shuffled, so no two neighbours are guaranteed to match and every batch has a mix. */
 export function lengthMix(n, rnd = Math.random) {
   const deck = [];
-  while (deck.length < n) deck.push('tiny', 'short', 'short', 'longer');
+  while (deck.length < n) deck.push('tiny', 'tiny', 'short', 'short', 'short', 'longer');
   for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
   return deck.slice(0, n);
 }
@@ -366,7 +386,9 @@ export function replyPrompt(brand, kit, items, earlier = []) {
     earlier.length && `Replies we already wrote on these posts. Do NOT reuse their openings, phrases, nudges or sentence shape:\n${earlier.map((r) => `- ${r}`).join('\n')}`,
     [
       'For each comment choose:',
-      '- reply: write a simple, warm reply in the brand voice, like a real person replying from their phone. Stick to the reply length given for that comment (never over 160 characters). At most one emoji, and some replies have none. No hashtags, no links. Only ask them to follow if the brand kit\'s call to action says so, and then in a few words. React to what they actually said. Topic suggestions or votes: say it is noted and coming soon (no dates).',
+      `- reply: a short, simple reply like the owner typing quickly from the phone. Stick to the reply length given for that comment (never over ${MAX_REPLY} characters). Don't over-explain: no lecture, no extra facts, no explaining the answer unless they asked a question. No hashtags, no links. Only ask them to follow if the brand kit\'s call to action says so, and then in a few words. React to what they actually said. Topic suggestions or votes: say it is noted and coming soon (no dates).`,
+      '- RIGHT ANSWERS: if a quiz answer is right, it is right in any order, numbering, spelling or format (a list, commas, short names, a different order, small typos). Just say it is right ("Sahi jawab!", "Ekdum sahi", "Perfect 👏"). Never correct their order, numbering, spelling or format. Only say wrong when an answer is actually wrong.',
+      '- WORDS AND EMOJI: never use bro, bruh, bhai, bhaiya, dude, yaar, buddy or boss. Never use a heart emoji (❤️ ♥️ 💖 💕 😍 🥰 or any other heart). At most one emoji, in only about one reply in three; use ones like 👏 🔥 😄 💯 🙌 👀.',
       '- NO TEMPLATE: read your replies side by side before answering. No two may start the same way, share a phrase, end the same way or follow the same pattern (e.g. "X wrong hai 😄 + rewatch nudge" every time). Mix it up: a question, a joke about their answer, a one-word reaction, a nudge without saying wrong, an exclamation. Use exclamation marks in only some.',
       '- needs_you: questions the post text cannot answer, corrections or criticism (they may be right), complaints, collabs or business, anything personal, sensitive or about real victims. Still suggest an honest reply if you can, and say why in note.',
       '- skip: spam, bots, self-promotion, "follow me", hate or abuse (note why; leave reply empty).',
@@ -426,7 +448,7 @@ async function draftBatch(brand, list, ask) {
       const c = list[Number(String(r.ref).replace(/\D/g, '')) - 1];
       if (!c) continue;
       const status = r.action === 'skip' ? 'skipped' : r.action === 'needs_you' ? 'needs_you' : 'draft';
-      await db()`update postroom.ig_comments set reply_status = ${status}, reply_draft = ${String(r.reply || '').trim().slice(0, 1000) || null},
+      await db()`update postroom.ig_comments set reply_status = ${status}, reply_draft = ${cleanReply(r.reply).slice(0, 1000) || null},
         reply_note = case when reply_note like 'Held for review%' then reply_note else ${String(r.note || '').trim().slice(0, 300) || null} end where id = ${c.id} and reply_status is null`;
       if (status !== 'skipped') drafted++;
     }
@@ -492,7 +514,7 @@ export async function redraftComment(id, { guidance = '', ask = askClaude } = {}
   const out = await ask(guidance ? `${base}\n\nThe owner's guidance for this reply: ${guidance}\nAlways choose "reply" this time.` : base);
   const r = (out.replies || [])[0] || {};
   const [row] = await db()`update postroom.ig_comments set reply_status = ${r.action === 'skip' ? 'skipped' : r.action === 'needs_you' ? 'needs_you' : 'draft'},
-    reply_draft = ${String(r.reply || '').trim() || null},
+    reply_draft = ${cleanReply(r.reply) || null},
     reply_note = case when reply_note like 'Held for review%' then reply_note else ${String(r.note || '').trim() || null} end where id = ${id} returning *`;
   return row;
 }

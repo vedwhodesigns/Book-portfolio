@@ -238,6 +238,17 @@ export async function handleError(post, e) {
 export async function longJobs(deadline = Date.now() + 240000) {
   const out = {};
 
+  // once (owner, 22 Dec 2026: "the replies are really really long… no heart emoji… stop using bro"): the suggestions
+  // still waiting were written under the old rules, so they are written again under the new ones (nothing is sent)
+  if (Date.now() < deadline - 120000) {
+    out.redraft = await throttle('redraft-short-2026-12-22', 365 * 86400, async () => {
+      const reset = await db()`update postroom.ig_comments set reply_status = null, reply_draft = null
+        where reply_status in ('draft', 'needs_you') and not is_reply and created_at > now() - interval '14 days' returning id`;
+      const r = await (await import('./commentreplies.js')).draftAllWaiting({ deadline: deadline - 10000 });
+      return { reset: reset.length, ...r };
+    }).catch((e) => ({ error: e.message }));
+  }
+
   // Weekly report (Monday 10:00 IST onward): about 2 minutes per brand.
   if (Date.now() < deadline - 150000) {
     out.weekly = await throttle('weekly-reports', 9 * 60, async () => {
