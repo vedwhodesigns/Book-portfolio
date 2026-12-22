@@ -130,6 +130,11 @@ export async function pollFacebookComments() {
           }
         })));
       }
+      // every post refused is not "a post without comments": that is a real problem, said out loud and not remembered
+      if (refused.length && refused.length === lists.length && lists.length > 1) {
+        await kvSet(`fb-comments:${a.id}`, { at: new Date().toISOString(), posts: posts.length, refused: refused.length, sample: refused.slice(0, 5), error: 'Facebook refused every post' }).catch(() => {});
+        throw new Error(`Facebook refused the comments of all ${refused.length} recent posts`);
+      }
       if (refused.length) await kvSet(`fb-no-comments:${a.id}`, [...noComments, ...refused], 86400).catch(() => {});
       if (failed.length && failed.length === lists.length) throw failed[0];
       const rows = [];
@@ -141,6 +146,8 @@ export async function pollFacebookComments() {
         }
       }
       out[a.username] = (await insertComments(rows)).size;
+      await kvSet(`fb-comments:${a.id}`, { at: new Date().toISOString(), posts: posts.length, checked: lists.length, skipped: noComments.size, refused: refused.length,
+        sample: refused.slice(0, 5), fetched: rows.length, new: out[a.username], error: failed[0] ? failed[0].message.slice(0, 200) : null }).catch(() => {});
     } catch (e) {
       out[a.username] = `error: ${e.message}`;
       // one warning an hour, not one every 5 minutes

@@ -339,7 +339,12 @@ async function callTool(name, a = {}) {
         const last = await kvGet(`yt-comments:${acc.id}`).catch(() => null);
         if (last) ytComments.push({ channel: acc.username, ...last });
       }
-      return { app_crashes: crashes, post_warnings_and_errors: problems, failed_or_stuck_posts: stuck, account_warnings: accountWarnings, youtube_comment_checks: ytComments };
+      const fbComments = [];
+      for (const acc of await db()`select id, username from postroom.accounts where platform = 'facebook' and status = 'active'`) {
+        const last = await kvGet(`fb-comments:${acc.id}`).catch(() => null);
+        if (last) fbComments.push({ page: acc.username, ...last });
+      }
+      return { app_crashes: crashes, post_warnings_and_errors: problems, failed_or_stuck_posts: stuck, account_warnings: accountWarnings, youtube_comment_checks: ytComments, facebook_comment_checks: fbComments };
     }
     case 'competitor_watch': {
       const cw = await import('./competitors.js');
