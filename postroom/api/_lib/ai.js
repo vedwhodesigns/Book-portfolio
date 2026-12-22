@@ -127,7 +127,7 @@ export async function xCaption({ caption = '', brand = {}, kind = 'reel' }) {
 Rules (from X research, Dec 2026):
 - Length: ${kind === 'reel' ? '80-200' : '60-160'} characters is the target; never over 270 (X counts emoji as 2).
 - Line 1 is the hook, 70 characters or fewer and readable on its own: the most striking number, contrast or question from the caption. Never start with a hashtag, emoji or @.
-- Then 1-2 short lines of fact taken only from the caption (never add facts, numbers or claims), then one specific question that invites replies (no "RT if" or "like karo agar" bait).
+- Then 1-2 short lines of fact taken only from the caption (never add facts, numbers or claims). Only sometimes (about one post in three) end with one specific question; otherwise end on the most surprising fact. Vary the shape from post to post. Never ask people to follow, like, repost or reply (no "RT if", "like karo agar", "follow karo"): X reads that as engagement bait.
 - At most 3 line breaks. Same language as the caption; Hinglish in Roman script, proper nouns in English (BrahMos, DRDO, INS Vikrant).
 - Hashtags: 0 or 1, at most 2, lowercase (the owner's rule for every channel), at the end; the subject's own tag beats a broad one (#brahmastra, #amul80, not #india #fyp). No links, no "link in bio", no @mentions.
 - Keep every hedge the caption makes: a target, estimate or company claim stays one ("target", "company claim"); never call an illustration real footage.

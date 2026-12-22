@@ -108,6 +108,8 @@ export async function appendCard({ input, card, out, w, h, durationS }) {
  */
 export function ensureEndCard(post, { fetchImpl = fetch } = {}) {
   if (post.options?.x_end_card !== 'pending') return Promise.resolve({ skip: 'not wanted' });
+  // switched off (owner, 22 Dec 2026); X_END_CARD=on brings it back. Posts already waiting go without it.
+  if (env('X_END_CARD') !== 'on') return Promise.resolve({ skip: 'end cards are off' });
   if (jobs.has(post.id)) return Promise.resolve({ wait: true });
   const job = (async () => {
     const [m] = await db()`select * from postroom.media where id = ${post.media_ids?.[0]}`;

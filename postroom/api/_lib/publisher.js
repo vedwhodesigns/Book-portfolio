@@ -307,7 +307,7 @@ export async function housekeeping(deadline = Date.now() + 60000) {
   if (Date.now() < deadline - 30000) out.competitors = await throttle('competitor-watch', 300, async () => (await import('./competitors.js')).watchTick({ deadline })).catch((e) => ({ error: e.message }));
   if (Date.now() < deadline - 30000) out.trends = await throttle('india-trends', 3600, async () => (await import('./trends.js')).checkTrends()).catch((e) => ({ error: e.message }));
   // X reel copies get their "Follow on X" end card ahead of time, so the owner sees the finished video before approving
-  out.xEndCards = await throttle('x-endcards', 120, async () => {
+  if (env('X_END_CARD') === 'on') out.xEndCards = await throttle('x-endcards', 120, async () => {
     const rows = await db()`select * from postroom.posts where platform = 'x' and kind = 'video' and status = 'scheduled'
       and options->>'x_end_card' = 'pending' order by scheduled_at limit 2`;
     const ec = await import('./endcard.js');

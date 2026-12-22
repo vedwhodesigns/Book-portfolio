@@ -128,6 +128,18 @@ export async function createPosts(input, { createdBy = 'app' } = {}) {
     if (n >= xCap) throw new HttpError(409, `X takes at most ${xCap} news statics a day (organic growth plan: fewer, stronger posts). ${localLabel(at).split(',')[0]} already has ${n}. Keep the strongest story, make it a reel, or plan it for another day.`);
   }
 
+  // X next to Instagram/YouTube goes 2-4 hours later at an uneven minute, not the same minute (owner, 22 Dec 2026)
+  const others = check.targets.filter((t) => t.account.platform !== 'x').map((t) => new Date(t.scheduled_at || when || Date.now()).getTime());
+  if (others.length) {
+    const base = Math.min(...others);
+    const { xTimeAfter } = await import('./xcopy.js');
+    for (const t of check.targets) {
+      if (t.account.platform !== 'x') continue;
+      const at = new Date(t.scheduled_at || when || Date.now()).getTime();
+      if (Math.abs(at - base) <= 60 * 60000) t.scheduled_at = await xTimeAfter(t.account.id, base);
+    }
+  }
+
   return db().begin(async (sql) => {
     let batchId = input.batch_id || null;
     if (mode === 'plan' && !batchId) {

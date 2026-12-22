@@ -22,6 +22,19 @@ export function nextXSlot(t) {
   return new Date(t);
 }
 
+export const inXWindow = (t) => { const m = (Math.floor(new Date(t).getTime() / 60000) + IST_MIN) % 1440; return X_WINDOWS.some(([a, b]) => m >= a && m < b); };
+
+/**
+ * When an X post goes out next to an Instagram/YouTube post: 2 to 4 hours later, in a good window, 2 hours clear of the
+ * account's other X posts, at an uneven minute (owner, 22 Dec 2026, after X's spam label: X posts went out through the
+ * API the same minute as Instagram, a bot pattern X's spam model looks for).
+ */
+export async function xTimeAfter(accountId, sourceTime, rnd = Math.random) {
+  const t = new Date(new Date(sourceTime || Date.now()).getTime() + (2 + 2 * rnd()) * 3600e3);
+  const slot = await freeXSlot(accountId, t);
+  return new Date(slot.getTime() + (1 + Math.floor(rnd() * 4)) * 60000 + Math.floor(rnd() * 50) * 1000);
+}
+
 /** The first good X time at or after `when` that is 2 hours clear of the account's other X posts. */
 async function freeXSlot(accountId, when) {
   const taken = (await db()`select coalesce(published_at, scheduled_at) as t from postroom.posts
@@ -37,7 +50,7 @@ async function freeXSlot(accountId, when) {
 }
 
 /** Make the X copy of a published Instagram post (once). Returns the new post id, or null when nothing to do. */
-export async function copyToX(post, { approve = true, when = new Date(), writer = xCaption } = {}) {
+export async function copyToX(post, { approve = true, when = null, writer = xCaption } = {}) {
   if (post.platform !== 'instagram' || !KIND[post.kind]) return null; // carousels and stories stay on Instagram
   if (xPaused()) return null; // X posting is paused (spam label, 18 Dec 2026)
   const [src] = await db()`select p.*, a.brand, a.username as account_username from postroom.posts p
@@ -53,7 +66,7 @@ export async function copyToX(post, { approve = true, when = new Date(), writer 
     const [own] = await db()`select id from postroom.posts where group_id = ${src.group_id} and platform = 'x' and status <> 'cancelled' limit 1`;
     if (own) return null;
   }
-  when = await freeXSlot(xa.id, when);
+  when = when ? await freeXSlot(xa.id, when) : await xTimeAfter(xa.id, src.published_at || src.scheduled_at || new Date());
   let caption;
   try { caption = await writer({ caption: src.caption || '', brand: src.brand, kind: src.kind }); } catch { caption = null; }
   caption = fitForX(caption || src.caption || '');
@@ -65,18 +78,14 @@ export async function copyToX(post, { approve = true, when = new Date(), writer 
     caption,
     media_ids: src.media_ids,
     cover_media_id: null,
-    // reels end on a 3-second "Follow @handle on X" card (owner, 14 Dec 2026), made in the background right away
-    options: db().json({ x_source_post: String(src.id), ...(KIND[src.kind] === 'video' ? { x_end_card: 'pending' } : {}) }),
+    // no "Follow on X" end card any more (owner, 22 Dec 2026: X can read it as engagement bait; it was added 14 Dec)
+    options: db().json({ x_source_post: String(src.id) }),
     scheduled_at: when,
     status: 'scheduled',
     approved_at: approve ? (src.approved_at || new Date()) : null,
     created_by: 'app',
   })} returning id`;
   await logEvent({ postId: row.id, accountId: xa.id, message: `X copy of the Instagram ${src.kind} from @${src.account_username}${approve ? ' (goes out with its approval: daily X copies)' : ''}` });
-  if (KIND[src.kind] === 'video') {
-    const [p] = await db()`select * from postroom.posts where id = ${row.id}`;
-    (await import('./endcard.js')).ensureEndCard(p).catch(() => {});
-  }
   return row.id;
 }
 

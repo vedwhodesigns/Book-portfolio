@@ -2024,12 +2024,10 @@ test('X: the schema updates itself; an Instagram reel or single image gets one X
     assert.deepEqual([x.platform, x.kind, x.status, x.caption, x.account_id], ['x', 'video', 'scheduled', 'Short X hook #brahmastra', xa.id]);
     assert.ok(x.approved_at, 'goes out with the Instagram approval');
     assert.equal(x.options.x_source_post, reel.id);
-    assert.ok(['pending', 'skipped'].includes(x.options.x_end_card), 'reels get the "Follow on X" end card');
-    for (let i = 0; i < 30; i++) { // here the file isn't on this server, so it goes without the card (and says so)
-      const [r] = await sql`select options from postroom.posts where id = ${id}`;
-      if (r.options.x_end_card !== 'pending') { assert.equal(r.options.x_end_card, 'skipped'); break; }
-      await new Promise((res) => setTimeout(res, 100));
-    }
+    assert.equal(x.options.x_end_card, undefined, 'no "Follow on X" end card (owner, 22 Dec 2026)');
+    const lag = new Date(x.scheduled_at) - new Date(reel.published_at);
+    assert.ok(lag >= 2 * 3600e3, `goes 2+ hours after Instagram, not the same minute (${Math.round(lag / 60000)} min)`);
+    assert.notEqual(new Date(x.scheduled_at).getUTCMinutes() % 5, 0, 'at an uneven minute');
     assert.equal(await copyToX(reel, { writer }), null, 'never twice');
     assert.equal(await copyToX(await mk('carousel', ['00000000-0000-0000-0000-0000000000f9', '00000000-0000-0000-0000-0000000000f9']), { writer }), null, 'no carousels');
     const img = await mk('image', ['00000000-0000-0000-0000-0000000000f9']);
@@ -2051,7 +2049,7 @@ test('X: the schema updates itself; an Instagram reel or single image gets one X
     const car = await mk('carousel', ['00000000-0000-0000-0000-0000000000f9', '00000000-0000-0000-0000-0000000000f9']);
     assert.equal((await call('POST', `posts/${car.id}/copy-x`, { headers: { cookie } })).status, 400, 'no carousels on X');
     // X times: India windows 9-11 am, 12:30-1:30 pm, 7-9:30 pm, and 2 hours between X posts
-    const { nextXSlot, backfillX } = await import('../api/_lib/xcopy.js');
+    const { nextXSlot, backfillX, inXWindow } = await import('../api/_lib/xcopy.js');
     assert.equal(nextXSlot('2026-12-14T06:51:00Z').toISOString(), '2026-12-14T07:00:00.000Z', '12:21 pm → 12:30 pm');
     assert.equal(nextXSlot('2026-12-14T08:10:00Z').toISOString(), '2026-12-14T13:30:00.000Z', '1:40 pm → 7 pm');
     assert.equal(nextXSlot('2026-12-14T16:30:00Z').toISOString(), '2026-12-15T03:30:00.000Z', '10 pm → 9 am next day');
@@ -2059,7 +2057,7 @@ test('X: the schema updates itself; an Instagram reel or single image gets one X
     const times = (await sql`select scheduled_at from postroom.posts where account_id = ${xa.id} and status = 'scheduled' order by scheduled_at`).map((r) => new Date(r.scheduled_at).getTime());
     assert.equal(times.length, 3);
     for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 2 * 3600e3, 'two hours apart');
-    for (const t of times) assert.equal(nextXSlot(t).getTime(), t, 'each inside a good window');
+    for (const t of times) assert.ok(inXWindow(t), 'each inside a good window');
     // a post whose chat already made a proper X version (same cross-post) gets no copy
     const [g] = await sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at, group_id)
       values (${xa.id}, 'x', 'image', 'own X version', ${['00000000-0000-0000-0000-0000000000f9']}, 'scheduled', now() + interval '1 day', gen_random_uuid()) returning group_id`;
@@ -2076,8 +2074,16 @@ test('X: the schema updates itself; an Instagram reel or single image gets one X
     const [b] = await sql`select * from postroom.posts where account_id = ${xa.id} and options->>'x_source_post' = ${img2.id}`;
     assert.equal(b.approved_at, null);
     assert.deepEqual(await backfillX(), [], 'never again for that account');
+    // a plan with Instagram and X at the same minute: X moves 2-4 hours later, into a good window, at an uneven minute
+    const at = new Date(Date.now() + 3 * 86400e3);
+    const plan = await posts.createPosts({ mode: 'plan', scheduled_at: at.toISOString(), media_ids: ['00000000-0000-0000-0000-0000000000f9'], caption: 'Hook line',
+      targets: [{ account: 'instagram:bharattest' }, { account: 'x:bharattest' }] }, { createdBy: 'claude' });
+    const px = plan.posts.find((p) => p.platform === 'x');
+    const pi = plan.posts.find((p) => p.platform === 'instagram');
+    assert.ok(new Date(px.scheduled_at) - new Date(pi.scheduled_at) >= 2 * 3600e3, 'X goes at least 2 hours after Instagram');
+    assert.ok(inXWindow(px.scheduled_at));
   } finally {
-    await sql`delete from postroom.posts where account_id = ${xa.id}`;
+    await sql`delete from postroom.posts where account_id in (${xa.id}, ${ig.id})`;
     await sql`update postroom.accounts set status = 'disconnected' where id in (${ig.id}, ${xa.id})`;
   }
 });
