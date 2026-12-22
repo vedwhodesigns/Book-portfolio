@@ -129,15 +129,16 @@ export async function pollFacebookComments() {
       // One post Facebook refuses ("(#100) Tried accessing nonexisting field (comments)": not a post with comments) used
       // to stop the whole check, so no Facebook comments came in for two days (found 22 Dec 2026, 532 warnings). Each post
       // is now on its own; refused ones are skipped for a day.
-      const noComments = new Set((await kvGet(`fb-skip-comments:${a.id}`).catch(() => null)) || []);
+      const noComments = new Set((await kvGet(`fb-skip-comments2:${a.id}`).catch(() => null)) || []);
       const refused = [];
+      const refusedWhy = [];
       const failed = [];
       // 8 posts at a time: one after another made a manual refresh slow
       const lists = [];
       for (let i = 0; i < posts.length; i += 8) {
         lists.push(...await Promise.all(posts.slice(i, i + 8).filter((p) => !noComments.has(p.external_id)).map(async (p) => {
           try { return { p, r: await fbComments(p.external_id, token) }; } catch (e) {
-            if (/nonexisting field|does not exist|\(#100\)/i.test(e.message)) refused.push(p.external_id); else failed.push(e);
+            if (/nonexisting field|does not exist|\(#100\)/i.test(e.message)) { refused.push(p.external_id); refusedWhy.push(`${p.external_id}: ${String(e.raw?.message || e.message).slice(0, 160)}`); } else failed.push(e);
             return { p, r: { data: [] } };
           }
         })));
@@ -147,7 +148,8 @@ export async function pollFacebookComments() {
         await kvSet(`fb-comments:${a.id}`, { at: new Date().toISOString(), posts: posts.length, refused: refused.length, sample: refused.slice(0, 5), error: 'Facebook refused every post' }).catch(() => {});
         throw new Error(`Facebook refused the comments of all ${refused.length} recent posts`);
       }
-      if (refused.length) await kvSet(`fb-skip-comments:${a.id}`, [...noComments, ...refused], 86400).catch(() => {});
+      if (refused.length) await kvSet(`fb-skip-comments2:${a.id}`, [...noComments, ...refused], 86400).catch(() => {});
+      if (refusedWhy.length) await kvSet(`fb-skip-why:${a.id}`, refusedWhy, 86400).catch(() => {});
       if (failed.length && failed.length === lists.length) throw failed[0];
       const rows = [];
       for (const { p, r } of lists) {
@@ -159,7 +161,7 @@ export async function pollFacebookComments() {
       }
       out[a.username] = (await insertComments(rows)).size;
       await kvSet(`fb-comments:${a.id}`, { at: new Date().toISOString(), posts: posts.length, checked: lists.length, skipped: noComments.size, refused: refused.length,
-        sample: refused.slice(0, 5), fetched: rows.length, new: out[a.username], error: failed[0] ? failed[0].message.slice(0, 200) : null }).catch(() => {});
+        sample: refusedWhy.length ? refusedWhy.slice(0, 5) : ((await kvGet(`fb-skip-why:${a.id}`).catch(() => null)) || []).slice(0, 5), skipped_posts: [...noComments].slice(0, 10), fetched: rows.length, new: out[a.username], error: failed[0] ? failed[0].message.slice(0, 200) : null }).catch(() => {});
     } catch (e) {
       out[a.username] = `error: ${e.message}`;
       // one warning an hour, not one every 5 minutes

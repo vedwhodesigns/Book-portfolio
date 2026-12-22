@@ -342,6 +342,11 @@ async function callTool(name, a = {}) {
       const fbComments = [];
       for (const acc of await db()`select id, username from postroom.accounts where platform = 'facebook' and status = 'active'`) {
         const last = await kvGet(`fb-comments:${acc.id}`).catch(() => null);
+        if (last?.skipped_posts?.length) {
+          // which posts those are, so a skipped one can be recognised
+          last.skipped_posts = await db()`select external_id, kind, split_part(coalesce(title, caption), E'\n', 1) as title, published_at, permalink
+            from postroom.posts where account_id = ${acc.id} and external_id = any(${last.skipped_posts})`;
+        }
         if (last) fbComments.push({ page: acc.username, ...last });
       }
       return { app_crashes: crashes, post_warnings_and_errors: problems, failed_or_stuck_posts: stuck, account_warnings: accountWarnings, youtube_comment_checks: ytComments, facebook_comment_checks: fbComments };
