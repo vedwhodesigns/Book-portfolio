@@ -117,7 +117,7 @@ export async function pollFacebookComments() {
       // One post Facebook refuses ("(#100) Tried accessing nonexisting field (comments)": not a post with comments) used
       // to stop the whole check, so no Facebook comments came in for two days (found 22 Dec 2026, 532 warnings). Each post
       // is now on its own; refused ones are skipped for a day.
-      const noComments = new Set((await kvGet(`fb-no-comments:${a.id}`).catch(() => null)) || []);
+      const noComments = new Set((await kvGet(`fb-skip-comments:${a.id}`).catch(() => null)) || []);
       const refused = [];
       const failed = [];
       // 8 posts at a time: one after another made a manual refresh slow
@@ -135,7 +135,7 @@ export async function pollFacebookComments() {
         await kvSet(`fb-comments:${a.id}`, { at: new Date().toISOString(), posts: posts.length, refused: refused.length, sample: refused.slice(0, 5), error: 'Facebook refused every post' }).catch(() => {});
         throw new Error(`Facebook refused the comments of all ${refused.length} recent posts`);
       }
-      if (refused.length) await kvSet(`fb-no-comments:${a.id}`, [...noComments, ...refused], 86400).catch(() => {});
+      if (refused.length) await kvSet(`fb-skip-comments:${a.id}`, [...noComments, ...refused], 86400).catch(() => {});
       if (failed.length && failed.length === lists.length) throw failed[0];
       const rows = [];
       for (const { p, r } of lists) {

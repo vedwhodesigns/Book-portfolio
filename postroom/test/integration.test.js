@@ -1228,11 +1228,11 @@ test('Facebook comments: a post Facebook refuses is skipped and the other posts\
     assert.equal((await sql`select count(*)::int as n from postroom.events where account_id = ${a.id} and message like 'Facebook comments:%'`)[0].n, 0, 'no warning for a post without comments');
     assert.equal((await core.kvGet(`fb-comments:${a.id}`)).skipped, 1);
     // every post refused: a real problem, warned and not remembered
-    await core.kvDel(`fb-no-comments:${a.id}`);
+    await core.kvDel(`fb-skip-comments:${a.id}`);
     state.fb = (p) => (p.endsWith('/comments') ? { error: { message: '(#100) Tried accessing nonexisting field (comments)', type: 'OAuthException', code: 100 } } : null);
     const r3 = await cr.pollFacebookComments();
     assert.match(r3.page10, /refused the comments of all 2/);
-    assert.equal(await core.kvGet(`fb-no-comments:${a.id}`), null);
+    assert.equal(await core.kvGet(`fb-skip-comments:${a.id}`), null);
     assert.equal((await sql`select count(*)::int as n from postroom.events where account_id = ${a.id} and message like 'Facebook comments:%'`)[0].n, 1);
   } finally {
     state.fb = null;
