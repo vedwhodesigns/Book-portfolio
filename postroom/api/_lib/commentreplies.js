@@ -3,7 +3,7 @@
 // Switched on per brand kit: defaults.comment_replies = 'review'.
 import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
-import { db, env, HttpError, fetchT, readJson, logEvent, isNetBlip, metaLive, META_HIDDEN } from './core.js';
+import { db, env, HttpError, fetchT, readJson, logEvent, isNetBlip, metaLive, META_HIDDEN, kvGet, kvSet } from './core.js';
 import { accessToken } from './accounts.js';
 import { igPost, igGet } from './platforms/instagram.js';
 import { insertComments } from './inbox.js';
@@ -17,28 +17,66 @@ const YT = 'https://www.googleapis.com/youtube/v3';
 const oneLine = (t) => String(t || '').replace(/\s+/g, ' ').trim();
 const enabled = (a) => a?.brand?.defaults?.comment_replies === 'review';
 
-/** New top-level comments on our YouTube channels (Instagram comments are collected by the inbox poller). */
+/** YouTube's answer as a plain sentence (the daily limit gets its own words: it resets at midnight Pacific). */
+function ytError(j, res) {
+  const reason = j.error?.errors?.[0]?.reason || '';
+  if (/quota/i.test(reason) || /quota/i.test(j.error?.message || '')) return new Error('YouTube\'s daily limit is used up; comments come in again after 1:30 pm IST');
+  return new Error(j.error?.message || `HTTP ${res.status}`);
+}
+
+/**
+ * New top-level comments on our YouTube channels (Instagram comments are collected by the inbox poller): the channel's
+ * newest 50 threads, and each video from the last 3 days on its own (owner, 22 Dec 2026: "YouTube comments are not
+ * updated": the channel-wide list lags or leaves out Shorts comments; the trains Short had 3 and Postroom 1).
+ */
 export async function pollYoutubeComments() {
   const accounts = await db()`select * from postroom.accounts where platform = 'youtube' and status = 'active' and brand->'defaults'->>'comment_replies' = 'review'`;
   const out = {};
   await Promise.all(accounts.map(async (a) => {
+    const errors = [];
+    let fetched = 0;
     try {
       const token = await accessToken(a);
-      const res = await fetchT(`${YT}/commentThreads?part=snippet&allThreadsRelatedToChannelId=${encodeURIComponent(a.external_id)}&maxResults=50&order=time&textFormat=plainText`, { headers: { authorization: `Bearer ${token}` } });
-      const j = await readJson(res);
-      if (!res.ok) throw new Error(j.error?.message || `HTTP ${res.status}`);
       const rows = [];
-      for (const it of j.items || []) {
-        const top = it.snippet?.topLevelComment;
-        const s = top?.snippet || {};
-        if (!top?.id || s.authorChannelId?.value === a.external_id) continue; // our own comments
-        rows.push({ account_id: a.id, platform: 'youtube', comment_id: top.id, media_external_id: it.snippet.videoId || null, from_id: s.authorChannelId?.value || null,
-          username: s.authorDisplayName || null, text: s.textOriginal || s.textDisplay || '', created_at: s.publishedAt ? new Date(s.publishedAt) : new Date() });
+      const take = (j) => {
+        for (const it of j.items || []) {
+          const top = it.snippet?.topLevelComment;
+          const s = top?.snippet || {};
+          fetched++;
+          if (!top?.id || s.authorChannelId?.value === a.external_id) continue; // our own comments
+          rows.push({ account_id: a.id, platform: 'youtube', comment_id: top.id, media_external_id: it.snippet.videoId || null, from_id: s.authorChannelId?.value || null,
+            username: s.authorDisplayName || null, text: s.textOriginal || s.textDisplay || '', created_at: s.publishedAt ? new Date(s.publishedAt) : new Date() });
+        }
+      };
+      const get = async (q) => {
+        const res = await fetchT(`${YT}/commentThreads?part=snippet&${q}&maxResults=50&order=time&textFormat=plainText`, { headers: { authorization: `Bearer ${token}` } });
+        const j = await readJson(res);
+        if (!res.ok) throw ytError(j, res);
+        take(j);
+      };
+      await get(`allThreadsRelatedToChannelId=${encodeURIComponent(a.external_id)}`).catch((e) => errors.push(e));
+      const recent = await db()`select external_id from postroom.posts where account_id = ${a.id} and status = 'published' and external_id is not null
+        and published_at > now() - interval '3 days' group by external_id order by max(published_at) desc limit 4`;
+      for (const v of recent) {
+        if (errors.some((e) => /daily limit/.test(e.message))) break; // no point asking again today
+        // a video whose comments are turned off answers 403 commentsDisabled: nothing to fetch, not a problem
+        await get(`videoId=${encodeURIComponent(v.external_id)}`).catch((e) => { if (!/disabled comments|commentsDisabled/i.test(e.message)) errors.push(e); });
       }
       out[a.username] = (await insertComments(rows)).size;
+      if (errors.length && !fetched) throw errors[0];
     } catch (e) {
       out[a.username] = `error: ${e.message}`;
-      if (!isNetBlip(e)) await logEvent({ accountId: a.id, level: 'warn', message: `YouTube comments: ${e.message}` });
+      errors.push(e);
+    }
+    const err = errors.find((e) => !isNetBlip(e));
+    await kvSet(`yt-comments:${a.id}`, { at: new Date().toISOString(), fetched, new: typeof out[a.username] === 'number' ? out[a.username] : 0, error: err ? err.message.slice(0, 200) : null }).catch(() => {});
+    if (err) {
+      // one warning an hour, not one every 5 minutes
+      const last = await kvGet(`yt-comments-warned:${a.id}`).catch(() => null);
+      if (!last || Date.now() - last > 3600e3) {
+        await logEvent({ accountId: a.id, level: 'warn', message: `YouTube comments: ${err.message}` });
+        await kvSet(`yt-comments-warned:${a.id}`, Date.now()).catch(() => {});
+      }
     }
   }));
   return out;

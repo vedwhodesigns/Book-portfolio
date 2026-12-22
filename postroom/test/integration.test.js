@@ -126,7 +126,12 @@ async function fakeFetch(input, init = {}) {
   if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/playlistItems' && method === 'POST') { state.ytPlaylist = JSON.parse(init.body).snippet; return json({ id: 'pli1' }); }
   if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/videos' && url.searchParams.get('part') === 'status' && method === 'GET') return json({ items: [{ id: url.searchParams.get('id'), status: { privacyStatus: state.ytPrivacy || 'public', selfDeclaredMadeForKids: false, embeddable: true, license: 'youtube' } }] });
   if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/videos' && method === 'PUT') { const b = JSON.parse(init.body); state.ytStatusPut = b; state.ytPrivacy = b.status.privacyStatus; return json(b); }
-  if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/commentThreads' && method === 'GET') return json({ items: state.ytThreads || [] });
+  if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/commentThreads' && method === 'GET') {
+    if (state.ytQuota) return json({ error: { code: 403, message: 'The request cannot be completed because you have exceeded your quota.', errors: [{ reason: 'quotaExceeded' }] } }, 403);
+    const vid = url.searchParams.get('videoId');
+    if (vid) return json({ items: state.ytByVideo?.[vid] || [] });
+    return json({ items: state.ytThreads || [] });
+  }
   if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/comments' && method === 'POST') { state.ytReply = JSON.parse(init.body).snippet; return json({ id: 'ytreply1' }); }
   if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/commentThreads' && method === 'POST') { state.ytComment = JSON.parse(init.body).snippet; return json({ id: 'ct1' }); }
   if (url.host === 'oauth2.googleapis.com') return json({ access_token: 'yt-new', expires_in: 3600 });
@@ -1197,6 +1202,37 @@ test('Instagram publishes but answers with an error: Postroom finds the live pos
   assert.equal(row.permalink, 'https://www.instagram.com/reel/ghost/');
   assert.equal(state.ghost.calls, 1, 'media_publish is called only once');
   state.ghost = null;
+});
+
+test('YouTube comments: each video from the last 3 days is also asked directly; a used-up daily limit is reported plainly', { skip }, async () => {
+  const cr = await import('../api/_lib/commentreplies.js');
+  const ytId = '00000000-0000-0000-0000-00000000000b';
+  const [before] = await sql`select brand, status from postroom.accounts where id = ${ytId}`;
+  await sql`update postroom.accounts set brand = ${sql.json({ name: 'Short Brand', defaults: { comment_replies: 'review' } })}, status = 'active' where id = ${ytId}`;
+  const [p] = await sql`insert into postroom.posts (account_id, platform, kind, caption, status, external_id, published_at, scheduled_at)
+    values (${ytId}, 'youtube', 'video', 'Trains short', 'published', 'shortvid1', now() - interval '1 hour', now() - interval '1 hour') returning id`;
+  const c = (id, text) => ({ snippet: { videoId: 'shortvid1', topLevelComment: { id, snippet: { authorDisplayName: '@viewer', authorChannelId: { value: 'UCv' }, textOriginal: text, publishedAt: new Date().toISOString() } } } });
+  state.ytThreads = []; // the channel-wide list leaves the Short's comments out
+  state.ytByVideo = { shortvid1: [c('ytshort1', 'Duranto, Tejas, Garib Rath'), c('ytshort2', 'Rajdhani!')] };
+  try {
+    const r = await cr.pollYoutubeComments();
+    assert.ok(Object.values(r).includes(2), JSON.stringify(r));
+    assert.equal((await sql`select count(*)::int as n from postroom.ig_comments where comment_id in ('ytshort1', 'ytshort2') and media_external_id = 'shortvid1'`)[0].n, 2);
+    const ok = await core.kvGet(`yt-comments:${ytId}`);
+    assert.equal(ok.error, null);
+    state.ytQuota = true;
+    const r2 = await cr.pollYoutubeComments();
+    assert.ok(Object.values(r2).some((v) => /daily limit is used up/.test(v)), JSON.stringify(r2));
+    assert.match((await core.kvGet(`yt-comments:${ytId}`)).error, /1:30 pm IST/);
+    await cr.pollYoutubeComments();
+    const warned = await sql`select count(*)::int as n from postroom.events where account_id = ${ytId} and message like 'YouTube comments: YouTube''s daily limit%'`;
+    assert.equal(warned[0].n, 1, 'one warning an hour, not one every 5 minutes');
+  } finally {
+    delete state.ytQuota; delete state.ytByVideo;
+    await sql`delete from postroom.ig_comments where comment_id in ('ytshort1', 'ytshort2')`;
+    await sql`delete from postroom.posts where id = ${p.id}`;
+    await sql`update postroom.accounts set brand = ${before.brand ? sql.json(before.brand) : null}, status = ${before.status} where id = ${ytId}`;
+  }
 });
 
 test('comment replies: YouTube comments collected, Claude drafts per brand, nothing posts until approved', { skip }, async () => {

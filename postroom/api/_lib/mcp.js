@@ -3,7 +3,7 @@
 // approve in the app, unless you set MCP_AUTO_APPROVE=true.
 import { updateBrand } from './brand.js';
 import * as planner from './planner.js';
-import { send, body, env, localLabel, TZ, db, HttpError } from './core.js';
+import { send, body, env, localLabel, TZ, db, HttpError, kvGet } from './core.js';
 import { listAccounts } from './accounts.js';
 import { listMedia, importFromUrl } from './media.js';
 import { checkTargets, summariseCheck, createPosts, listPosts, getPost, updatePost, schedulePost, cancelPost, listPlans, findAccount } from './posts.js';
@@ -329,7 +329,17 @@ async function callTool(name, a = {}) {
       const stuck = await db()`select id, platform, kind, status, scheduled_at, error, attempts from postroom.posts
         where (status = 'failed' and updated_at > now() - make_interval(days => ${days})) or (status = 'processing' and updated_at < now() - interval '20 minutes')
           or (status = 'scheduled' and approved_at is not null and scheduled_at < now() - interval '10 minutes') order by scheduled_at desc limit 30`;
-      return { app_crashes: crashes, post_warnings_and_errors: problems, failed_or_stuck_posts: stuck };
+      // account-level warnings (YouTube comments not coming in, a token about to lapse…), grouped so repeats don't flood
+      const accountWarnings = await db()`select e.message, a.platform, a.username, count(*)::int as times, max(e.at) as last_at
+        from postroom.events e left join postroom.accounts a on a.id = e.account_id
+        where e.post_id is null and e.level = 'warn' and e.at > now() - make_interval(days => ${days})
+        group by e.message, a.platform, a.username order by max(e.at) desc limit 30`;
+      const ytComments = [];
+      for (const acc of await db()`select id, username from postroom.accounts where platform = 'youtube' and status = 'active'`) {
+        const last = await kvGet(`yt-comments:${acc.id}`).catch(() => null);
+        if (last) ytComments.push({ channel: acc.username, ...last });
+      }
+      return { app_crashes: crashes, post_warnings_and_errors: problems, failed_or_stuck_posts: stuck, account_warnings: accountWarnings, youtube_comment_checks: ytComments };
     }
     case 'competitor_watch': {
       const cw = await import('./competitors.js');
