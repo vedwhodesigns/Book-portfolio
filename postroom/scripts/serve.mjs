@@ -51,7 +51,10 @@ try {
   if (!ok) console.error(`${new Date().toISOString()} WARNING: this Postroom's ENCRYPTION_KEY doesn't match the one the saved logins use`);
 } catch (e) { console.error(`${new Date().toISOString()} key check failed: ${e.message}`); }
 const { LOCAL_DIR } = await import('../api/_lib/storage.js');
-const { tick } = await import('../api/_lib/publisher.js');
+const { tick, housekeeping } = await import('../api/_lib/publisher.js');
+// The PC only shows the app: no posting, backups, Lab jobs, heartbeat or link checks (core.js → standbyPc)
+const standby = core.standbyPc();
+if (standby) console.log(`${new Date().toISOString()} the server does the posting; this PC runs no background work (POSTROOM_PC_WORKS=on to change)`);
 const lab = await import('../api/_lib/labjobs.js');
 
 const PORT = Number(env.PORT || 3000);
@@ -165,14 +168,16 @@ const server = http.createServer(async (req, res) => {
 server.requestTimeout = 0; // big uploads and long Claude calls
 server.listen(PORT, () => console.log(`${new Date().toISOString()} Postroom on http://localhost:${PORT} → ${env.APP_URL}`));
 
-// ---- the scheduler: posting, DMs, comments, insights, reminders, reports (was a cron hitting /api/cron/tick) ----
+// ---- the scheduler ----
+// Posting has its own loop. It used to share one with the background jobs (DMs, comments, stats, trends…), so one slow
+// job made every due post wait (23 Dec 2026: a post due 10:11 started 10:19).
 let ticking = false;
 async function runTick() {
   if (ticking) return;
   ticking = true;
   const t0 = Date.now();
   try {
-    const out = await tick({ budgetMs: 50000 });
+    const out = await tick({ budgetMs: 50000, publishOnly: true });
     const did = Object.entries(out || {}).filter(([, v]) => v && (typeof v !== 'object' || Object.keys(v).length)).map(([k]) => k);
     if (out?.published || out?.failed || out?.claimed) console.log(`${new Date().toISOString()} tick ${Date.now() - t0}ms ${JSON.stringify({ claimed: out.claimed, published: out.published, failed: out.failed })}`);
     else if (env.POSTROOM_VERBOSE) console.log(`${new Date().toISOString()} tick ${Date.now() - t0}ms ${did.join(',')}`);
@@ -182,6 +187,19 @@ async function runTick() {
     ticking = false;
     writeBusy().catch(() => {});
   }
+}
+let keeping = false;
+async function runJobs() {
+  if (keeping) return;
+  keeping = true;
+  const t0 = Date.now();
+  try {
+    await core.loadSettings();
+    await housekeeping(Date.now() + 50000);
+    if (Date.now() - t0 > 120000) console.log(`${new Date().toISOString()} background jobs took ${Math.round((Date.now() - t0) / 1000)}s (posting was not held up)`);
+  } catch (e) {
+    console.error(`${new Date().toISOString()} background jobs failed: ${e.message}`);
+  } finally { keeping = false; }
 }
 // The updater reads this file: it never restarts Postroom while a post is going out or one is due within 20 minutes.
 async function writeBusy() {
@@ -251,7 +269,7 @@ async function recordOutage(since, cause, detail = '') {
 }
 
 // at start-up: was there a gap, and why?
-try {
+if (!standby) try {
   const st = await failsafe.hostStatus();
   const gapMs = (st.age_s ?? 0) * 1000;
   if (st.last && gapMs > 90000) {
@@ -301,10 +319,10 @@ async function watchdog() {
     process.exit(3);
   }
 }
-setInterval(watchdog, 30000);
+if (!standby) setInterval(watchdog, 30000);
 
-// keep Windows from going to sleep while Postroom runs (the screen can still turn off); the helper ends with Postroom
-if (process.platform === 'win32') {
+// keep Windows from going to sleep while Postroom works there (the screen can still turn off); the helper ends with Postroom
+if (process.platform === 'win32' && !standby) {
   try {
     const { spawn } = await import('node:child_process');
     const ps = `$s='[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);';$k=Add-Type -MemberDefinition $s -Name P -Namespace W -PassThru;$k::SetThreadExecutionState([uint32]2147483649)|Out-Null;while(Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue){Start-Sleep -Seconds 30};$k::SetThreadExecutionState([uint32]2147483648)|Out-Null`;
@@ -335,8 +353,7 @@ async function checkLink() {
   }
   if (linkFails >= 6) linkFails = 0; // try again later
 }
-setTimeout(checkLink, 60000);
-setInterval(checkLink, 3 * 60000);
+if (!standby) { setTimeout(checkLink, 60000); setInterval(checkLink, 3 * 60000); }
 let backingUp = false;
 async function runBackup() {
   if (backingUp) return;
@@ -350,10 +367,12 @@ async function runBackup() {
     backingUp = false;
   }
 }
-beat();
-setInterval(beat, 30000);
-setTimeout(runBackup, 15000);
-setInterval(runBackup, 120000);
+if (!standby) {
+  beat();
+  setInterval(beat, 30000);
+  setTimeout(runBackup, 15000);
+  setInterval(runBackup, 120000);
+}
 // ---- slow jobs (YouTube comments, Claude's reply drafts, weekly reports) on their own timer, so posting never waits
 let longRunning = false;
 async function runLong() {
@@ -363,12 +382,16 @@ async function runLong() {
   catch (e) { console.error(`${new Date().toISOString()} slow jobs failed: ${e.message}`); }
   finally { longRunning = false; }
 }
-setTimeout(runLong, 90000);
-setInterval(runLong, 3 * 60000);
-lab.setLocalRunner(runLab);
-setTimeout(runTick, 5000);
-setInterval(runTick, 60000);
-setInterval(runLab, 30000);
+lab.setLocalRunner(standby ? async () => {} : runLab); // a job started on the PC waits for the server's next look (30 s)
+if (!standby) {
+  setTimeout(runLong, 90000);
+  setInterval(runLong, 3 * 60000);
+  setTimeout(runTick, 5000);
+  setInterval(runTick, 30000);
+  setTimeout(runJobs, 12000);
+  setInterval(runJobs, 60000);
+  setInterval(runLab, 30000);
+}
 
 process.on('unhandledRejection', (e) => console.error('unhandled', e));
 process.on('uncaughtException', (e) => {

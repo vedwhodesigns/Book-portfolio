@@ -70,7 +70,7 @@ const PICK = {
 const SCHEMA = { type: 'object', additionalProperties: false, required: ['picks'], properties: { picks: { type: 'array', items: PICK } } };
 
 async function classify(trends, { brand = 'Bharat in 8bit' } = {}) {
-  const client = new Anthropic();
+  const client = new Anthropic({ timeout: 90000, maxRetries: 1 }); // the default waits 10 minutes, times retries
   const list = trends.map((t, i) => [
     `${i + 1}. ${t.name}${t.count ? ` (${t.count} posts)` : ''}`,
     ...(t.news.length ? t.news.map((n) => `   - ${n.title}${n.source ? ` (${n.source})` : ''}`) : ['   - no news headline found']),

@@ -2291,6 +2291,32 @@ test('X: a 3rd news static due today is cancelled at posting time, not posted (v
   }
 });
 
+test('the PC never posts or runs background work: a due post is left for the server', { skip }, async () => {
+  const failsafe = await import('../api/_lib/failsafe.js');
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status)
+    values ('instagram', 'IGPC1', 'pctest', ${core.encrypt('t')}, 'active') returning id`;
+  const [p] = await sql`insert into postroom.posts (account_id, platform, kind, caption, media_ids, status, scheduled_at, approved_at)
+    values (${a.id}, 'instagram', 'image', 'due', ${['00000000-0000-0000-0000-0000000000f1']}, 'scheduled', now() - interval '1 minute', now()) returning id`;
+  const real = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...real, value: 'win32' });
+  try {
+    assert.equal((await publisher.tick({ budgetMs: 60000, publishOnly: true })).standby, true);
+    assert.equal((await publisher.housekeeping()).standby, true);
+    assert.equal((await publisher.longJobs()).standby, true);
+    assert.match((await failsafe.backupUpcomingMedia()).skipped, /server/, 'and it never downloads the videos to back them up');
+    const [r] = await sql`select status, locked_until, lock_owner from postroom.posts where id = ${p.id}`;
+    assert.deepEqual([r.status, r.locked_until, r.lock_owner], ['scheduled', null, null], 'not even claimed');
+    process.env.POSTROOM_PC_WORKS = 'on';
+    assert.equal(core.standbyPc(), false, 'can be switched back on for a time without a server');
+  } finally {
+    delete process.env.POSTROOM_PC_WORKS;
+    Object.defineProperty(process, 'platform', real);
+    await sql`delete from postroom.posts where id = ${p.id}`;
+    await sql`update postroom.accounts set status = 'disconnected' where id = ${a.id}`;
+  }
+  assert.equal(core.standbyPc(), false, 'the Linux server always works');
+});
+
 test('posted videos are cleaned from the server: only when every post using them is out, preview kept, never-posted kept', { skip }, async () => {
   const { cleanPostedVideos } = await import('../api/_lib/publisher.js');
   const [acct] = await sql`select id from postroom.accounts where platform = 'instagram' order by id limit 1`;

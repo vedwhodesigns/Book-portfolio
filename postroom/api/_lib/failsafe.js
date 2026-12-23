@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { db, env, kvGet, kvSet, loadSettings, logEvent, safeEqual, APP_URL } from './core.js';
+import { db, env, kvGet, kvSet, loadSettings, logEvent, safeEqual, APP_URL, standbyPc } from './core.js';
 
 const HB_KEY = 'host_heartbeat';
 const STATE_KEY = 'failsafe_state';
@@ -94,6 +94,7 @@ async function fnUrl() {
 
 /** Copy the media of posts scheduled in the next 7 days to Supabase Storage. Returns what it did. */
 export async function backupUpcomingMedia({ limit = 4, fetchImpl = fetch } = {}) {
+  if (standbyPc()) return { skipped: 'the server makes the cloud copies' }; // the PC would first download every video
   const url = await fnUrl();
   if (!url) return { skipped: 'no failsafe function configured' };
   const rows = await db()`select m.*, min(p.scheduled_at) as due from postroom.media m

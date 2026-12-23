@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 // The publisher. Supabase pg_cron calls /api/cron/tick every minute.
 // Each due post advances through its platform's steps (upload → processing → published),
 // as far as the time budget allows, and picks up where it left off on the next tick.
-import { db, logEvent, throttle, PlatformError, loadSettings, fetchT, isNetBlip, xPaused, env, TZ } from './core.js';
+import { db, logEvent, throttle, PlatformError, loadSettings, fetchT, isNetBlip, xPaused, env, TZ, standbyPc, hostName } from './core.js';
 import { platform, KIND_LABEL } from './platforms/index.js';
 import { accessToken } from './accounts.js';
 import { loadMedia } from './media.js';
@@ -21,7 +21,12 @@ const PROCESSING_TIMEOUT_HOURS = 6;
 const TICK_BUDGET_MS = 250000; // function maxDuration is 300s
 const CLAIM_LIMIT = 6;
 
+/** When this copy last looked for posts and last ran the background jobs, for /api/health (times only). */
+export const scheduler = { host: hostName(), posting_at: null, jobs_started_at: null, jobs_finished_at: null };
+
 export async function tick({ budgetMs = TICK_BUDGET_MS, publishOnly = false } = {}) {
+  if (standbyPc()) return { standby: true, claimed: 0, results: [] }; // the server posts, never the PC
+  scheduler.posting_at = new Date().toISOString();
   await loadSettings(); // keys saved in the database (encryption key, app secrets) must be loaded before any work
   const started = Date.now();
   const deadline = started + budgetMs;
@@ -133,7 +138,7 @@ export async function advance(post, deadline) {
   if (post.status === 'scheduled') {
     await mine(sql`update postroom.posts set status = 'processing', processing_started_at = now(), updated_at = now() where id = ${post.id} and lock_owner = ${owner} returning id`);
     post.status = 'processing';
-    await logEvent({ postId: post.id, accountId: account.id, message: `Started publishing ${KIND_LABEL[post.kind]} to ${p.label} @${account.username}` });
+    await logEvent({ postId: post.id, accountId: account.id, message: `Started publishing ${KIND_LABEL[post.kind]} to ${p.label} @${account.username} (from the ${hostName()})` });
   }
   const token = await accessToken(account);
   const upload = { ...(post.upload || {}) };
@@ -237,6 +242,7 @@ export async function handleError(post, e) {
 /** Jobs that take minutes. Each one only starts if its time fits. */
 export async function longJobs(deadline = Date.now() + 240000) {
   const out = {};
+  if (standbyPc()) return { standby: true };
 
   // once (owner, 22 Dec 2026: "the replies are really really long… no heart emoji… stop using bro"): the suggestions
   // still waiting were written under the old rules, so they are written again under the new ones (nothing is sent)
@@ -261,6 +267,12 @@ export async function longJobs(deadline = Date.now() + 240000) {
 
 // ---------- housekeeping: token refresh, analytics, cleanup ----------
 export async function housekeeping(deadline = Date.now() + 60000) {
+  if (standbyPc()) return { standby: true };
+  scheduler.jobs_started_at = new Date().toISOString();
+  try { return await runJobs(deadline); } finally { scheduler.jobs_finished_at = new Date().toISOString(); }
+}
+
+async function runJobs(deadline) {
   const out = {};
   out.tokens = await throttle('tokens', 3600, refreshTokens);
   // posts made straight in Instagram / YouTube (not through Postroom) join the stats every hour

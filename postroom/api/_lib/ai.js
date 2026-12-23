@@ -116,7 +116,7 @@ export async function draftDMReply({ thread, accountName, guidance = '' }) {
  */
 export async function xCaption({ caption = '', brand = {}, kind = 'reel' }) {
   if (!aiEnabled() || !caption.trim()) return null;
-  const client = new Anthropic();
+  const client = new Anthropic({ timeout: 45000, maxRetries: 1 }); // runs in the posting loop: never hold up the next post
   const res = await client.beta.messages.create({
     model: MODEL(),
     max_tokens: 1200,

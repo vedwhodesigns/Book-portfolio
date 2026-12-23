@@ -7,6 +7,15 @@ export const env = (k, d = '') => (process.env[k] ?? d);
 export const APP_URL = () =>
   (process.env.VERCEL_ENV === 'preview' && process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : env('APP_URL')).replace(/\/$/, '');
 export const TZ = () => env('APP_TIMEZONE', 'Asia/Kolkata');
+/**
+ * The owner's PC does no background work: no posting, backups, Lab jobs or checks. The server does all of it (owner,
+ * 23 Dec 2026: "why do we have it from my pc if we bought a server": the PC, on a phone hotspot, took a post whose video
+ * was on the server). Both share one database, so whichever claimed a post first used to publish it.
+ * POSTROOM_PC_WORKS=on in the PC's .env.production brings it back, for a time without a server.
+ */
+export const standbyPc = () => process.platform === 'win32' && env('POSTROOM_PC_WORKS') !== 'on';
+/** Which copy this is, for the post's log and the health check. */
+export const hostName = () => (env('POSTROOM_FAILSAFE') ? 'cloud backup' : process.platform === 'win32' ? 'PC' : 'server');
 
 // ---------- errors ----------
 export class HttpError extends Error {
