@@ -195,8 +195,10 @@ async function runJobs() {
   const t0 = Date.now();
   try {
     await core.loadSettings();
-    await housekeeping(Date.now() + 50000);
-    if (Date.now() - t0 > 120000) console.log(`${new Date().toISOString()} background jobs took ${Math.round((Date.now() - t0) / 1000)}s (posting was not held up)`);
+    // 4 minutes, not 50 s: the DM check alone takes over 30 s, and whatever came after it (new comments, stats, competitors,
+    // trends) was skipped for lack of time (23 Dec 2026: comments every 10+ minutes instead of 5, competitors for hours)
+    await housekeeping(Date.now() + 240000);
+    if (Date.now() - t0 > 180000) console.log(`${new Date().toISOString()} background jobs took ${Math.round((Date.now() - t0) / 1000)}s (posting was not held up)`);
   } catch (e) {
     console.error(`${new Date().toISOString()} background jobs failed: ${e.message}`);
   } finally { keeping = false; }
