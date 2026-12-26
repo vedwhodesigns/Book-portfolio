@@ -170,6 +170,36 @@ test('comment replies: no hearts, no "bro"-style words, never long (owner, 22 De
   assert.doesNotMatch(p, /Nahi bro/);
 });
 
+test('comment replies: a real question gets a proper answer, everything else stays short (owner, 26 Dec 2026)', async () => {
+  const { cleanReply, replyPrompt } = await import('../api/_lib/commentreplies.js');
+  const answer = 'Mark 2 medium-weight jet hai, iske liye ek hi 98 kN engine plan hua hai. Do engine matlab zyada vazan, fuel, kharcha aur maintenance. Twin engine wala Indian jet alag hai: AMCA.';
+  assert.equal(cleanReply(answer, 300), answer, 'a full answer is kept whole');
+  assert.ok(cleanReply(answer).length <= 110, 'the same text on a guess or praise is still cut short');
+  assert.ok(cleanReply(`${answer} ${answer} ${answer}`, 300).length <= 320, 'an answer has a limit too');
+  assert.equal(cleanReply('Kaveri 72 kN tak pahuncha bhai ❤️', 300), 'Kaveri 72 kN tak pahuncha', 'no hearts or "bhai" in answers either');
+  assert.equal(cleanReply('-40 degree par bhi chalta hai', 300), '-40 degree par bhi chalta hai', 'a minus sign before a number stays');
+  assert.equal(cleanReply('- Sahi jawab!'), 'Sahi jawab!', 'a stray dash still goes');
+  const p = replyPrompt('Bharat in 8bit', '', [{ ref: 'C1', platform: 'instagram', username: 'a', text: 'Why not twin engine?', length: 'tiny' }]);
+  assert.match(p, /REAL QUESTIONS/);
+  assert.match(p, /under 300 characters/);
+  assert.match(p, /a quiz answer is never given away/);
+});
+
+test('comment replies: a reply never lands on the wrong comment', async () => {
+  const { commentFor } = await import('../api/_lib/commentreplies.js');
+  const list = [{ id: 1, text: 'M = Mail?' }, { id: 2, text: 'nice video' }, { id: 3, text: '3E economy hai na, sahi bola kya maine' }, { id: 4, text: '🔥🔥' }, { id: 5, text: null }, { id: 6, text: 'Economy' }, { id: 7, text: 'Economy' }];
+  const at = (ref, to) => commentFor(list, { ref, to })?.id;
+  assert.equal(at('C2', 'nice video'), 2);
+  assert.equal(at('C3', '3E economy hai na, sahi bola'), 3, 'only the first words are copied');
+  assert.equal(at('C2', '3E economy hai na'), 3, 'a shifted reply goes to the comment it answers');
+  assert.equal(at('C4', '🔥🔥'), 4);
+  assert.equal(at('C5', ''), 5, 'a comment without text');
+  assert.equal(at('C7', 'economy'), 7, 'the same words twice: the number decides');
+  assert.equal(at('C1', 'something else'), undefined, 'no match: nothing is saved');
+  assert.equal(at('C1', 'Economy'), undefined, 'could be two people: nothing is saved');
+  assert.equal(at('C1', undefined), 1);
+});
+
 test('videos: the same reel is matched across apps by its first line, never two posts of one account', async () => {
   const { titleKey, videoTitle: shown, groupVideos } = await import('../api/_lib/videos.js');
   assert.equal(titleKey('Red signal par bhi train kyun? 🚦🇮🇳 | (3D Animation)\n\nmore'), titleKey('Red signal par bhi train kyun?  | 3D Explained #shorts'));

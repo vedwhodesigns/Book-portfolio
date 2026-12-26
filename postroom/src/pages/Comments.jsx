@@ -75,7 +75,7 @@ function Card({ c, onDone, focus, selecting = false, selected = false, onToggle,
   useEffect(() => setText(c.reply_draft || ''), [c.id, c.reply_draft]);
   useEffect(() => { // grow the box to its text
     const el = ta.current; if (!el) return;
-    el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight + 2, 160)}px`;
+    el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight + 2, 280)}px`;
   }, [text]);
   const open = c.reply_status === 'draft' || c.reply_status === 'needs_you' || c.reply_status == null;
   const run = async (kind, fn, msg) => {
