@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef } from 'preact/hooks';
+import { useState, useEffect, useRef } from 'react';
 import { api, relTime } from '../api.js';
-import { useApp, Icon, Spinner, PfMark, Seg } from '../ui.jsx';
+import { useApp, Icon, Spinner, PfMark, Seg, Btn, Card, Chip, TextField } from '../ui.jsx';
 import LabCompetitors from './LabCompetitors.jsx';
 
 const OPEN = ['queued', 'reading', 'writing'];
@@ -19,26 +19,26 @@ function JobCard({ j, onChange }) {
   };
   const retry = async () => { try { await api(`lab/jobs/${j.id}/retry`, { method: 'POST' }); onChange(); } catch (e) { toast(e.message, 'bad'); } };
   return (
-    <div class={`lab-job ${j.status}`}>
-      <div class="lab-job-top">
-        {j.thumb_url ? <img src={j.thumb_url} alt="" /> : <span class="lab-job-ph"><PfMark platform={pfOf(j.url)} size={22} /></span>}
-        <div class="grow" style={{ minWidth: 0 }}>
-          <div class="lab-job-title">{j.topic || (j.author ? `@${j.author}` : j.url.replace(/^https:\/\/(www\.)?/, ''))}</div>
-          <div class="tiny faint">{j.brand} · {relTime(j.created_at)}</div>
-          <div class={`small ${j.status === 'failed' ? 'bad-text' : 'muted'}`} style={{ marginTop: 4 }}>
+    <div className={`lab-job ${j.status}`}>
+      <div className="lab-job-top">
+        {j.thumb_url ? <img src={j.thumb_url} alt="" /> : <span className="lab-job-ph"><PfMark platform={pfOf(j.url)} size={22} /></span>}
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="lab-job-title">{j.topic || (j.author ? `@${j.author}` : j.url.replace(/^https:\/\/(www\.)?/, ''))}</div>
+          <div className="tiny faint">{j.brand} · {relTime(j.created_at)}</div>
+          <div className={`small ${j.status === 'failed' ? 'bad-text' : 'muted'}`} style={{ marginTop: 4 }}>
             {open && <Spinner />} {j.status === 'failed' ? j.error || 'Failed' : j.status === 'done' ? 'Report ready' : j.step || 'Waiting to start'}
           </div>
         </div>
       </div>
       {j.status === 'done' && (
-        <div class="lab-job-actions">
-          <button class="btn primary sm" onClick={() => go(`research?post=${j.research_post_id}`)}><Icon name="sparkle" size={14} /> Read</button>
-          <button class="btn sm" onClick={() => report(false)}><Icon name="copy" size={14} /> Copy report</button>
-          {typeof navigator !== 'undefined' && navigator.share && <button class="btn sm icon" aria-label="Share report" onClick={() => report(true)}><Icon name="send" size={14} /></button>}
-          {j.video_url && <a class="btn sm icon" aria-label="Download video" href={j.video_url} download target="_blank" rel="noreferrer"><Icon name="download" size={14} /></a>}
+        <div className="lab-job-actions">
+          <Btn kind="primary" size="sm" onClick={() => go(`research?post=${j.research_post_id}`)}><Icon name="sparkle" size={14} /> Read</Btn>
+          <Btn size="sm" onClick={() => report(false)}><Icon name="copy" size={14} /> Copy report</Btn>
+          {typeof navigator !== 'undefined' && navigator.share && <Btn size="sm" iconOnly aria-label="Share report" onClick={() => report(true)}><Icon name="send" size={14} /></Btn>}
+          {j.video_url && <Btn size="sm" iconOnly aria-label="Download video" href={j.video_url} download target="_blank" rel="noreferrer"><Icon name="download" size={14} /></Btn>}
         </div>
       )}
-      {j.status === 'failed' && <div class="lab-job-actions"><button class="btn sm" onClick={retry}><Icon name="refresh" size={14} /> Try again</button></div>}
+      {j.status === 'failed' && <div className="lab-job-actions"><Btn size="sm" onClick={retry}><Icon name="refresh" size={14} /> Try again</Btn></div>}
     </div>
   );
 }
@@ -84,27 +84,27 @@ export default function Lab({ params = {} }) {
   };
   return (
     <>
-      <div class="page-head"><h1>Video Lab</h1><span class="sub">{tab === 'competitors' ? 'What the accounts you watch are posting, checked every couple of hours. Nothing is downloaded.' : 'Paste a reel or video link. Postroom downloads it, Claude studies it, and you get a report for your channel.'}</span></div>
-      <div class="lab-page">
+      <div className="page-head"><h1>Video Lab</h1><span className="sub">{tab === 'competitors' ? 'What the accounts you watch are posting, checked every couple of hours. Nothing is downloaded.' : 'Paste a reel or video link. Postroom downloads it, Claude studies it, and you get a report for your channel.'}</span></div>
+      <div className="lab-page">
         <Seg value={tab} onChange={setTab} options={[{ value: 'analyse', label: 'Analyse a video' }, { value: 'competitors', label: 'Competitors' }]} />
         {tab === 'competitors' ? (
           <>
-            <div class="lab-chips">{brands.map((b) => <button key={b} class={`chip-filter ${brand === b ? 'on' : ''}`} onClick={() => { setBrand(b); store.set('lab-brand', b); }}>{b}</button>)}</div>
+            <div className="lab-chips">{brands.map((b) => <Chip key={b} on={brand === b} onClick={() => { setBrand(b); store.set('lab-brand', b); }}>{b}</Chip>)}</div>
             <LabCompetitors brand={brand} onAnalyse={(url) => { setLink(url); setTab('analyse'); window.scrollTo(0, 0); }} />
           </>
         ) : (<>
-        <section class="card pad lab-new">
-          <div class="row" style={{ gap: 8 }}>
-            <input class="input grow" type="url" inputMode="url" placeholder="Paste a reel or video link" value={link} onInput={(e) => setLink(e.currentTarget.value)} />
-            <button class="btn icon" aria-label="Paste" onClick={paste}><Icon name="copy" size={16} /></button>
+        <Card pad className="lab-new">
+          <div className="row" style={{ gap: 8 }}>
+            <TextField className="grow" type="url" inputMode="url" placeholder="Paste a reel or video link" value={link} onChange={(e) => setLink(e.currentTarget.value)} />
+            <Btn iconOnly aria-label="Paste" onClick={paste}><Icon name="copy" size={16} /></Btn>
           </div>
-          <div class="label" style={{ marginTop: 4 }}>For which channel?</div>
-          <div class="lab-chips">{brands.map((b) => <button key={b} class={`chip-filter ${brand === b ? 'on' : ''}`} onClick={() => setBrand(b)}>{b}</button>)}</div>
-          <button class="btn primary lab-go" disabled={busy || !link.trim() || !brand} onClick={start}>{busy ? <Spinner /> : <Icon name="sparkle" size={16} />} Download &amp; analyse</button>
-          <div class="tiny faint">Takes 2–5 minutes; you can close the app. You get an alert when it's ready. In any Claude chat with the Postroom connector, say "get the latest Video Lab report" to bring it there.</div>
-        </section>
-        <h2 class="lab-h">Recent</h2>
-        {!jobs ? <Spinner /> : !jobs.length ? <p class="small muted">Nothing yet. Paste a link above.</p> : <div class="lab-jobs">{jobs.map((j) => <JobCard key={j.id} j={j} onChange={load} />)}</div>}
+          <div className="label" style={{ marginTop: 4 }}>For which channel?</div>
+          <div className="lab-chips">{brands.map((b) => <Chip key={b} on={brand === b} onClick={() => setBrand(b)}>{b}</Chip>)}</div>
+          <Btn kind="primary" className="lab-go" disabled={busy || !link.trim() || !brand} onClick={start}>{busy ? <Spinner /> : <Icon name="sparkle" size={16} />} Download &amp; analyse</Btn>
+          <div className="tiny faint">Takes 2–5 minutes; you can close the app. You get an alert when it's ready. In any Claude chat with the Postroom connector, say "get the latest Video Lab report" to bring it there.</div>
+        </Card>
+        <h2 className="lab-h">Recent</h2>
+        {!jobs ? <Spinner /> : !jobs.length ? <p className="small muted">Nothing yet. Paste a link above.</p> : <div className="lab-jobs">{jobs.map((j) => <JobCard key={j.id} j={j} onChange={load} />)}</div>}
         </>)}
       </div>
     </>

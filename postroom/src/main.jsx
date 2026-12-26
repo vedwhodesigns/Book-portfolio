@@ -1,26 +1,15 @@
-import { render, Component } from 'preact';
-import { useEffect, useState, useCallback, useMemo } from 'preact/hooks';
+import { Component, useEffect, useState, useCallback, useMemo } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Theme } from '@astryxdesign/core/theme';
+import { LayerProvider } from '@astryxdesign/core/Layer';
+import { useToast } from '@astryxdesign/core/Toast';
+import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import './styles.css';
 import { api, setTz } from './api.js';
-import { AppCtx, Icon, Spinner, clearScreenCache } from './ui.jsx';
-import Calendar from './pages/Calendar.jsx';
-import Compose from './pages/Compose.jsx';
-import Queue from './pages/Queue.jsx';
-import Plans from './pages/Plans.jsx';
-import Analytics from './pages/Analytics.jsx';
-import Accounts from './pages/Accounts.jsx';
-import Library from './pages/Library.jsx';
-import Settings from './pages/Settings.jsx';
-import Research from './pages/Research.jsx';
-import Inbox from './pages/Inbox.jsx';
-import Alerts from './pages/Alerts.jsx';
-import Planner from './pages/Planner.jsx';
+import { AppCtx, Icon, Spinner, clearScreenCache, Btn, Card, Notice, TextField } from './ui.jsx';
 import Home from './pages/Home.jsx';
 import Comments from './pages/Comments.jsx';
-import Lab from './pages/Lab.jsx';
-import Review from './pages/Review.jsx';
 import { backfillPosters } from './posters.js';
-import PostDrawer from './pages/PostDrawer.jsx';
 
 const NAV = [
   { path: 'home', label: 'Home', icon: 'home' },
@@ -39,12 +28,62 @@ const NAV = [
   { path: 'research', label: 'Research', icon: 'layers', ext: true },
   { path: 'settings', label: 'Settings', icon: 'settings' },
 ];
-const PAGES = { home: Home, comments: Comments, calendar: Calendar, compose: Compose, queue: Queue, plans: Plans, analytics: Analytics, accounts: Accounts, library: Library, settings: Settings, research: Research, lab: Lab, inbox: Inbox, alerts: Alerts, planner: Planner, review: Review };
+// Home and Comments come with the app. Every other screen is its own file: fetched when it is first opened, or in a quiet
+// moment after the start, so it is already there by the time it is tapped.
+const ready = { home: Home, comments: Comments };
+const LATER = {
+  calendar: () => import('./pages/Calendar.jsx'),
+  compose: () => import('./pages/Compose.jsx'),
+  queue: () => import('./pages/Queue.jsx'),
+  plans: () => import('./pages/Plans.jsx'),
+  analytics: () => import('./pages/Analytics.jsx'),
+  accounts: () => import('./pages/Accounts.jsx'),
+  library: () => import('./pages/Library.jsx'),
+  settings: () => import('./pages/Settings.jsx'),
+  research: () => import('./pages/Research.jsx'),
+  lab: () => import('./pages/Lab.jsx'),
+  inbox: () => import('./pages/Inbox.jsx'),
+  alerts: () => import('./pages/Alerts.jsx'),
+  planner: () => import('./pages/Planner.jsx'),
+  review: () => import('./pages/Review.jsx'),
+  post: () => import('./pages/PostDrawer.jsx'),
+};
+const isPage = (p) => p !== 'post' && (Object.hasOwn(ready, p) || Object.hasOwn(LATER, p));
+const fetchScreen = (name) => (ready[name] ? Promise.resolve() : LATER[name]().then((m) => { ready[name] = m.default; }));
+/** Shows a screen; the first time it may have to be fetched. */
+function Screen({ name, quiet, ...props }) {
+  const [failed, setFailed] = useState(false);
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    if (ready[name]) return undefined;
+    let on = true;
+    fetchScreen(name).then(() => on && redraw((n) => n + 1)).catch(() => {
+      if (!on) return;
+      // usually: Postroom was updated since this page was opened, and the old file is gone. Load the new version, once.
+      let last = 0;
+      try { last = Number(sessionStorage.getItem('pr-refetch') || 0); sessionStorage.setItem('pr-refetch', String(Date.now())); } catch { /* private mode */ }
+      if (navigator.onLine !== false && Date.now() - last > 30000) location.reload(); else setFailed(true);
+    });
+    return () => { on = false; };
+  }, [name]);
+  const C = ready[name];
+  if (C) return <C {...props} />;
+  if (failed) return <Notice tone="bad" action={<Btn size="sm" onClick={() => location.reload()}>Try again</Btn>}>This screen didn't load. Check the connection.</Notice>;
+  return quiet ? null : <div className="empty"><Spinner /></div>;
+}
+/** After the first screen is up: fetch the others one by one, only while the phone has nothing else to do. */
+function fetchTheRest() {
+  if (navigator.connection?.saveData) return;
+  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 400));
+  const left = ['review', 'analytics', 'compose', 'alerts', 'post', ...Object.keys(LATER)];
+  const next = () => { const n = left.shift(); if (n) idle(() => fetchScreen(n).catch(() => {}).then(next)); };
+  setTimeout(next, 1500);
+}
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
   const [path, qs] = h.split('?');
-  return { path: PAGES[path] ? path : 'home', params: Object.fromEntries(new URLSearchParams(qs || '')) };
+  return { path: isPage(path) ? path : 'home', params: Object.fromEntries(new URLSearchParams(qs || '')) };
 }
 
 function Login({ onDone }) {
@@ -65,17 +104,14 @@ function Login({ onDone }) {
     }
   };
   return (
-    <div class="login">
-      <form class="card" onSubmit={submit}>
-        <div class="logo-mark" style={{ width: 40, height: 40, borderRadius: 12 }}><Icon name="send" size={20} /></div>
+    <div className="login">
+      <form className="card" onSubmit={submit}>
+        <div className="logo-mark" style={{ width: 40, height: 40, borderRadius: 12 }}><Icon name="send" size={20} /></div>
         <h1>Postroom</h1>
-        <p class="muted" style={{ marginTop: 0 }}>Schedule Instagram, YouTube and TikTok from one place.</p>
-        <div class="field" style={{ marginTop: 18 }}>
-          <label for="pw">Password</label>
-          <input id="pw" class="input" type="password" autoFocus value={pw} onInput={(e) => setPw(e.currentTarget.value)} autoComplete="current-password" />
-        </div>
-        {err && <div class="notice bad" style={{ marginTop: 12 }}>{err}</div>}
-        <button class="btn primary block" style={{ marginTop: 16, height: 40 }} disabled={busy || !pw}>{busy ? <Spinner /> : 'Sign in'}</button>
+        <p className="muted" style={{ marginTop: 0 }}>Schedule Instagram, YouTube and TikTok from one place.</p>
+        <TextField id="pw" label="Password" style={{ marginTop: 18 }} type="password" autoFocus value={pw} onChange={(e) => setPw(e.currentTarget.value)} autoComplete="current-password" />
+        {err && <Notice tone="bad" style={{ marginTop: 12 }}>{err}</Notice>}
+        <Btn kind="primary" block style={{ marginTop: 16, height: 40 }} disabled={busy || !pw}>{busy ? <Spinner /> : 'Sign in'}</Btn>
       </form>
     </div>
   );
@@ -91,7 +127,6 @@ function App() {
   const [alerts, setAlerts] = useState(0);
   const [toReply, setToReply] = useState(0);
   const [toCheck, setToCheck] = useState(0);
-  const [toasts, setToasts] = useState([]);
   const [openId, setOpenId] = useState(null);
   // Side menu: full (icons + text) or slim (icons only). Remembered on this device; slim by default on narrower screens.
   const [navMin, setNavMin] = useState(() => { const v = localStorage.getItem('pr_nav_min'); return v == null ? window.innerWidth < 1200 : v === '1'; });
@@ -99,11 +134,10 @@ function App() {
   const [bump, setBump] = useState(0);
   const [retrying, setRetrying] = useState(false);
 
+  const showToast = useToast();
   const toast = useCallback((msg, kind = '') => {
-    const id = Math.random();
-    setToasts((t) => [...t, { id, msg, kind }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'bad' ? 6000 : 3200);
-  }, []);
+    showToast({ body: String(msg), type: kind === 'bad' ? 'error' : 'info', isAutoHide: true, autoHideDuration: kind === 'bad' ? 6000 : 3200, uniqueID: String(msg) });
+  }, [showToast]);
 
   const loadBasics = useCallback(async () => {
     const [cfg, accs, plans] = await Promise.all([api('config'), api('accounts'), api('plans')]);
@@ -166,6 +200,7 @@ function App() {
       setTimeout(boot, Math.min(5000, 1500 * tries));
     });
     boot();
+    fetchTheRest();
     const t = setInterval(() => { if (document.visibilityState === 'visible') loadCounts(); }, 60000);
     // OAuth round-trip messages
     const q = new URLSearchParams(location.search);
@@ -193,60 +228,56 @@ function App() {
     go: (path) => { location.hash = `#/${path}`; },
   }), [config, accounts, toast, bump, loadBasics, loadCounts]);
 
-  const waiting = <div class="login"><div class="col" style={{ alignItems: 'center', gap: 10 }}><Spinner />{retrying && <span class="small muted">Reconnecting to Postroom…</span>}</div></div>;
+  const waiting = <div className="login"><div className="col" style={{ alignItems: 'center', gap: 10 }}><Spinner />{retrying && <span className="small muted">Reconnecting to Postroom…</span>}</div></div>;
   if (authed === null) return waiting;
   if (!authed) return <Login onDone={() => setAuthed(true)} />;
   if (!config) return waiting;
 
-  const Page = PAGES[route.path];
   const needsAttention = accounts.filter((a) => a.status !== 'active').length;
   return (
     <AppCtx.Provider value={ctx}>
-      <div class={`shell ${navMin ? 'nav-min' : ''}`}>
-        <nav class="side" aria-label="Main">
-          <div class="logo">
-            <span class="logo-mark"><Icon name="send" size={15} /></span><span class="nav-lbl">Postroom</span>
-            <button class="nav-toggle" onClick={toggleNav} title={navMin ? 'Show the full menu' : 'Icons only'} aria-label={navMin ? 'Show the full menu' : 'Icons only'} aria-expanded={!navMin}>
+      <div className={`shell ${navMin ? 'nav-min' : ''}`}>
+        <nav className="side" aria-label="Main">
+          <div className="logo">
+            <span className="logo-mark"><Icon name="send" size={15} /></span><span className="nav-lbl">Postroom</span>
+            <button className="nav-toggle" onClick={toggleNav} title={navMin ? 'Show the full menu' : 'Icons only'} aria-label={navMin ? 'Show the full menu' : 'Icons only'} aria-expanded={!navMin}>
               <Icon name={navMin ? 'chevR' : 'chevL'} size={16} />
             </button>
           </div>
-          <a href="#/compose" class="btn primary compose-btn" title="New post"><Icon name="plus" size={16} /><span class="nav-lbl"> New post</span></a>
-          <div class="nav col" style={{ gap: 2 }}>
+          <Btn href="#/compose" kind="primary" className="compose-btn" title="New post"><Icon name="plus" size={16} /><span className="nav-lbl"> New post</span></Btn>
+          <div className="nav col" style={{ gap: 2 }}>
             {NAV.map((n) => [
-              n.ext && <div key={`${n.path}-h`} class="tiny faint nav-lbl nav-head" style={{ padding: '14px 10px 4px', textTransform: 'uppercase', letterSpacing: '.05em', fontWeight: 600 }}>Extensions</div>,
-              <a key={n.path} href={`#/${n.path}`} class={route.path === n.path ? 'on' : ''} title={n.label}>
+              n.ext && <div key={`${n.path}-h`} className="tiny faint nav-lbl nav-head" style={{ padding: '14px 10px 4px', textTransform: 'uppercase', letterSpacing: '.05em', fontWeight: 600 }}>Extensions</div>,
+              <a key={n.path} href={`#/${n.path}`} className={route.path === n.path ? 'on' : ''} title={n.label}>
                 <Icon name={n.icon} />
-                <span class="nav-lbl">{n.label}</span>
-                {n.path === 'plans' && plansCount > 0 && <span class="badge">{plansCount}</span>}
-                {n.path === 'inbox' && unread > 0 && <span class="badge">{unread}</span>}
-                {n.path === 'alerts' && alerts > 0 && <span class="badge">{alerts}</span>}
-                {n.path === 'comments' && toReply > 0 && <span class="badge">{toReply}</span>}
-                {n.path === 'review' && toCheck > 0 && <span class="badge">{toCheck}</span>}
-                {n.path === 'accounts' && needsAttention > 0 && <span class="badge" title="Needs attention">!</span>}
+                <span className="nav-lbl">{n.label}</span>
+                {n.path === 'plans' && plansCount > 0 && <span className="badge">{plansCount}</span>}
+                {n.path === 'inbox' && unread > 0 && <span className="badge">{unread}</span>}
+                {n.path === 'alerts' && alerts > 0 && <span className="badge">{alerts}</span>}
+                {n.path === 'comments' && toReply > 0 && <span className="badge">{toReply}</span>}
+                {n.path === 'review' && toCheck > 0 && <span className="badge">{toCheck}</span>}
+                {n.path === 'accounts' && needsAttention > 0 && <span className="badge" title="Needs attention">!</span>}
               </a>,
             ])}
           </div>
-          <div class="side-foot tiny faint nav-lbl">Times in {config.timezone}</div>
+          <div className="side-foot tiny faint nav-lbl">Times in {config.timezone}</div>
         </nav>
-        <main class="main" id="main">
-          <Page params={route.params} key={route.path} />
+        <main className="main" id="main">
+          <Screen name={route.path} params={route.params} key={route.path} />
         </main>
-        <nav class="tabbar" aria-label="Main">
+        <nav className="tabbar" aria-label="Main">
           {[['home', 'Home', 'home'], ['comments', 'Comments', 'chat'], ['compose', 'Post', 'plus'], ['review', 'Review', 'film'], ['analytics', 'Analytics', 'chart'], ['alerts', 'Alerts', 'bell']].map(([p, l, i]) => (
-            <a key={p} href={`#/${p}`} aria-current={route.path === p ? 'page' : undefined} class={`${route.path === p ? 'on' : ''} ${p === 'compose' ? 'plus' : ''}`}>
-              <span class="ic"><Icon name={i} size={p === 'compose' ? 22 : 21} stroke={route.path === p ? 2.2 : 1.8} /></span><span class="lbl">{l}</span>
-              {p === 'comments' && toReply > 0 && <span class="badge">{toReply > 99 ? '99+' : toReply}</span>}
-              {p === 'review' && toCheck > 0 && <span class="badge">{toCheck > 99 ? '99+' : toCheck}</span>}
-              {p === 'alerts' && alerts > 0 && <span class="badge">{alerts > 99 ? '99+' : alerts}</span>}
-              {p === 'home' && (needsAttention > 0 || plansCount > 0) && <span class="badge dot-badge" aria-label="Needs attention" />}
+            <a key={p} href={`#/${p}`} aria-current={route.path === p ? 'page' : undefined} className={`${route.path === p ? 'on' : ''} ${p === 'compose' ? 'plus' : ''}`}>
+              <span className="ic"><Icon name={i} size={p === 'compose' ? 22 : 21} stroke={route.path === p ? 2.2 : 1.8} /></span><span className="lbl">{l}</span>
+              {p === 'comments' && toReply > 0 && <span className="badge">{toReply > 99 ? '99+' : toReply}</span>}
+              {p === 'review' && toCheck > 0 && <span className="badge">{toCheck > 99 ? '99+' : toCheck}</span>}
+              {p === 'alerts' && alerts > 0 && <span className="badge">{alerts > 99 ? '99+' : alerts}</span>}
+              {p === 'home' && (needsAttention > 0 || plansCount > 0) && <span className="badge dot-badge" aria-label="Needs attention" />}
             </a>
           ))}
         </nav>
       </div>
-      {openId && <PostDrawer id={openId} onClose={() => setOpenId(null)} />}
-      <div class="toasts" aria-live="polite">
-        {toasts.map((t) => <div key={t.id} class={`toast ${t.kind}`}>{t.kind === 'bad' && <Icon name="alert" size={16} />}{t.msg}</div>)}
-      </div>
+      {openId && <Screen name="post" quiet id={openId} onClose={() => setOpenId(null)} />}
     </AppCtx.Provider>
   );
 }
@@ -265,15 +296,30 @@ class Guard extends Component {
     const e = this.state.error;
     if (!e) return this.props.children;
     return (
-      <div class="login"><div class="card pad col" style={{ gap: 10, maxWidth: 420 }}>
+      <div className="login"><Card pad className="col" style={{ gap: 10, maxWidth: 420 }}>
         <h2 style={{ margin: 0 }}>Postroom hit a snag</h2>
-        <span class="small muted">This screen crashed. Reloading usually fixes it. If it keeps happening, send Claude this:</span>
-        <code class="small" style={{ wordBreak: 'break-word' }}>{location.hash || '#/'} · {String(e.message || e).slice(0, 200)}</code>
-        <button class="btn primary" onClick={() => location.reload()}>Reload</button>
-      </div></div>
+        <span className="small muted">This screen crashed. Reloading usually fixes it. If it keeps happening, send Claude this:</span>
+        <code className="small" style={{ wordBreak: 'break-word' }}>{location.hash || '#/'} · {String(e.message || e).slice(0, 200)}</code>
+        <Btn kind="primary" onClick={() => location.reload()}>Reload</Btn>
+      </Card></div>
     );
   }
 }
-render(<Guard><App /></Guard>, document.getElementById('app'));
+// The Astryx theme around everything. Light, dark or the phone's own setting is chosen in Settings and kept on this device.
+// On a phone toasts come in at the top: the bottom is where Approve, Send and the tab bar are.
+const PHONE = window.matchMedia('(max-width: 640px)').matches;
+const readMode = () => { try { const t = localStorage.getItem('pr-theme'); return t === 'light' || t === 'dark' ? t : 'system'; } catch { return 'system'; } };
+function Root() {
+  const [mode, setMode] = useState(readMode);
+  useEffect(() => { const on = () => setMode(readMode()); window.addEventListener('postroom:theme', on); return () => window.removeEventListener('postroom:theme', on); }, []);
+  return (
+    <Theme theme={neutralTheme} mode={mode}>
+      <LayerProvider toast={{ position: PHONE ? 'topEnd' : 'bottomEnd', maxVisible: 3 }} inset={{ blockStart: 'env(safe-area-inset-top, 0px)', blockEnd: 'var(--tabbar-h, 0px)' }}><Guard><App /></Guard></LayerProvider>
+    </Theme>
+  );
+}
+const start = parseHash().path;
+if (!ready[start]) fetchScreen(start).catch(() => {}); // opened on another screen: fetch it while the app starts
+createRoot(document.getElementById('app')).render(<Root />);
 window.__postroomStarted = true;
 try { sessionStorage.removeItem('pr-reloads'); } catch { /* private mode */ }

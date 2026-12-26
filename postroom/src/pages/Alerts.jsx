@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { api, relTime } from '../api.js';
-import { useApp, Icon, Spinner, Empty, Avatar } from '../ui.jsx';
+import { useApp, Icon, Spinner, Empty, Avatar, Btn, Card, Pill } from '../ui.jsx';
 
 const KIND = {
   published: ['check', 'good'],
@@ -71,43 +71,43 @@ function PhoneSetup() {
     }
   };
 
-  if (!status) return <section class="card pad" style={{ marginBottom: 12 }}><Spinner /></section>;
+  if (!status) return <Card pad style={{ marginBottom: 12 }}><Spinner /></Card>;
   if (supported() && mine) {
     // already on for this phone: one quiet line instead of the whole setup card
     return (
-      <div class="row wrap small" style={{ gap: 8, marginBottom: 12 }}>
-        <span class="pill good"><span class="dot" />Notifications on for this device</span>
-        <span class="grow" />
-        <button class="btn ghost sm" disabled={busy} onClick={() => api('push/test', { method: 'POST' }).then(() => toast('Test sent'))}>Test</button>
-        <button class="btn ghost sm danger" disabled={busy} onClick={disable}>Turn off</button>
+      <div className="row wrap small" style={{ gap: 8, marginBottom: 12 }}>
+        <Pill tone="good"><span className="dot" />Notifications on for this device</Pill>
+        <span className="grow" />
+        <Btn kind="ghost" size="sm" disabled={busy} onClick={() => api('push/test', { method: 'POST' }).then(() => toast('Test sent'))}>Test</Btn>
+        <Btn kind="ghost" size="sm" danger disabled={busy} onClick={disable}>Turn off</Btn>
       </div>
     );
   }
   return (
-    <section class="card pad" style={{ marginBottom: 16 }}>
-      <h2 class="row" style={{ marginTop: 0 }}><Icon name="bell" size={16} /> Phone notifications</h2>
+    <Card pad style={{ marginBottom: 16 }}>
+      <h2 className="row" style={{ marginTop: 0 }}><Icon name="bell" size={16} /> Phone notifications</h2>
       {!supported() ? (
-        <p class="small muted" style={{ margin: 0 }}>This browser can't receive notifications. On your phone, open Postroom in <b>Chrome</b>.</p>
+        <p className="small muted" style={{ margin: 0 }}>This browser can't receive notifications. On your phone, open Postroom in <b>Chrome</b>.</p>
       ) : mine ? (
-        <div class="row wrap" style={{ gap: 8 }}>
-          <span class="pill good"><span class="dot" />On for this device</span>
-          <button class="btn sm" disabled={busy} onClick={() => api('push/test', { method: 'POST' }).then(() => toast('Test sent'))}>Send a test</button>
-          <button class="btn ghost sm danger" disabled={busy} onClick={disable}>Turn off here</button>
+        <div className="row wrap" style={{ gap: 8 }}>
+          <Pill tone="good"><span className="dot" />On for this device</Pill>
+          <Btn size="sm" disabled={busy} onClick={() => api('push/test', { method: 'POST' }).then(() => toast('Test sent'))}>Send a test</Btn>
+          <Btn kind="ghost" size="sm" danger disabled={busy} onClick={disable}>Turn off here</Btn>
         </div>
       ) : (
-        <button class="btn primary" disabled={busy} onClick={enable}>{busy ? <Spinner /> : 'Turn on notifications on this device'}</button>
+        <Btn kind="primary" disabled={busy} onClick={enable}>{busy ? <Spinner /> : 'Turn on notifications on this device'}</Btn>
       )}
-      <p class="small muted" style={{ marginBottom: 0 }}>You'll get one when a post goes live (tap it to open the post), when a post fails, when an account needs reconnecting, and when new DMs arrive.</p>
+      <p className="small muted" style={{ marginBottom: 0 }}>You'll get one when a post goes live (tap it to open the post), when a post fails, when an account needs reconnecting, and when new DMs arrive.</p>
       {!isStandalone() && /Android/i.test(navigator.userAgent) && (
-        <ol class="setup-steps small" style={{ marginBottom: 0 }}>
+        <ol className="setup-steps small" style={{ marginBottom: 0 }}>
           <li>In Chrome, tap <b>⋮ → Add to Home screen → Install</b>. Postroom gets its own icon and opens full screen like an app.</li>
           <li>Open it from the new icon, sign in, come back here and turn notifications on.</li>
         </ol>
       )}
       {status.devices.length > 0 && (
-        <p class="tiny faint" style={{ marginBottom: 0 }}>Receiving: {status.devices.map((d) => d.device || 'device').join(', ')}</p>
+        <p className="tiny faint" style={{ marginBottom: 0 }}>Receiving: {status.devices.map((d) => d.device || 'device').join(', ')}</p>
       )}
-    </section>
+    </Card>
   );
 }
 
@@ -123,29 +123,29 @@ export default function Alerts() {
   const acct = (id) => accounts.find((a) => a.id === id);
   return (
     <>
-      <div class="page-head"><h1>Alerts</h1></div>
+      <div className="page-head"><h1>Alerts</h1></div>
       <div style={{ maxWidth: 760 }}>
         <PhoneSetup />
-        <section class="card">
-          {!data ? <div class="empty"><Spinner /></div>
+        <Card>
+          {!data ? <div className="empty"><Spinner /></div>
             : !data.items.length ? <Empty icon="bell" title="Nothing yet">You'll see posts going live, failures and new DMs here.</Empty>
             : data.items.map((n) => {
               const [icon, tone] = KIND[n.kind] || ['send', 'info'];
               const a = acct(n.account_id);
               const external = n.url && /^https?:/.test(n.url);
               return (
-                <a key={n.id} class={`alert-item ${n.read_at ? '' : 'unread'}`} href={n.url || '#/alerts'} target={external ? '_blank' : undefined} rel={external ? 'noreferrer' : undefined}>
-                  {a ? <Avatar src={a.profile_picture_url} name={a.username} platform={a.platform} size={32} /> : <span class={`ic ${tone}`}><Icon name={icon} size={16} /></span>}
-                  <div class="grow" style={{ minWidth: 0 }}>
+                <a key={n.id} className={`alert-item ${n.read_at ? '' : 'unread'}`} href={n.url || '#/alerts'} target={external ? '_blank' : undefined} rel={external ? 'noreferrer' : undefined}>
+                  {a ? <Avatar src={a.profile_picture_url} name={a.username} platform={a.platform} size={32} /> : <span className={`ic ${tone}`}><Icon name={icon} size={16} /></span>}
+                  <div className="grow" style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 600 }}>{n.title}</div>
-                    {n.body && <div class="small muted" style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}>{n.body}</div>}
+                    {n.body && <div className="small muted" style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}>{n.body}</div>}
                   </div>
                   {n.image && <img src={n.image} alt="" style={{ width: 40, height: 52, objectFit: 'cover', borderRadius: 6, flex: 'none' }} loading="lazy" />}
-                  <span class="tiny faint" style={{ flex: 'none' }}>{relTime(n.created_at)}</span>
+                  <span className="tiny faint" style={{ flex: 'none' }}>{relTime(n.created_at)}</span>
                 </a>
               );
             })}
-        </section>
+        </Card>
       </div>
     </>
   );

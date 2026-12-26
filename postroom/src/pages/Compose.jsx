@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { api, uploadFile, wallTime, todayKey, addDays, getTz, fmtDur, fmtBytes, fmtDateTime } from '../api.js';
-import { useApp, Icon, PfMark, PF, KIND, Seg, Toggle, Spinner, Avatar, Empty } from '../ui.jsx';
+import { useApp, Icon, PfMark, PF, KIND, Seg, Spinner, Avatar, Empty, Btn, Card, Notice, Pill, TextBox, TextField } from '../ui.jsx';
+import { Toggle } from '../overlays.jsx';
 
 const YT_CATEGORIES = { 1: 'Film & Animation', 2: 'Autos & Vehicles', 10: 'Music', 15: 'Pets & Animals', 17: 'Sports', 19: 'Travel & Events', 20: 'Gaming', 22: 'People & Blogs', 23: 'Comedy', 24: 'Entertainment', 25: 'News & Politics', 26: 'Howto & Style', 27: 'Education', 28: 'Science & Technology', 29: 'Nonprofits & Activism' };
 
@@ -39,18 +40,18 @@ function CoverPicker({ label, hint, value, onChange, images, onUpload, uploading
   const ref = useRef();
   const chosen = images.find((m) => m.id === value);
   return (
-    <div class="field">
+    <div className="field">
       <label>{label}</label>
-      <div class="row wrap" style={{ gap: 10, alignItems: 'center' }}>
+      <div className="row wrap" style={{ gap: 10, alignItems: 'center' }}>
         {chosen && <img src={chosen.poster_url || chosen.url} alt="" style={{ height: 64, borderRadius: 8, border: '1px solid var(--line)' }} />}
-        <button type="button" class="btn sm" onClick={() => ref.current.click()} disabled={uploading}>{uploading ? <Spinner /> : <Icon name="upload" size={14} />} Upload image</button>
-        <select class="select" style={{ width: 'auto', maxWidth: 260 }} value={value || ''} onChange={(e) => onChange(e.currentTarget.value || '')}>
+        <Btn type="button" size="sm" onClick={() => ref.current.click()} disabled={uploading}>{uploading ? <Spinner /> : <Icon name="upload" size={14} />} Upload image</Btn>
+        <select className="select" style={{ width: 'auto', maxWidth: 260 }} value={value || ''} onChange={(e) => onChange(e.currentTarget.value || '')}>
           <option value="">{chosen ? 'Remove' : 'Or pick from library…'}</option>
           {images.map((m) => <option key={m.id} value={m.id}>{m.filename} ({m.width}×{m.height})</option>)}
         </select>
-        <input ref={ref} type="file" accept="image/jpeg,image/png,image/webp" class="hidden" onChange={(e) => { const f = e.currentTarget.files[0]; e.currentTarget.value = ''; if (f) onUpload(f); }} />
+        <input ref={ref} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => { const f = e.currentTarget.files[0]; e.currentTarget.value = ''; if (f) onUpload(f); }} />
       </div>
-      {hint && <span class="tiny faint">{hint}</span>}
+      {hint && <span className="tiny faint">{hint}</span>}
     </div>
   );
 }
@@ -61,13 +62,13 @@ function FramePicker({ video, value, onChange }) {
   const dur = video.duration_s || 0;
   useEffect(() => { if (ref.current && value != null) ref.current.currentTime = value / 1000; }, [value]);
   return (
-    <div class="field">
+    <div className="field">
       <label>Cover frame</label>
-      <div class="row" style={{ gap: 12, alignItems: 'center' }}>
+      <div className="row" style={{ gap: 12, alignItems: 'center' }}>
         <video ref={ref} src={video.url} muted playsInline preload="metadata" style={{ height: 110, borderRadius: 8, background: '#000', flex: 'none' }} />
-        <div class="col grow" style={{ gap: 4 }}>
-          <input type="range" min={0} max={Math.max(0, Math.floor(dur * 1000) - 50)} step={100} value={value ?? 0} onInput={(e) => onChange(Number(e.currentTarget.value))} disabled={!dur} />
-          <span class="tiny faint">{dur ? `Frame at ${fmtDur((value ?? 0) / 1000)} — or upload a cover image below` : "Couldn't read the video length — upload a cover image instead."}</span>
+        <div className="col grow" style={{ gap: 4 }}>
+          <input type="range" min={0} max={Math.max(0, Math.floor(dur * 1000) - 50)} step={100} value={value ?? 0} onChange={(e) => onChange(Number(e.currentTarget.value))} disabled={!dur} />
+          <span className="tiny faint">{dur ? `Frame at ${fmtDur((value ?? 0) / 1000)} — or upload a cover image below` : "Couldn't read the video length — upload a cover image instead."}</span>
         </div>
       </div>
     </div>
@@ -76,11 +77,11 @@ function FramePicker({ video, value, onChange }) {
 
 function MediaTile({ m, index, selected, onClick, onRemove }) {
   return (
-    <button type="button" class={`media-tile ${selected ? 'sel' : ''}`} onClick={onClick} title={m.filename}>
+    <button type="button" className={`media-tile ${selected ? 'sel' : ''}`} onClick={onClick} title={m.filename}>
       {m.poster_url ? <img src={m.poster_url} alt="" loading="lazy" /> : <span />}
-      <span class="meta">{m.kind === 'video' ? fmtDur(m.duration_s) || 'Video' : m.width ? `${m.width}×${m.height}` : 'Image'}</span>
-      {selected && index != null && <span class="order">{index + 1}</span>}
-      {onRemove && <span class="x btn sm icon" style={{ background: 'rgb(0 0 0 / .55)', color: '#fff', border: 0, width: 22, height: 22 }} onClick={(e) => { e.stopPropagation(); onRemove(); }}><Icon name="x" size={12} /></span>}
+      <span className="meta">{m.kind === 'video' ? fmtDur(m.duration_s) || 'Video' : m.width ? `${m.width}×${m.height}` : 'Image'}</span>
+      {selected && index != null && <span className="order">{index + 1}</span>}
+      {onRemove && <span className="x btn sm icon" style={{ background: 'rgb(0 0 0 / .55)', color: '#fff', border: 0, width: 22, height: 22 }} onClick={(e) => { e.stopPropagation(); onRemove(); }}><Icon name="x" size={12} /></span>}
     </button>
   );
 }
@@ -288,43 +289,43 @@ export default function Compose({ params }) {
   if (!active.length) {
     return (
       <>
-        <div class="page-head"><h1>New post</h1></div>
-        <div class="card"><Empty icon="users" title="No accounts connected yet" action={<button class="btn primary" onClick={() => go('accounts')}>Connect an account</button>}>Connect at least one Instagram, YouTube, Facebook or X account first.</Empty></div>
+        <div className="page-head"><h1>New post</h1></div>
+        <Card><Empty icon="users" title="No accounts connected yet" action={<Btn kind="primary" onClick={() => go('accounts')}>Connect an account</Btn>}>Connect at least one Instagram, YouTube, Facebook or X account first.</Empty></Card>
       </>
     );
   }
 
   return (
     <>
-      <div class="page-head">
+      <div className="page-head">
         <h1>New post</h1>
-        <span class="sub">Upload once, post everywhere.</span>
+        <span className="sub">Upload once, post everywhere.</span>
       </div>
       {idea && (
-        <div class="notice info" style={{ marginBottom: 16, alignItems: 'flex-start' }}>
+        <Notice tone="info" style={{ marginBottom: 16, alignItems: 'flex-start' }}>
           {idea.thumb_url && <img src={idea.thumb_url} alt="" style={{ width: 44, height: 55, objectFit: 'cover', borderRadius: 8, flex: 'none' }} />}
-          <div class="grow">
+          <div className="grow">
             <b>Inspired by @{idea.author}</b>{idea.views ? ` · ${Number(idea.views).toLocaleString('en')} views` : ''}
-            <div class="small" style={{ whiteSpace: 'pre-wrap', marginTop: 4, color: 'var(--text-2)' }}>{idea.brief}</div>
+            <div className="small" style={{ whiteSpace: 'pre-wrap', marginTop: 4, color: 'var(--text-2)' }}>{idea.brief}</div>
           </div>
-          <div class="col" style={{ gap: 6, flex: 'none' }}>
-            <button class="btn sm" onClick={() => navigator.clipboard.writeText(idea.brief).then(() => toast('Brief copied — paste it into Claude'))}><Icon name="copy" size={14} /> Copy brief</button>
-            <button class="btn ghost sm" onClick={() => setIdea(null)}>Dismiss</button>
+          <div className="col" style={{ gap: 6, flex: 'none' }}>
+            <Btn size="sm" onClick={() => navigator.clipboard.writeText(idea.brief).then(() => toast('Brief copied — paste it into Claude'))}><Icon name="copy" size={14} /> Copy brief</Btn>
+            <Btn kind="ghost" size="sm" onClick={() => setIdea(null)}>Dismiss</Btn>
           </div>
-        </div>
+        </Notice>
       )}
-      <div class="compose">
-        <div class="col" style={{ gap: 16 }}>
+      <div className="compose">
+        <div className="col" style={{ gap: 16 }}>
           {/* 1. media */}
-          <section class="card pad">
-            <div class="step"><span class="n">1</span><h2>Media</h2><span class="grow" />{media.length > 1 && <span class="tiny faint">Click to change order</span>}</div>
+          <Card pad>
+            <div className="step"><span className="n">1</span><h2>Media</h2><span className="grow" />{media.length > 1 && <span className="tiny faint">Click to change order</span>}</div>
             {media.length > 0 && (
-              <div class="media-strip" style={{ marginBottom: 12 }}>
+              <div className="media-strip" style={{ marginBottom: 12 }}>
                 {media.map((m, i) => <MediaTile key={m.id} m={m} index={i} selected onClick={() => toggleMedia(m)} onRemove={() => toggleMedia(m)} />)}
               </div>
             )}
             <div
-              class={`dropzone ${over ? 'over' : ''}`}
+              className={`dropzone ${over ? 'over' : ''}`}
               onClick={() => fileRef.current.click()}
               onDragOver={(e) => { e.preventDefault(); setOver(true); }}
               onDragLeave={() => setOver(false)}
@@ -334,53 +335,53 @@ export default function Compose({ params }) {
               onKeyDown={(e) => e.key === 'Enter' && fileRef.current.click()}
             >
               <Icon name="upload" size={22} />
-              <div style={{ fontWeight: 600, color: 'var(--text)', marginTop: 6 }}><span class="hide-sm">Drop videos or images, or click to upload</span><span class="show-sm">Tap to add a video or image</span></div>
-              <div class="tiny">MP4/MOV up to 4 GB · JPEG, PNG, WebP, HEIC</div>
-              <input ref={fileRef} type="file" multiple accept="video/mp4,video/quicktime,video/webm,image/jpeg,image/png,image/webp,image/heic" class="hidden" onChange={(e) => { addFiles([...e.currentTarget.files]); e.currentTarget.value = ''; }} />
+              <div style={{ fontWeight: 600, color: 'var(--text)', marginTop: 6 }}><span className="hide-sm">Drop videos or images, or click to upload</span><span className="show-sm">Tap to add a video or image</span></div>
+              <div className="tiny">MP4/MOV up to 4 GB · JPEG, PNG, WebP, HEIC</div>
+              <input ref={fileRef} type="file" multiple accept="video/mp4,video/quicktime,video/webm,image/jpeg,image/png,image/webp,image/heic" className="hidden" onChange={(e) => { addFiles([...e.currentTarget.files]); e.currentTarget.value = ''; }} />
             </div>
             {uploads.map((u) => (
-              <div key={u.key} class="row small" style={{ marginTop: 8 }}>
-                <Spinner /><span class="grow ellipsis">{u.name}</span>
-                <div class="progress" style={{ width: 120 }}><div style={{ width: `${Math.round(u.progress * 100)}%` }} /></div>
+              <div key={u.key} className="row small" style={{ marginTop: 8 }}>
+                <Spinner /><span className="grow ellipsis">{u.name}</span>
+                <div className="progress" style={{ width: 120 }}><div style={{ width: `${Math.round(u.progress * 100)}%` }} /></div>
               </div>
             ))}
-            <div class="row" style={{ marginTop: 10 }}>
-              <Icon name="link" size={16} class="faint" />
-              <input class="input" placeholder="or paste a file link" value={importUrl} onInput={(e) => setImportUrl(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && importLink()} />
-              <button class="btn" onClick={importLink} disabled={!importUrl}>Import</button>
+            <div className="row" style={{ marginTop: 10 }}>
+              <Icon name="link" size={16} className="faint" />
+              <TextField placeholder="or paste a file link" value={importUrl} onChange={(e) => setImportUrl(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && importLink()} />
+              <Btn onClick={importLink} disabled={!importUrl}>Import</Btn>
             </div>
             {library.length > 0 && (
               <>
-                <div class="label" style={{ margin: '14px 0 6px' }}>From your library</div>
-                <div class="media-strip">
+                <div className="label" style={{ margin: '14px 0 6px' }}>From your library</div>
+                <div className="media-strip">
                   {library.filter((m) => !media.some((x) => x.id === m.id)).slice(0, 24).map((m) => <MediaTile key={m.id} m={m} onClick={() => toggleMedia(m)} />)}
                 </div>
               </>
             )}
-          </section>
+          </Card>
 
           {/* 2. accounts */}
-          <section class="card pad">
-            <div class="step"><span class="n">2</span><h2>Where to post</h2><span class="grow" />{selected.length > 0 && <span class="small muted">{selected.length} selected</span>}</div>
-            <div class="acct-picker">
+          <Card pad>
+            <div className="step"><span className="n">2</span><h2>Where to post</h2><span className="grow" />{selected.length > 0 && <span className="small muted">{selected.length} selected</span>}</div>
+            <div className="acct-picker">
               {['instagram', 'youtube', 'tiktok'].map((pf) => {
                 const list = accounts.filter((a) => a.platform === pf);
                 if (!list.length) return null;
                 const allOn = list.filter((a) => a.status === 'active').every((a) => selected.includes(a.id));
                 return (
                   <div key={pf}>
-                    <div class="acct-group-title"><PfMark platform={pf} size={16} />{PF[pf].label}
-                      {list.length > 1 && <button class="btn ghost sm" style={{ marginLeft: 'auto', textTransform: 'none', letterSpacing: 0 }} onClick={() => setSelected((s) => (allOn ? s.filter((id) => !list.some((a) => a.id === id)) : [...new Set([...s, ...list.filter((a) => a.status === 'active').map((a) => a.id)])]))}>{allOn ? 'None' : 'All'}</button>}
+                    <div className="acct-group-title"><PfMark platform={pf} size={16} />{PF[pf].label}
+                      {list.length > 1 && <Btn kind="ghost" size="sm" style={{ marginLeft: 'auto', textTransform: 'none', letterSpacing: 0 }} onClick={() => setSelected((s) => (allOn ? s.filter((id) => !list.some((a) => a.id === id)) : [...new Set([...s, ...list.filter((a) => a.status === 'active').map((a) => a.id)])]))}>{allOn ? 'None' : 'All'}</Btn>}
                     </div>
-                    <div class="acct-opts">
+                    <div className="acct-opts">
                       {list.map((a) => {
                         const on = selected.includes(a.id);
                         const off = a.status !== 'active';
                         return (
-                          <button key={a.id} type="button" class={`acct-opt ${on ? 'on' : ''} ${off ? 'off' : ''}`} disabled={off} onClick={() => toggleAcct(a)} aria-pressed={on} title={off ? 'Needs reconnecting' : ''}>
+                          <button key={a.id} type="button" className={`acct-opt ${on ? 'on' : ''} ${off ? 'off' : ''}`} disabled={off} onClick={() => toggleAcct(a)} aria-pressed={on} title={off ? 'Needs reconnecting' : ''}>
                             <Avatar src={a.profile_picture_url} name={a.username} size={26} />
                             <span>@{a.username}</span>
-                            <span class="check">{on && <Icon name="check" size={12} stroke={3} />}</span>
+                            <span className="check">{on && <Icon name="check" size={12} stroke={3} />}</span>
                           </button>
                         );
                       })}
@@ -389,50 +390,50 @@ export default function Compose({ params }) {
                 );
               })}
             </div>
-          </section>
+          </Card>
 
           {/* 3. caption & platform settings */}
-          <section class="card pad">
-            <div class="step"><span class="n">3</span><h2>Caption & settings</h2><span class="grow" />
-              <button class="btn sm" onClick={() => setAi((s) => ({ ...s, open: !s.open }))}><Icon name="sparkle" size={15} /> Write with Claude</button>
+          <Card pad>
+            <div className="step"><span className="n">3</span><h2>Caption & settings</h2><span className="grow" />
+              <Btn size="sm" onClick={() => setAi((s) => ({ ...s, open: !s.open }))}><Icon name="sparkle" size={15} /> Write with Claude</Btn>
             </div>
             {ai.open && (
-              <div class="ai-box" style={{ marginBottom: 12 }}>
-                {!config.ai && <div class="notice info">Add <code>ANTHROPIC_API_KEY</code> in Vercel to turn this on — or connect Claude through MCP (Settings) and ask it there.</div>}
-                <textarea class="textarea" style={{ minHeight: 70 }} placeholder="What's this post about? Key facts, the hook, who it's for…" value={ai.brief} onInput={(e) => setAi({ ...ai, brief: e.currentTarget.value })} />
-                <div class="row">
-                  <input class="input" placeholder="Tone (optional): e.g. cinematic, dry humour" value={ai.tone} onInput={(e) => setAi({ ...ai, tone: e.currentTarget.value })} />
-                  <button class="btn primary" onClick={runAi} disabled={ai.busy || !config.ai}>{ai.busy ? <Spinner /> : <Icon name="sparkle" size={15} />} Write</button>
+              <div className="ai-box" style={{ marginBottom: 12 }}>
+                {!config.ai && <Notice tone="info">Add <code>ANTHROPIC_API_KEY</code> in Vercel to turn this on — or connect Claude through MCP (Settings) and ask it there.</Notice>}
+                <TextBox style={{ minHeight: 70 }} placeholder="What's this post about? Key facts, the hook, who it's for…" value={ai.brief} onChange={(e) => setAi({ ...ai, brief: e.currentTarget.value })} />
+                <div className="row">
+                  <TextField placeholder="Tone (optional): e.g. cinematic, dry humour" value={ai.tone} onChange={(e) => setAi({ ...ai, tone: e.currentTarget.value })} />
+                  <Btn kind="primary" onClick={runAi} disabled={ai.busy || !config.ai}>{ai.busy ? <Spinner /> : <Icon name="sparkle" size={15} />} Write</Btn>
                 </div>
-                <div class="tiny faint">Writes a version for each selected platform{media[0] ? ', looking at your first image/frame' : ''}. Claude only uses facts you give it.</div>
+                <div className="tiny faint">Writes a version for each selected platform{media[0] ? ', looking at your first image/frame' : ''}. Claude only uses facts you give it.</div>
               </div>
             )}
-            <div class="field">
-              <div class="row between">
-                <label for="cap">Caption{platforms.length > 1 ? ' (shared)' : ''}</label>
-                <span class="row" style={{ gap: 10 }}>
+            <div className="field">
+              <div className="row between">
+                <label htmlFor="cap">Caption{platforms.length > 1 ? ' (shared)' : ''}</label>
+                <span className="row" style={{ gap: 10 }}>
                   {platforms.map((pf) => {
                     const n = capFor(pf).length;
-                    return <span key={pf} class={`counter ${n > LIMITS[pf] ? 'over' : ''}`}>{PF[pf].short} {n}/{LIMITS[pf]}</span>;
+                    return <span key={pf} className={`counter ${n > LIMITS[pf] ? 'over' : ''}`}>{PF[pf].short} {n}/{LIMITS[pf]}</span>;
                   })}
                 </span>
               </div>
-              <textarea id="cap" class="textarea" placeholder="Write a caption… #hashtags @mentions" value={caption} onInput={(e) => setCaption(e.currentTarget.value)} />
+              <TextBox id="cap" placeholder="Write a caption… #hashtags @mentions" value={caption} onChange={(e) => setCaption(e.currentTarget.value)} />
             </div>
 
             {platforms.length > 0 && (
               <>
-                <div class="pf-tabs" role="tablist">
+                <div className="pf-tabs" role="tablist">
                   {platforms.map((pf) => (
-                    <button key={pf} class={tab === pf ? 'on' : ''} onClick={() => setTab(pf)} role="tab" aria-selected={tab === pf}>
+                    <button key={pf} className={tab === pf ? 'on' : ''} onClick={() => setTab(pf)} role="tab" aria-selected={tab === pf}>
                       <PfMark platform={pf} size={16} /> {PF[pf].label}
-                      {check?.targets?.some((t) => t.platform === pf && t.errors.length) && <span class="dot" style={{ color: 'var(--bad)' }} />}
+                      {check?.targets?.some((t) => t.platform === pf && t.errors.length) && <span className="dot" style={{ color: 'var(--bad)' }} />}
                     </button>
                   ))}
                 </div>
                 {tab && (
-                  <div class="col" style={{ gap: 14 }}>
-                    <div class="field">
+                  <div className="col" style={{ gap: 14 }}>
+                    <div className="field">
                       <label>Format</label>
                       <Seg value={pfKind(tab)} onChange={(v) => setKinds({ ...kinds, [tab]: v })} options={kindOptions(tab, media).map((k) => ({ value: k, label: KIND[k] }))} />
                     </div>
@@ -441,19 +442,19 @@ export default function Compose({ params }) {
                       onChange={(v) => setOverrides((o) => { const n = { ...o }; if (v) n[tab] = caption; else delete n[tab]; return n; })}
                       label={`Use a different caption on ${PF[tab].label}`}
                     />
-                    {overrides[tab] != null && <textarea class="textarea" value={overrides[tab]} onInput={(e) => setOverrides({ ...overrides, [tab]: e.currentTarget.value })} />}
+                    {overrides[tab] != null && <TextBox value={overrides[tab]} onChange={(e) => setOverrides({ ...overrides, [tab]: e.currentTarget.value })} />}
 
                     {chosen.filter((a) => a.platform === tab).length > 1 && (
-                      <div class="col" style={{ gap: 8 }}>
-                        <span class="label">Per account</span>
+                      <div className="col" style={{ gap: 8 }}>
+                        <span className="label">Per account</span>
                         {chosen.filter((a) => a.platform === tab).map((a) => {
                           const pa = perAcct[a.id] || {};
                           return (
-                            <div key={a.id} class="col" style={{ gap: 6 }}>
-                              <Toggle checked={pa.caption != null} onChange={(v) => setAcct(a.id, 'caption', v ? capFor(tab) : undefined)} label={<span class="row" style={{ gap: 6 }}><Avatar src={a.profile_picture_url} name={a.username} size={20} />Own caption for @{a.username}</span>} />
-                              {pa.caption != null && <textarea class="textarea" value={pa.caption} onInput={(e) => setAcct(a.id, 'caption', e.currentTarget.value)} />}
+                            <div key={a.id} className="col" style={{ gap: 6 }}>
+                              <Toggle checked={pa.caption != null} onChange={(v) => setAcct(a.id, 'caption', v ? capFor(tab) : undefined)} label={<span className="row" style={{ gap: 6 }}><Avatar src={a.profile_picture_url} name={a.username} size={20} />Own caption for @{a.username}</span>} />
+                              {pa.caption != null && <TextBox value={pa.caption} onChange={(e) => setAcct(a.id, 'caption', e.currentTarget.value)} />}
                               {tab === 'youtube' && pa.caption != null && (
-                                <input class="input" placeholder={`Title for @${a.username} (empty = shared title)`} value={pa.title || ''} onInput={(e) => setAcct(a.id, 'title', e.currentTarget.value || undefined)} />
+                                <TextField placeholder={`Title for @${a.username} (empty = shared title)`} value={pa.title || ''} onChange={(e) => setAcct(a.id, 'title', e.currentTarget.value || undefined)} />
                               )}
                             </div>
                           );
@@ -466,43 +467,43 @@ export default function Compose({ params }) {
                         {pfKind('instagram') === 'reel' && (
                           <>
                             <Toggle checked={opts.instagram.share_to_feed} onChange={(v) => setOpt('instagram', 'share_to_feed', v)} label="Also show in the main feed" />
-                            <div class="field">
+                            <div className="field">
                               <label>Trial reel</label>
                               <Seg value={opts.instagram.trial || ''} onChange={(v) => setOpt('instagram', 'trial', v)} options={[{ value: '', label: 'Off' }, { value: 'manual', label: 'Non-followers first' }, { value: 'auto', label: 'Auto-share if it does well' }]} />
-                              <span class="tiny faint">Trial reels are shown to non-followers first. "Auto-share" shares it with your followers if it performs well; otherwise share it yourself in the Instagram app.</span>
+                              <span className="tiny faint">Trial reels are shown to non-followers first. "Auto-share" shares it with your followers if it performs well; otherwise share it yourself in the Instagram app.</span>
                             </div>
                             {!covers.instagram && media[0]?.kind === 'video' && <FramePicker video={media[0]} value={opts.instagram.thumb_offset_ms} onChange={(v) => setOpt('instagram', 'thumb_offset_ms', v)} />}
                             <CoverPicker label="Reel cover image (9:16)" hint="Shown on your profile grid and Reels tab. 1080×1920 JPEG works best; Instagram crops the middle square for the feed." value={covers.instagram} onChange={(v) => setCovers((c) => ({ ...c, instagram: v }))} images={libImages} onUpload={(f) => uploadCover('instagram', f)} uploading={coverBusy === 'instagram'} />
-                            <div class="field"><label for="iga">Audio name (optional)</label><input id="iga" class="input" placeholder="e.g. The Crime Archives — original audio" value={opts.instagram.audio_name} onInput={(e) => setOpt('instagram', 'audio_name', e.currentTarget.value)} /><span class="tiny faint">Names your original audio. Can only be set once.</span></div>
+                            <div className="field"><label htmlFor="iga">Audio name (optional)</label><TextField id="iga" placeholder="e.g. The Crime Archives — original audio" value={opts.instagram.audio_name} onChange={(e) => setOpt('instagram', 'audio_name', e.currentTarget.value)} /><span className="tiny faint">Names your original audio. Can only be set once.</span></div>
                           </>
                         )}
                         {pfKind('instagram') !== 'story' && (
-                          <div class="grid2">
-                            <div class="field"><label for="igc">Collaborators (up to 3)</label><input id="igc" class="input" placeholder="@account1, @account2" value={opts.instagram.collaborators} onInput={(e) => setOpt('instagram', 'collaborators', e.currentTarget.value)} /><span class="tiny faint">They get an invite; once accepted the post shows on both profiles.</span></div>
-                            <div class="field"><label for="igt">Tag people</label><input id="igt" class="input" placeholder="@person1, @person2" value={opts.instagram.user_tags} onInput={(e) => setOpt('instagram', 'user_tags', e.currentTarget.value)} /></div>
+                          <div className="grid2">
+                            <div className="field"><label htmlFor="igc">Collaborators (up to 3)</label><TextField id="igc" placeholder="@account1, @account2" value={opts.instagram.collaborators} onChange={(e) => setOpt('instagram', 'collaborators', e.currentTarget.value)} /><span className="tiny faint">They get an invite; once accepted the post shows on both profiles.</span></div>
+                            <TextField id="igt" label="Tag people" placeholder="@person1, @person2" value={opts.instagram.user_tags} onChange={(e) => setOpt('instagram', 'user_tags', e.currentTarget.value)} />
                           </div>
                         )}
                         {pfKind('instagram') === 'story' && (
-                          <div class="field"><label for="igt">Mention people</label><input id="igt" class="input" placeholder="@person1, @person2" value={opts.instagram.user_tags} onInput={(e) => setOpt('instagram', 'user_tags', e.currentTarget.value)} /><span class="tiny faint">Stickers (links, polls, location) can't be added through Instagram's API.</span></div>
+                          <div className="field"><label htmlFor="igt">Mention people</label><TextField id="igt" placeholder="@person1, @person2" value={opts.instagram.user_tags} onChange={(e) => setOpt('instagram', 'user_tags', e.currentTarget.value)} /><span className="tiny faint">Stickers (links, polls, location) can't be added through Instagram's API.</span></div>
                         )}
                         {['image', 'carousel'].includes(pfKind('instagram')) && (
                           pfKind('instagram') === 'carousel' ? (
-                            <div class="field">
+                            <div className="field">
                               <label>Alt text (for screen readers)</label>
                               {media.filter((m) => m.kind === 'image').map((m) => (
-                                <div key={m.id} class="row" style={{ gap: 8 }}>
+                                <div key={m.id} className="row" style={{ gap: 8 }}>
                                   {m.poster_url && <img src={m.poster_url} alt="" style={{ width: 34, height: 34, objectFit: 'cover', borderRadius: 6, flex: 'none' }} />}
-                                  <input class="input" placeholder={`Describe ${m.filename || 'this image'}`} value={opts.instagram.alt_texts?.[m.id] || ''} onInput={(e) => setOpt('instagram', 'alt_texts', { ...(opts.instagram.alt_texts || {}), [m.id]: e.currentTarget.value })} />
+                                  <TextField placeholder={`Describe ${m.filename || 'this image'}`} value={opts.instagram.alt_texts?.[m.id] || ''} onChange={(e) => setOpt('instagram', 'alt_texts', { ...(opts.instagram.alt_texts || {}), [m.id]: e.currentTarget.value })} />
                                 </div>
                               ))}
                             </div>
                           ) : (
-                            <div class="field"><label for="igalt">Alt text (for screen readers)</label><input id="igalt" class="input" placeholder="Describe the image" value={opts.instagram.alt_text} onInput={(e) => setOpt('instagram', 'alt_text', e.currentTarget.value)} /></div>
+                            <TextField id="igalt" label="Alt text (for screen readers)" placeholder="Describe the image" value={opts.instagram.alt_text} onChange={(e) => setOpt('instagram', 'alt_text', e.currentTarget.value)} />
                           )
                         )}
                         {pfKind('instagram') !== 'story' && (
                           <>
-                            <div class="field"><label for="igfc">First comment (optional)</label><textarea id="igfc" class="textarea" style={{ minHeight: 60 }} placeholder="Posted as a comment right after publishing — e.g. extra hashtags or a link to the full story" value={opts.instagram.first_comment} onInput={(e) => setOpt('instagram', 'first_comment', e.currentTarget.value)} /></div>
+                            <TextBox id="igfc" label="First comment (optional)" style={{ minHeight: 60 }} placeholder="Posted as a comment right after publishing — e.g. extra hashtags or a link to the full story" value={opts.instagram.first_comment} onChange={(e) => setOpt('instagram', 'first_comment', e.currentTarget.value)} />
                             <Toggle checked={opts.instagram.ai_generated} onChange={(v) => setOpt('instagram', 'ai_generated', v)} label="Label as made with AI" hint="Adds Instagram's AI info label" />
                           </>
                         )}
@@ -511,23 +512,20 @@ export default function Compose({ params }) {
 
                     {tab === 'youtube' && (
                       <>
-                        {allImages && <div class="notice warn"><Icon name="alert" size={16} /><span>YouTube only accepts videos. Untick the YouTube channel for photo posts, or add a video.</span></div>}
-                        <div class="field">
-                          <div class="row between"><label for="ytt">Title</label><span class={`counter ${ytTitle.length > 100 ? 'over' : ''}`}>{ytTitle.length}/100</span></div>
-                          <input id="ytt" class="input" placeholder={(caption.split('\n')[0] || 'Video title').slice(0, 100)} value={ytTitle} onInput={(e) => setYtTitle(e.currentTarget.value)} />
-                          <span class="tiny faint">Leave empty to use the caption's first line. The caption becomes the description{pfKind('youtube') === 'short' ? ' (#Shorts is added for you)' : ''}.</span>
+                        {allImages && <Notice tone="warn"><Icon name="alert" size={16} /><span>YouTube only accepts videos. Untick the YouTube channel for photo posts, or add a video.</span></Notice>}
+                        <div className="field">
+                          <div className="row between"><label htmlFor="ytt">Title</label><span className={`counter ${ytTitle.length > 100 ? 'over' : ''}`}>{ytTitle.length}/100</span></div>
+                          <TextField id="ytt" placeholder={(caption.split('\n')[0] || 'Video title').slice(0, 100)} value={ytTitle} onChange={(e) => setYtTitle(e.currentTarget.value)} />
+                          <span className="tiny faint">Leave empty to use the caption's first line. The caption becomes the description{pfKind('youtube') === 'short' ? ' (#Shorts is added for you)' : ''}.</span>
                         </div>
-                        <div class="grid2">
-                          <div class="field"><label>Visibility</label><Seg value={opts.youtube.privacy} onChange={(v) => setOpt('youtube', 'privacy', v)} options={[{ value: 'public', label: 'Public' }, { value: 'unlisted', label: 'Unlisted' }, { value: 'private', label: 'Private' }]} /></div>
-                          <div class="field"><label>Made for kids?</label><Seg value={opts.youtube.made_for_kids ? 'y' : 'n'} onChange={(v) => setOpt('youtube', 'made_for_kids', v === 'y')} options={[{ value: 'n', label: 'No' }, { value: 'y', label: 'Yes' }]} /></div>
+                        <div className="grid2">
+                          <div className="field"><label>Visibility</label><Seg value={opts.youtube.privacy} onChange={(v) => setOpt('youtube', 'privacy', v)} options={[{ value: 'public', label: 'Public' }, { value: 'unlisted', label: 'Unlisted' }, { value: 'private', label: 'Private' }]} /></div>
+                          <div className="field"><label>Made for kids?</label><Seg value={opts.youtube.made_for_kids ? 'y' : 'n'} onChange={(v) => setOpt('youtube', 'made_for_kids', v === 'y')} options={[{ value: 'n', label: 'No' }, { value: 'y', label: 'Yes' }]} /></div>
                         </div>
-                        <div class="field">
-                          <label for="ytg">Tags</label>
-                          <input id="ytg" class="input" placeholder="comma, separated, tags" value={(opts.youtube.tags || []).join(', ')} onInput={(e) => setOpt('youtube', 'tags', e.currentTarget.value.split(',').map((s) => s.trim()).filter(Boolean))} />
-                        </div>
-                        <div class="field">
-                          <label for="ytc">Category</label>
-                          <select id="ytc" class="select" value={opts.youtube.category_id} onChange={(e) => setOpt('youtube', 'category_id', e.currentTarget.value)}>
+                        <TextField id="ytg" label="Tags" placeholder="comma, separated, tags" value={(opts.youtube.tags || []).join(', ')} onChange={(e) => setOpt('youtube', 'tags', e.currentTarget.value.split(',').map((s) => s.trim()).filter(Boolean))} />
+                        <div className="field">
+                          <label htmlFor="ytc">Category</label>
+                          <select id="ytc" className="select" value={opts.youtube.category_id} onChange={(e) => setOpt('youtube', 'category_id', e.currentTarget.value)}>
                             {Object.entries(YT_CATEGORIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                           </select>
                         </div>
@@ -535,49 +533,49 @@ export default function Compose({ params }) {
                         {chosen.filter((a) => a.platform === 'youtube').map((a) => {
                           const pl = playlists[a.id];
                           return (
-                            <div key={a.id} class="field">
+                            <div key={a.id} className="field">
                               <label>Playlist · @{a.username}</label>
-                              {pl?.error ? <span class="tiny" style={{ color: 'var(--bad)' }}>{pl.error}</span> : (
-                                <select class="select" value={perAcct[a.id]?.playlist_id || ''} onChange={(e) => setAcct(a.id, 'playlist_id', e.currentTarget.value || undefined)} disabled={!pl}>
+                              {pl?.error ? <span className="tiny" style={{ color: 'var(--bad)' }}>{pl.error}</span> : (
+                                <select className="select" value={perAcct[a.id]?.playlist_id || ''} onChange={(e) => setAcct(a.id, 'playlist_id', e.currentTarget.value || undefined)} disabled={!pl}>
                                   <option value="">{pl ? 'No playlist' : 'Loading…'}</option>
                                   {(pl?.playlists || []).map((x) => <option key={x.id} value={x.id}>{x.title}{x.privacy !== 'public' ? ` (${x.privacy})` : ''}</option>)}
                                 </select>
                               )}
-                              {pl && !pl.error && !pl.can_manage && <span class="tiny faint">To add to playlists and post the first comment, reconnect this channel once (Accounts → Reconnect).</span>}
+                              {pl && !pl.error && !pl.can_manage && <span className="tiny faint">To add to playlists and post the first comment, reconnect this channel once (Accounts → Reconnect).</span>}
                             </div>
                           );
                         })}
-                        <div class="field"><label for="ytfc">First comment (optional)</label><textarea id="ytfc" class="textarea" style={{ minHeight: 60 }} placeholder="Posted under the video right after upload" value={opts.youtube.first_comment} onInput={(e) => setOpt('youtube', 'first_comment', e.currentTarget.value)} /></div>
+                        <TextBox id="ytfc" label="First comment (optional)" style={{ minHeight: 60 }} placeholder="Posted under the video right after upload" value={opts.youtube.first_comment} onChange={(e) => setOpt('youtube', 'first_comment', e.currentTarget.value)} />
                         <Toggle checked={opts.youtube.notify_subscribers} onChange={(v) => setOpt('youtube', 'notify_subscribers', v)} label="Notify subscribers" />
                         <Toggle checked={opts.youtube.synthetic} onChange={(v) => setOpt('youtube', 'synthetic', v)} label="Altered or synthetic content" hint="YouTube's AI disclosure label" />
                         <Toggle checked={opts.youtube.link_previous} onChange={(v) => setOpt('youtube', 'link_previous', v)} label="Link the previous video" hint="Adds the channel's last video to the description and first comment" />
-                        {!config.audited.youtube && opts.youtube.privacy !== 'private' && <div class="notice warn"><Icon name="alert" size={16} /><span>Until Google approves your project's YouTube audit, YouTube makes API uploads <b>private</b>. Switch it to public in YouTube Studio, or apply for the audit (SETUP.md).</span></div>}
+                        {!config.audited.youtube && opts.youtube.privacy !== 'private' && <Notice tone="warn"><Icon name="alert" size={16} /><span>Until Google approves your project's YouTube audit, YouTube makes API uploads <b>private</b>. Switch it to public in YouTube Studio, or apply for the audit (SETUP.md).</span></Notice>}
                       </>
                     )}
 
                     {tab === 'tiktok' && (
                       <>
-                        <div class="field">
+                        <div className="field">
                           <label>How to post</label>
                           <Seg value={opts.tiktok.mode} onChange={(v) => setOpt('tiktok', 'mode', v)} options={[{ value: 'direct', label: 'Post directly' }, { value: 'inbox', label: 'Send to TikTok inbox' }]} />
-                          <span class="tiny faint">{opts.tiktok.mode === 'inbox' ? 'The video lands in your TikTok inbox as a draft. Open TikTok, add sounds/caption, tap Post. Works publicly before the app audit.' : 'Publishes straight to the profile.'}</span>
+                          <span className="tiny faint">{opts.tiktok.mode === 'inbox' ? 'The video lands in your TikTok inbox as a draft. Open TikTok, add sounds/caption, tap Post. Works publicly before the app audit.' : 'Publishes straight to the profile.'}</span>
                         </div>
                         {opts.tiktok.mode === 'direct' && (
                           <>
                             {chosen.filter((a) => a.platform === 'tiktok').map((a) => (
-                              <div key={a.id} class="row small"><Avatar src={a.profile_picture_url} name={a.username} size={22} platform="tiktok" /><span>Posting as <b>@{creator[a.id]?.creator_username || a.username}</b></span>
-                                {creator[a.id]?.error && <span class="pill bad">{creator[a.id].error}</span>}
-                                {creator[a.id]?.max_video_post_duration_sec && <span class="faint">· up to {fmtDur(creator[a.id].max_video_post_duration_sec)}</span>}
+                              <div key={a.id} className="row small"><Avatar src={a.profile_picture_url} name={a.username} size={22} platform="tiktok" /><span>Posting as <b>@{creator[a.id]?.creator_username || a.username}</b></span>
+                                {creator[a.id]?.error && <Pill tone="bad">{creator[a.id].error}</Pill>}
+                                {creator[a.id]?.max_video_post_duration_sec && <span className="faint">· up to {fmtDur(creator[a.id].max_video_post_duration_sec)}</span>}
                               </div>
                             ))}
-                            <div class="field">
-                              <label for="ttp">Who can watch this video</label>
-                              <select id="ttp" class="select" value={opts.tiktok.privacy_level} onChange={(e) => setOpt('tiktok', 'privacy_level', e.currentTarget.value)}>
+                            <div className="field">
+                              <label htmlFor="ttp">Who can watch this video</label>
+                              <select id="ttp" className="select" value={opts.tiktok.privacy_level} onChange={(e) => setOpt('tiktok', 'privacy_level', e.currentTarget.value)}>
                                 <option value="" disabled>Choose…</option>
                                 {ttOptions.map((k) => <option key={k} value={k}>{TT_PRIVACY[k]}</option>)}
                               </select>
                             </div>
-                            <div class="grid2">
+                            <div className="grid2">
                               <Toggle checked={!opts.tiktok.disable_comment} onChange={(v) => setOpt('tiktok', 'disable_comment', !v)} label="Allow comments" />
                               <Toggle checked={!opts.tiktok.disable_duet} onChange={(v) => setOpt('tiktok', 'disable_duet', !v)} label="Allow Duet" />
                               <Toggle checked={!opts.tiktok.disable_stitch} onChange={(v) => setOpt('tiktok', 'disable_stitch', !v)} label="Allow Stitch" />
@@ -585,13 +583,13 @@ export default function Compose({ params }) {
                             </div>
                             <Toggle checked={opts.tiktok.brand_organic || opts.tiktok.brand_content} onChange={(v) => setOpts((o) => ({ ...o, tiktok: { ...o.tiktok, brand_organic: v, brand_content: false } }))} label="Disclose commercial content" hint="Promoting yourself, a brand or a product" />
                             {(opts.tiktok.brand_organic || opts.tiktok.brand_content) && (
-                              <div class="col" style={{ paddingLeft: 44 }}>
+                              <div className="col" style={{ paddingLeft: 44 }}>
                                 <Toggle checked={opts.tiktok.brand_organic} onChange={(v) => setOpt('tiktok', 'brand_organic', v)} label="Your brand" hint='Labelled "Promotional content"' />
                                 <Toggle checked={opts.tiktok.brand_content} onChange={(v) => setOpt('tiktok', 'brand_content', v)} label="Branded content (paid partnership)" hint='Labelled "Paid partnership"' />
                               </div>
                             )}
-                            <p class="tiny faint" style={{ margin: 0 }}>By posting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noreferrer">Music Usage Confirmation</a>{opts.tiktok.brand_content ? <> and <a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noreferrer">Branded Content Policy</a></> : null}.</p>
-                            {!config.audited.tiktok && opts.tiktok.privacy_level && opts.tiktok.privacy_level !== 'SELF_ONLY' && <div class="notice warn"><Icon name="alert" size={16} /><span>Until TikTok audits your app, direct posts are visible only to you. Use <b>Send to TikTok inbox</b> to post publicly today.</span></div>}
+                            <p className="tiny faint" style={{ margin: 0 }}>By posting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noreferrer">Music Usage Confirmation</a>{opts.tiktok.brand_content ? <> and <a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noreferrer">Branded Content Policy</a></> : null}.</p>
+                            {!config.audited.tiktok && opts.tiktok.privacy_level && opts.tiktok.privacy_level !== 'SELF_ONLY' && <Notice tone="warn"><Icon name="alert" size={16} /><span>Until TikTok audits your app, direct posts are visible only to you. Use <b>Send to TikTok inbox</b> to post publicly today.</span></Notice>}
                           </>
                         )}
                       </>
@@ -600,47 +598,47 @@ export default function Compose({ params }) {
                 )}
               </>
             )}
-          </section>
+          </Card>
         </div>
 
         {/* right column */}
-        <div class="sticky-col">
-          <section class="card pad">
-            <div class="step"><span class="n">4</span><h2>When</h2></div>
-            <div class="when-box">
+        <div className="sticky-col">
+          <Card pad>
+            <div className="step"><span className="n">4</span><h2>When</h2></div>
+            <div className="when-box">
               <Seg value={when} onChange={setWhen} options={[{ value: 'now', label: 'Now' }, { value: 'slot', label: 'Next slot' }, { value: 'schedule', label: 'Pick time' }, { value: 'draft', label: 'Draft' }]} />
-              {when === 'slot' && <span class="tiny faint">Each account's next free posting slot (set under Accounts → brand kit & slots).</span>}
+              {when === 'slot' && <span className="tiny faint">Each account's next free posting slot (set under Accounts → brand kit & slots).</span>}
               {when === 'schedule' && (
                 <>
-                  <input type="datetime-local" class="input" value={at} min={wallTime(new Date())} onInput={(e) => setAt(e.currentTarget.value)} />
-                  <div class="row wrap">
+                  <input type="datetime-local" className="input" value={at} min={wallTime(new Date())} onChange={(e) => setAt(e.currentTarget.value)} />
+                  <div className="row wrap">
                     {[['Tonight 7pm', `${todayKey()}T19:00`], ['Tomorrow 9am', `${addDays(todayKey(), 1)}T09:00`], ['Tomorrow 6pm', `${addDays(todayKey(), 1)}T18:00`]].filter(([, v]) => v > wallTime(new Date())).map(([l, v]) => (
-                      <button key={l} class="btn sm" onClick={() => setAt(v)}>{l}</button>
+                      <Btn key={l} size="sm" onClick={() => setAt(v)}>{l}</Btn>
                     ))}
                   </div>
-                  <span class="tiny faint">{fmtDateTime(`${at}:00${tzOffsetGuess()}`)} · {getTz()}</span>
+                  <span className="tiny faint">{fmtDateTime(`${at}:00${tzOffsetGuess()}`)} · {getTz()}</span>
                 </>
               )}
             </div>
-          </section>
+          </Card>
 
-          <section class="card pad">
-            <div class="row between" style={{ marginBottom: 10 }}><h2 style={{ margin: 0 }}>Checks</h2>{checking && <Spinner />}</div>
-            {!media.length ? <p class="small muted" style={{ margin: 0 }}>Add media to check it against each platform's rules.</p>
-              : !targets.length ? <p class="small muted" style={{ margin: 0 }}>Choose where to post.</p>
-              : check?.error ? <div class="notice bad">{check.error}</div>
+          <Card pad>
+            <div className="row between" style={{ marginBottom: 10 }}><h2 style={{ margin: 0 }}>Checks</h2>{checking && <Spinner />}</div>
+            {!media.length ? <p className="small muted" style={{ margin: 0 }}>Add media to check it against each platform's rules.</p>
+              : !targets.length ? <p className="small muted" style={{ margin: 0 }}>Choose where to post.</p>
+              : check?.error ? <Notice tone="bad">{check.error}</Notice>
               : check ? (
-                <div class="check-list">
+                <div className="check-list">
                   {check.targets.map((t) => (
-                    <div class="check-item" key={t.account_id}>
+                    <div className="check-item" key={t.account_id}>
                       <Avatar src={accounts.find((a) => a.id === t.account_id)?.profile_picture_url} name={t.account} platform={t.platform} size={28} />
-                      <div class="grow">
-                        <div class="row between"><b class="small">{t.account}</b><span class="pill">{KIND[t.kind]}</span></div>
-                        {!t.errors.length && !t.warnings.length && <div class="small" style={{ color: 'var(--good)' }}>Ready</div>}
+                      <div className="grow">
+                        <div className="row between"><b className="small">{t.account}</b><Pill>{KIND[t.kind]}</Pill></div>
+                        {!t.errors.length && !t.warnings.length && <div className="small" style={{ color: 'var(--good)' }}>Ready</div>}
                         {(t.errors.length > 0 || t.warnings.length > 0) && (
                           <ul>
-                            {t.errors.map((e) => <li key={e} class="e">{e}</li>)}
-                            {t.warnings.map((w) => <li key={w} class="w">{w}</li>)}
+                            {t.errors.map((e) => <li key={e} className="e">{e}</li>)}
+                            {t.warnings.map((w) => <li key={w} className="w">{w}</li>)}
                           </ul>
                         )}
                       </div>
@@ -648,26 +646,26 @@ export default function Compose({ params }) {
                   ))}
                 </div>
               ) : null}
-            <button class="btn primary block post-cta" style={{ marginTop: 14, height: 46 }} disabled={!canSubmit} onClick={submit}>
+            <Btn kind="primary" block className="post-cta" style={{ marginTop: 14, height: 46 }} disabled={!canSubmit} onClick={submit}>
               {busy ? <Spinner /> : <Icon name={when === 'now' ? 'send' : when === 'draft' ? 'layers' : 'clock'} size={16} />}
               {when === 'now' ? `Post now${targets.length > 1 ? ` to ${targets.length} accounts` : ''}` : when === 'draft' ? `Save ${targets.length > 1 ? `${targets.length} drafts` : 'draft'}` : `Schedule${targets.length > 1 ? ` ${targets.length} posts` : ''}`}
-            </button>
-            {errorCount > 0 && <p class="tiny" style={{ color: 'var(--bad)', margin: '8px 0 0', textAlign: 'center' }}>Fix {errorCount} problem{errorCount > 1 ? 's' : ''} above first.</p>}
-            {ttDirect && !opts.tiktok.privacy_level && <p class="tiny" style={{ color: 'var(--warn)', margin: '8px 0 0', textAlign: 'center' }}>Choose who can watch the TikTok.</p>}
-          </section>
+            </Btn>
+            {errorCount > 0 && <p className="tiny" style={{ color: 'var(--bad)', margin: '8px 0 0', textAlign: 'center' }}>Fix {errorCount} problem{errorCount > 1 ? 's' : ''} above first.</p>}
+            {ttDirect && !opts.tiktok.privacy_level && <p className="tiny" style={{ color: 'var(--warn)', margin: '8px 0 0', textAlign: 'center' }}>Choose who can watch the TikTok.</p>}
+          </Card>
 
           {media[0] && tab && (
-            <section class="card pad">
+            <Card pad>
               <h2>Preview · {PF[tab].label}</h2>
-              <div class="preview-phone" style={{ aspectRatio: media[0].width && media[0].height && pfKind(tab) !== 'reel' && pfKind(tab) !== 'short' && tab !== 'tiktok' ? `${media[0].width} / ${media[0].height}` : '9 / 16' }}>
+              <div className="preview-phone" style={{ aspectRatio: media[0].width && media[0].height && pfKind(tab) !== 'reel' && pfKind(tab) !== 'short' && tab !== 'tiktok' ? `${media[0].width} / ${media[0].height}` : '9 / 16' }}>
                 {media[0].poster_url && <img src={media[0].poster_url} alt="" />}
-                <div class="cap">
-                  {tab === 'youtube' && <div class="ttl">{ytTitle || caption.split('\n')[0]}</div>}
+                <div className="cap">
+                  {tab === 'youtube' && <div className="ttl">{ytTitle || caption.split('\n')[0]}</div>}
                   {(capFor(tab) || '').slice(0, 220)}{capFor(tab).length > 220 ? '…' : ''}
                 </div>
               </div>
-              <p class="tiny faint" style={{ marginBottom: 0 }}>{media.length > 1 ? `${media.length} items` : media[0].kind === 'video' ? `${fmtDur(media[0].duration_s)} · ${fmtBytes(media[0].size_bytes)}` : `${media[0].width}×${media[0].height}`}</p>
-            </section>
+              <p className="tiny faint" style={{ marginBottom: 0 }}>{media.length > 1 ? `${media.length} items` : media[0].kind === 'video' ? `${fmtDur(media[0].duration_s)} · ${fmtBytes(media[0].size_bytes)}` : `${media[0].width}×${media[0].height}`}</p>
+            </Card>
           )}
         </div>
       </div>

@@ -1,5 +1,4 @@
 // Thin client for /api plus helpers for uploads, time zones and formatting.
-import { upload as blobUpload } from '@vercel/blob/client';
 
 export class ApiError extends Error {
   constructor(message, status, data) {
@@ -112,6 +111,7 @@ async function localUpload(name, file, onProgress) {
 
 export async function putToStorage(name, file, mode, onProgress) {
   if (mode === 'blob') {
+    const { upload: blobUpload } = await import('@vercel/blob/client'); // big, and only used when files live in Vercel Blob
     const r = await blobUpload(`media/${name}`, file, {
       access: 'public',
       handleUploadUrl: '/api/media/upload',

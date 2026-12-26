@@ -3,8 +3,8 @@
   "short_name": "Postroom",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#111110",
-  "theme_color": "#121211",
+  "background_color": "#1b1b1b",
+  "theme_color": "#1b1b1b",
   "icons": [
     {
       "src": "/icon-192.png",

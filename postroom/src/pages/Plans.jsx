@@ -1,6 +1,6 @@
-import { useState } from 'preact/hooks';
+import { useState } from 'react';
 import { api, relTime } from '../api.js';
-import { useApp, useAsync, Empty, Spinner, Icon } from '../ui.jsx';
+import { useApp, useAsync, Empty, Spinner, Icon, Btn, Card } from '../ui.jsx';
 import { PostRow } from './Queue.jsx';
 
 export default function Plans() {
@@ -22,30 +22,30 @@ export default function Plans() {
   };
   return (
     <>
-      <div class="page-head">
+      <div className="page-head">
         <h1>Approvals</h1>
-        <span class="sub">Posts Claude proposed. Nothing goes out until you approve.</span>
+        <span className="sub">Posts Claude proposed. Nothing goes out until you approve.</span>
       </div>
       {loading ? <Spinner /> : !data?.length ? (
-        <div class="card">
-          <Empty icon="sparkle" title="Nothing waiting for approval" action={config.mcp_url ? <button class="btn" onClick={() => go('settings')}>How to connect Claude</button> : null}>
+        <Card>
+          <Empty icon="sparkle" title="Nothing waiting for approval" action={config.mcp_url ? <Btn onClick={() => go('settings')}>How to connect Claude</Btn> : null}>
             Connect Claude to Postroom (Settings → Claude) and ask it to plan your week, e.g. "Plan 5 reels for next week from my library and cross-post them to TikTok and YouTube Shorts."
           </Empty>
-        </div>
+        </Card>
       ) : (
-        <div class="col" style={{ gap: 16 }}>
+        <div className="col" style={{ gap: 16 }}>
           {data.map((b) => (
-            <section class="card" key={b.id}>
-              <div class="row wrap" style={{ padding: '14px 16px', borderBottom: '1px solid var(--line)' }}>
-                <div class="grow">
-                  <div class="row"><Icon name="sparkle" size={16} /><b>{b.title}</b><span class="tiny faint">{b.posts.length} posts · {relTime(b.created_at)} by {b.created_by}</span></div>
-                  {b.note && <div class="small muted" style={{ marginTop: 4 }}>{b.note}</div>}
+            <Card key={b.id}>
+              <div className="row wrap plan-head">
+                <div className="grow">
+                  <div className="row wrap" style={{ gap: '0 8px' }}><Icon name="sparkle" size={16} /><b>{b.title}</b><span className="tiny faint">{b.posts.length} posts · {relTime(b.created_at)} by {b.created_by}</span></div>
+                  {b.note && <div className="small muted" style={{ marginTop: 4 }}>{b.note}</div>}
                 </div>
-                <button class="btn" disabled={busy === b.id} onClick={() => act(b.id, 'discard')}>Discard</button>
-                <button class="btn primary" disabled={busy === b.id} onClick={() => act(b.id, 'approve')}>{busy === b.id ? <Spinner /> : <Icon name="check" size={16} />} Approve & schedule</button>
+                <Btn disabled={busy === b.id} onClick={() => act(b.id, 'discard')}>Discard</Btn>
+                <Btn kind="primary" disabled={busy === b.id} onClick={() => act(b.id, 'approve')}>{busy === b.id ? <Spinner /> : <Icon name="check" size={16} />} Approve & schedule</Btn>
               </div>
-              <div class="list">{b.posts.map((p) => <PostRow key={p.id} p={p} onOpen={openPost} />)}</div>
-            </section>
+              <div className="list">{b.posts.map((p) => <PostRow key={p.id} p={p} onOpen={openPost} />)}</div>
+            </Card>
           ))}
         </div>
       )}

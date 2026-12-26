@@ -19,7 +19,11 @@
     "sharp": "^0.34.0"
   },
   "devDependencies": {
+    "@astryxdesign/core": "0.7.36",
+    "@astryxdesign/theme-neutral": "0.7.36",
+    "@stylexjs/stylex": "0.19.2",
     "esbuild": "^0.25.0",
-    "preact": "^10.26.0"
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

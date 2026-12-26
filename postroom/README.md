@@ -45,7 +45,7 @@ api/router.js            all /api routes (one Vercel function)
 api/_lib/platforms/      instagram.js · youtube.js · tiktok.js (OAuth, validation, publish steps, metrics)
 api/_lib/                core, accounts, media, posts, publisher, analytics, research, mcp, ai
 db/                      SQL migrations (run in order)
-src/                     Preact UI → built to public/app.js by build.mjs
+src/                     React + Astryx design system (astryx.atmeta.com) UI → built to public/app.js by build.mjs
 extensions/ig-research/  the Mac research toolkit + push-to-postroom.js
 scripts/                 dev server, migrations, demo seed
 test/                    unit + end-to-end tests (fake platform APIs, real Postgres)

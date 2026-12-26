@@ -363,10 +363,13 @@ export function cleanReply(text) {
 
 /** A mixed set of lengths for a batch: shuffled, so no two neighbours are guaranteed to match and every batch has a mix. */
 export function lengthMix(n, rnd = Math.random) {
-  const deck = [];
-  while (deck.length < n) deck.push('tiny', 'tiny', 'short', 'short', 'short', 'longer');
-  for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
-  return deck.slice(0, n);
+  const out = [];
+  while (out.length < n) { // six at a time, each six with all three lengths
+    const deck = ['tiny', 'tiny', 'short', 'short', 'short', 'longer'];
+    for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
+    out.push(...deck);
+  }
+  return out.slice(0, n);
 }
 
 /** Replies already written on these posts (sent or waiting), so new ones don't repeat their openings or wording. */

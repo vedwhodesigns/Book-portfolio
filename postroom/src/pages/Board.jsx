@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { useApp, Icon, Spinner, Modal, PfMark } from '../ui.jsx';
+import { useApp, Icon, Spinner, PfMark, Btn, TextField } from '../ui.jsx';
+import { Modal } from '../overlays.jsx';
 import { RefsTab, uploadRefs } from './Planner.jsx';
 
 const NOTE_COLORS = ['#fff3b0', '#ffd6e0', '#d6f5e3', '#d9e8ff', '#ece0ff', '#f1f0ec'];
@@ -43,38 +44,38 @@ function Item({ it, onMove, onResize, onFront, onDelete, onEdit, zoom }) {
   const c = it.content || {};
   let body;
   if (it.kind === 'note') {
-    body = <textarea class="b-note" style={{ background: c.color || NOTE_COLORS[0] }} defaultValue={c.text || ''} placeholder="Note…" onBlur={(e) => e.currentTarget.value !== (c.text || '') && onEdit(it, { text: e.currentTarget.value })} />;
+    body = <textarea className="b-note" style={{ background: c.color || NOTE_COLORS[0] }} defaultValue={c.text || ''} placeholder="Note…" onBlur={(e) => e.currentTarget.value !== (c.text || '') && onEdit(it, { text: e.currentTarget.value })} />;
   } else if (it.kind === 'color' || r?.kind === 'color') {
     const col = c.color || r?.color;
-    body = <div class="b-color" style={{ background: col }}><span>{col}</span></div>;
+    body = <div className="b-color" style={{ background: col }}><span>{col}</span></div>;
   } else {
     const img = r?.thumb_url || c.thumb_url || (it.kind === 'image' ? c.url : null);
     const title = r?.title || c.title;
     const href = r?.url || c.url;
     body = (
-      <div class="b-ref">
-        {img ? <img src={img} alt="" draggable={false} /> : <div class="b-txt">{r?.note || title || href}</div>}
+      <div className="b-ref">
+        {img ? <img src={img} alt="" draggable={false} /> : <div className="b-txt">{r?.note || title || href}</div>}
         {(title || r?.platform) && it.kind !== 'image' && (
-          <div class="b-cap">
+          <div className="b-cap">
             {r?.platform && !['web', 'upload'].includes(r.platform) && <PfMark platform={r.platform} size={14} />}
-            <span class="ellipsis">{title || href}</span>
-            {href && r?.kind === 'link' && <a class="no-drag" href={href} target="_blank" rel="noreferrer" aria-label="Open link"><Icon name="external" size={12} /></a>}
+            <span className="ellipsis">{title || href}</span>
+            {href && r?.kind === 'link' && <a className="no-drag" href={href} target="_blank" rel="noreferrer" aria-label="Open link"><Icon name="external" size={12} /></a>}
           </div>
         )}
-        {r?.tags?.length > 0 && <div class="b-tags">{r.tags.slice(0, 3).map((t) => <span key={t}>{t}</span>)}</div>}
+        {r?.tags?.length > 0 && <div className="b-tags">{r.tags.slice(0, 3).map((t) => <span key={t}>{t}</span>)}</div>}
       </div>
     );
   }
   return (
-    <div class="b-item" style={{ left: it.x, top: it.y, width: it.w, height: it.h, zIndex: it.z }} onPointerDown={(e) => down(e, 'move')}>
+    <div className="b-item" style={{ left: it.x, top: it.y, width: it.w, height: it.h, zIndex: it.z }} onPointerDown={(e) => down(e, 'move')}>
       {body}
-      <button class="b-del no-drag" aria-label="Remove from board" onPointerDown={(e) => e.stopPropagation()} onClick={() => onDelete(it)}><Icon name="x" size={12} /></button>
+      <button className="b-del no-drag" aria-label="Remove from board" onPointerDown={(e) => e.stopPropagation()} onClick={() => onDelete(it)}><Icon name="x" size={12} /></button>
       {it.kind === 'note' && (
-        <div class="b-swatches no-drag" onPointerDown={(e) => e.stopPropagation()}>
-          {NOTE_COLORS.map((col) => <button key={col} class="no-drag" style={{ background: col }} aria-label="Note colour" onClick={() => onEdit(it, { color: col })} />)}
+        <div className="b-swatches no-drag" onPointerDown={(e) => e.stopPropagation()}>
+          {NOTE_COLORS.map((col) => <button key={col} className="no-drag" style={{ background: col }} aria-label="Note colour" onClick={() => onEdit(it, { color: col })} />)}
         </div>
       )}
-      <span class="b-resize" onPointerDown={(e) => down(e, 'resize')} />
+      <span className="b-resize" onPointerDown={(e) => down(e, 'resize')} />
     </div>
   );
 }
@@ -179,7 +180,7 @@ export default function BoardView({ id }) {
     el.scrollTo(0, 0);
   };
   useEffect(() => { if (window.innerWidth < 700 && items.length) fit(); }, [board?.id]);
-  if (!board) return <div class="empty"><Spinner /></div>;
+  if (!board) return <div className="empty"><Spinner /></div>;
   const rename = async () => {
     const name = prompt('Board name', board.name);
     if (!name) return;
@@ -189,32 +190,37 @@ export default function BoardView({ id }) {
   const w = Math.max(2400, ...items.map((x) => x.x + x.w + 400));
   const h = Math.max(1600, ...items.map((x) => x.y + x.h + 400));
   return (
-    <div class="board-page">
-      <div class="board-bar">
-        <button class="btn ghost sm" onClick={back}><Icon name="list" size={15} /> Boards</button>
-        <b class="board-title" onClick={rename} title="Rename">{board.name}</b>
-        {board.brand && <span class="tiny faint hide-sm">{board.brand}</span>}
-        <span class="grow" />
-        <input class="input board-link" placeholder="Paste a link or #colour" value={link} onInput={(e) => setLink(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && addLink()} />
-        <button class="btn sm" disabled={busy || !link.trim()} onClick={addLink}>Add</button>
-        <button class="btn sm" disabled={busy} onClick={() => fileRef.current.click()}>{busy ? <Spinner /> : <Icon name="upload" size={14} />} Images</button>
-        <button class="btn sm" onClick={() => add({ kind: 'note', text: '' })}>Note</button>
-        <button class="btn sm" onClick={() => setPicker(true)}>From library</button>
-        <div class="seg"><button onClick={() => setZoom(Math.max(0.3, +(zoom - 0.1).toFixed(1)))} aria-label="Zoom out">−</button><button class="on" onClick={() => setZoom(1)} title="Back to 100%">{Math.round(zoom * 100)}%</button><button onClick={fit} title="Fit everything on screen">Fit</button><button onClick={() => setZoom(Math.min(1.6, +(zoom + 0.1).toFixed(1)))} aria-label="Zoom in">+</button></div>
-        <button class="btn ghost sm icon danger" aria-label="Delete board" onClick={() => confirm(`Delete the board "${board.name}"? References stay in the library.`) && api(`planner/boards/${id}`, { method: 'DELETE' }).then(back)}><Icon name="trash" size={14} /></button>
-        <input ref={fileRef} type="file" multiple accept="image/*" class="hidden" onChange={(e) => { addImages([...e.currentTarget.files]); e.currentTarget.value = ''; }} />
+    <div className="board-page">
+      <div className="board-bar">
+        <Btn kind="ghost" size="sm" onClick={back}><Icon name="list" size={15} /> Boards</Btn>
+        <b className="board-title" onClick={rename} title="Rename">{board.name}</b>
+        {board.brand && <span className="tiny faint hide-sm">{board.brand}</span>}
+        <span className="grow" />
+        <TextField className="board-link" placeholder="Paste a link or #colour" value={link} onChange={(e) => setLink(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && addLink()} />
+        <Btn size="sm" disabled={busy || !link.trim()} onClick={addLink}>Add</Btn>
+        <Btn size="sm" disabled={busy} onClick={() => fileRef.current.click()}>{busy ? <Spinner /> : <Icon name="upload" size={14} />} Images</Btn>
+        <Btn size="sm" onClick={() => add({ kind: 'note', text: '' })}>Note</Btn>
+        <Btn size="sm" onClick={() => setPicker(true)}>From library</Btn>
+        <div className="row" style={{ gap: 4 }}>
+          <Btn size="sm" iconOnly onClick={() => setZoom(Math.max(0.3, +(zoom - 0.1).toFixed(1)))} aria-label="Zoom out">−</Btn>
+          <Btn size="sm" onClick={() => setZoom(1)} title="Back to 100%">{Math.round(zoom * 100)}%</Btn>
+          <Btn size="sm" onClick={fit} title="Fit everything on screen">Fit</Btn>
+          <Btn size="sm" iconOnly onClick={() => setZoom(Math.min(1.6, +(zoom + 0.1).toFixed(1)))} aria-label="Zoom in">+</Btn>
+        </div>
+        <Btn kind="ghost" size="sm" iconOnly danger aria-label="Delete board" onClick={() => confirm(`Delete the board "${board.name}"? References stay in the library.`) && api(`planner/boards/${id}`, { method: 'DELETE' }).then(back)}><Icon name="trash" size={14} /></Btn>
+        <input ref={fileRef} type="file" multiple accept="image/*" className="hidden" onChange={(e) => { addImages([...e.currentTarget.files]); e.currentTarget.value = ''; }} />
       </div>
-      <div class="board-canvas" ref={canvasRef} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
-        <div class="board-plane" style={{ width: w * zoom, height: h * zoom }}>
+      <div className="board-canvas" ref={canvasRef} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
+        <div className="board-plane" style={{ width: w * zoom, height: h * zoom }}>
           <div style={{ width: w, height: h, transform: `scale(${zoom})`, transformOrigin: '0 0', position: 'relative' }}>
             {items.map((it) => <Item key={it.id} it={it} zoom={zoom} onMove={onMove} onResize={onResize} onFront={onFront} onDelete={onDelete} onEdit={onEdit} />)}
-            {!items.length && <div class="board-empty">Drop images here, paste a screenshot or a link (Ctrl+V), or use the buttons above.</div>}
+            {!items.length && <div className="board-empty">Drop images here, paste a screenshot or a link (Ctrl+V), or use the buttons above.</div>}
           </div>
         </div>
       </div>
       {picker && (
         <Modal onClose={() => setPicker(false)}>
-          <div class="modal-head row between"><b>Pin from the reference library</b><button class="btn ghost icon" onClick={() => setPicker(false)} aria-label="Close"><Icon name="x" /></button></div>
+          <div className="modal-head row between"><b>Pin from the reference library</b><Btn kind="ghost" iconOnly onClick={() => setPicker(false)} aria-label="Close"><Icon name="x" /></Btn></div>
           <div style={{ maxHeight: '70vh', overflow: 'auto', padding: 4 }}>
             <RefsTab brand={board.brand || ''} picking onPick={(r) => { setPicker(false); add({ kind: 'ref', ref_id: r.id }); }} />
           </div>

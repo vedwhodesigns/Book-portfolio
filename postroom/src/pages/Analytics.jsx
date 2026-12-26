@@ -1,6 +1,6 @@
-import { useState, useMemo } from 'preact/hooks';
+import { useState, useMemo } from 'react';
 import { api, fmtNum, fmtDate, addDays, todayKey, relTime } from '../api.js';
-import { useApp, useAsync, Seg, PF, PfMark, Avatar, Empty, Spinner, KIND, Icon } from '../ui.jsx';
+import { useApp, useAsync, Seg, PF, PfMark, Avatar, Empty, Spinner, KIND, Icon, Btn, Card, Pill } from '../ui.jsx';
 import { HooksTab, AudienceTab } from './Insights.jsx';
 import { ReportsTab } from './Reports.jsx';
 import { PagesHome, PageDashboard } from './PageAnalytics.jsx';
@@ -9,7 +9,7 @@ function Delta({ cur, prev }) {
   if (!prev) return null;
   const d = (cur - prev) / prev;
   const up = d >= 0;
-  return <span class={`delta ${up ? 'up' : 'down'}`}>{up ? '▲' : '▼'} {Math.abs(Math.round(d * 100))}% <span class="faint" style={{ fontWeight: 500 }}>vs prev.</span></span>;
+  return <span className={`delta ${up ? 'up' : 'down'}`}>{up ? '▲' : '▼'} {Math.abs(Math.round(d * 100))}% <span className="faint" style={{ fontWeight: 500 }}>vs prev.</span></span>;
 }
 
 /** Daily views: single-series bar chart with a hover tooltip per bar. */
@@ -33,11 +33,11 @@ function DailyChart({ daily, days }) {
   const every = Math.ceil(series.length / 7);
   return (
     <div style={{ position: 'relative' }}>
-      <svg class="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Views per day for the last ${days} days`}>
-        <g class="grid">{ticks.map((t) => <line key={t} x1={L} x2={W} y1={y(t)} y2={y(t)} stroke-width="1" />)}</g>
-        <g class="axis">
-          {ticks.map((t) => <text key={t} x={L - 8} y={y(t) + 3.5} text-anchor="end">{fmtNum(t)}</text>)}
-          {series.map((s, i) => (i % every === 0 ? <text key={s.k} x={L + i * bw + bw / 2} y={H - 6} text-anchor="middle">{fmtDate(`${s.k}T12:00:00Z`)}</text> : null))}
+      <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Views per day for the last ${days} days`}>
+        <g className="grid">{ticks.map((t) => <line key={t} x1={L} x2={W} y1={y(t)} y2={y(t)} strokeWidth="1" />)}</g>
+        <g className="axis">
+          {ticks.map((t) => <text key={t} x={L - 8} y={y(t) + 3.5} textAnchor="end">{fmtNum(t)}</text>)}
+          {series.map((s, i) => (i % every === 0 ? <text key={s.k} x={L + i * bw + bw / 2} y={H - 6} textAnchor="middle">{fmtDate(`${s.k}T12:00:00Z`)}</text> : null))}
         </g>
         {series.map((s, i) => {
           const x = L + i * bw + 1;
@@ -53,7 +53,7 @@ function DailyChart({ daily, days }) {
         })}
       </svg>
       {hover != null && (
-        <div class="chart-tip" style={{ left: `${((L + hover * bw + bw / 2) / W) * 100}%`, top: `${(y(series[hover].views) / H) * 100}%` }}>
+        <div className="chart-tip" style={{ left: `${((L + hover * bw + bw / 2) / W) * 100}%`, top: `${(y(series[hover].views) / H) * 100}%` }}>
           <b>{fmtDate(`${series[hover].k}T12:00:00Z`, { weekday: 'short', day: 'numeric', month: 'short' })}</b> · {fmtNum(series[hover].views)} views · {series[hover].posts} post{series[hover].posts === 1 ? '' : 's'}
         </div>
       )}
@@ -67,7 +67,7 @@ function niceMax(v) {
 }
 
 function Spark({ points }) {
-  if (points.length < 2) return <span class="tiny faint">collecting…</span>;
+  if (points.length < 2) return <span className="tiny faint">collecting…</span>;
   const W = 60, H = 24;
   const vals = points.map((p) => p.followers);
   const min = Math.min(...vals), max = Math.max(...vals);
@@ -76,9 +76,9 @@ function Spark({ points }) {
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.followers).toFixed(1)}`).join(' ');
   const delta = vals[vals.length - 1] - vals[0];
   return (
-    <span class="row" style={{ gap: 6 }}>
-      <svg class="spark" width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true"><path d={d} fill="none" stroke="var(--text-2)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" /></svg>
-      <span class={`delta ${delta >= 0 ? 'up' : 'down'}`}>{delta >= 0 ? '+' : ''}{fmtNum(delta)}</span>
+    <span className="row" style={{ gap: 6 }}>
+      <svg className="spark" width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true"><path d={d} fill="none" stroke="var(--text-2)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" /></svg>
+      <span className={`delta ${delta >= 0 ? 'up' : 'down'}`}>{delta >= 0 ? '+' : ''}{fmtNum(delta)}</span>
     </span>
   );
 }
@@ -96,7 +96,7 @@ function RefreshButton({ onDone, accountId = null }) {
       onDone?.();
     } catch (e) { toast(e.message, 'bad'); } finally { setBusy(false); }
   };
-  return <button class="btn sm" disabled={busy} onClick={run} title="Pull the latest numbers">{busy ? <Spinner /> : <Icon name="refresh" size={14} />}<span class="hide-sm"> Refresh now</span></button>;
+  return <Btn size="sm" disabled={busy} onClick={run} title="Pull the latest numbers">{busy ? <Spinner /> : <Icon name="refresh" size={14} />}<span className="hide-sm"> Refresh now</span></Btn>;
 }
 
 export default function Analytics({ params = {} }) {
@@ -113,7 +113,7 @@ export default function Analytics({ params = {} }) {
   const brands = [...new Set(accounts.map((a) => a.brand?.name).filter(Boolean))];
   return (
     <>
-      <div class="page-head"><h1>Analytics</h1><div class="grow" /><RefreshButton onDone={() => setBump((b) => b + 1)} />{tabs}</div>
+      <div className="page-head"><h1>Analytics</h1><div className="grow" /><RefreshButton onDone={() => setBump((b) => b + 1)} />{tabs}</div>
       {tab === 'hooks' && <HooksTab key={bump} brands={brands} />}
       {tab === 'audience' && <AudienceTab key={bump} />}
       {tab === 'reports' && <ReportsTab key={bump} brands={brands} params={params} />}
@@ -139,26 +139,26 @@ function Overview({ tabs }) {
 
   const head = (
     <>
-      <div class="page-head">
-        <a class="btn sm ghost" href="#/analytics" title="All pages"><Icon name="chevL" size={14} /><span class="hide-sm"> Pages</span></a>
+      <div className="page-head">
+        <Btn size="sm" kind="ghost" href="#/analytics" title="All pages"><Icon name="chevL" size={14} /><span className="hide-sm"> Pages</span></Btn>
         <h1>All pages</h1>
         {loading && <Spinner />}
-        <div class="grow" />
-        <button class="btn sm" disabled={refreshing} onClick={refreshNow} title="Pull the latest numbers from Instagram & YouTube">{refreshing ? <Spinner /> : <Icon name="refresh" size={14} />}<span class="hide-sm"> Refresh now</span></button>
+        <div className="grow" />
+        <Btn size="sm" disabled={refreshing} onClick={refreshNow} title="Pull the latest numbers from Instagram & YouTube">{refreshing ? <Spinner /> : <Icon name="refresh" size={14} />}<span className="hide-sm"> Refresh now</span></Btn>
         {tabs}
       </div>
-      <div class="an-filters">
+      <div className="an-filters">
         {pfs.length > 1 && <Seg value={pf} onChange={setPf} options={[{ value: '', label: 'All' }, ...pfs.map((p) => ({ value: p, label: PF[p].label }))]} />}
         <Seg value={days} onChange={setDays} options={[{ value: 7, label: '7d' }, { value: 30, label: '30d' }, { value: 90, label: '90d' }]} />
-        <span class="grow" />
-        {data?.updated_at && <span class="tiny faint" title="New posts refresh every 10 min for 6 hours, hourly for 2 days, then every 3–12 hours">Updated {relTime(data.updated_at)}</span>}
+        <span className="grow" />
+        {data?.updated_at && <span className="tiny faint" title="New posts refresh every 10 min for 6 hours, hourly for 2 days, then every 3–12 hours">Updated {relTime(data.updated_at)}</span>}
       </div>
     </>
   );
-  if (!data) return <>{head}<div class="skeleton" style={{ height: 300 }} /></>;
+  if (!data) return <>{head}<div className="skeleton" style={{ height: 300 }} /></>;
   const t = data.totals, pv = data.previous;
   if (!t.posts && !data.by_account.some((a) => a.followers_count)) {
-    return <>{head}<div class="card"><Empty icon="chart" title="No published posts yet">Views, likes and follower growth appear here a few hours after your first post goes out. New posts refresh every 10 minutes for their first 6 hours, hourly for 2 days, then every few hours — or tap Refresh now.</Empty></div></>;
+    return <>{head}<Card><Empty icon="chart" title="No published posts yet">Views, likes and follower growth appear here a few hours after your first post goes out. New posts refresh every 10 minutes for their first 6 hours, hourly for 2 days, then every few hours — or tap Refresh now.</Empty></Card></>;
   }
   const maxPf = Math.max(1, ...data.by_platform.map((r) => r.views));
   const followersBy = (id) => data.followers.filter((f) => f.account_id === id);
@@ -166,83 +166,83 @@ function Overview({ tabs }) {
   return (
     <>
       {head}
-      <div class="kpis">
+      <div className="kpis">
         {[['views', 'Views'], ['likes', 'Likes'], ['comments', 'Comments'], ['shares', 'Shares'], ['posts', 'Posts published']].map(([k, l]) => (
-          <div class={`card kpi kpi-${k}`} key={k}>
-            <div class="k">{l}</div>
-            <div class="v num">{fmtNum(t[k])}</div>
+          <Card className={`kpi kpi-${k}`} key={k}>
+            <div className="k">{l}</div>
+            <div className="v num">{fmtNum(t[k])}</div>
             <Delta cur={t[k]} prev={pv[k]} />
-          </div>
+          </Card>
         ))}
       </div>
 
-      <div class="an-grid">
-        <section class="card pad">
+      <div className="an-grid">
+        <Card pad>
           <h2>Views by publish day</h2>
           <DailyChart daily={data.daily} days={days} />
-          <p class="tiny faint" style={{ margin: '6px 0 0' }}>Views so far on posts published each day.</p>
-        </section>
-        <section class="card pad">
+          <p className="tiny faint" style={{ margin: '6px 0 0' }}>Views so far on posts published each day.</p>
+        </Card>
+        <Card pad>
           <h2>By platform</h2>
-          {data.by_platform.length === 0 ? <p class="small muted">No posts in this period.</p> : (
+          {data.by_platform.length === 0 ? <p className="small muted">No posts in this period.</p> : (
             <>
               {data.by_platform.map((r) => (
-                <div class="hbar" key={r.platform}>
-                  <span class="row small"><PfMark platform={r.platform} size={16} />{PF[r.platform].label}</span>
-                  <span class="track"><span class="fill" style={{ display: 'block', width: `${(r.views / maxPf) * 100}%`, background: PF[r.platform].color }} /></span>
-                  <span class="small num" style={{ textAlign: 'right' }}><b>{fmtNum(r.views)}</b></span>
+                <div className="hbar" key={r.platform}>
+                  <span className="row small"><PfMark platform={r.platform} size={16} />{PF[r.platform].label}</span>
+                  <span className="track"><span className="fill" style={{ display: 'block', width: `${(r.views / maxPf) * 100}%`, background: PF[r.platform].color }} /></span>
+                  <span className="small num" style={{ textAlign: 'right' }}><b>{fmtNum(r.views)}</b></span>
                 </div>
               ))}
-              <div class="table-wrap" style={{ marginTop: 10 }}>
-                <table class="table">
-                  <thead><tr><th>Platform</th><th class="r">Posts</th><th class="r">Views</th><th class="r">Likes</th><th class="r">Comments</th></tr></thead>
-                  <tbody>{data.by_platform.map((r) => <tr key={r.platform}><td>{PF[r.platform].label}</td><td class="r">{r.posts}</td><td class="r">{fmtNum(r.views)}</td><td class="r">{fmtNum(r.likes)}</td><td class="r">{fmtNum(r.comments)}</td></tr>)}</tbody>
+              <div className="table-wrap" style={{ marginTop: 10 }}>
+                <table className="table">
+                  <thead><tr><th>Platform</th><th className="r">Posts</th><th className="r">Views</th><th className="r">Likes</th><th className="r">Comments</th></tr></thead>
+                  <tbody>{data.by_platform.map((r) => <tr key={r.platform}><td>{PF[r.platform].label}</td><td className="r">{r.posts}</td><td className="r">{fmtNum(r.views)}</td><td className="r">{fmtNum(r.likes)}</td><td className="r">{fmtNum(r.comments)}</td></tr>)}</tbody>
                 </table>
               </div>
             </>
           )}
-        </section>
+        </Card>
       </div>
 
-      <div class="an-grid">
-        <section class="card pad">
+      <div className="an-grid">
+        <Card pad>
           <h2>Top posts</h2>
-          {data.top_posts.length === 0 ? <p class="small muted">No posts in this period.</p> : (
-            <div class="table-wrap">
-              <table class="table">
-                <thead><tr><th>Post</th><th class="r">Views</th><th class="r">Likes</th><th class="r">Comments</th></tr></thead>
+          {data.top_posts.length === 0 ? <p className="small muted">No posts in this period.</p> : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead><tr><th>Post</th><th className="r">Views</th><th className="r">Likes</th><th className="r">Comments</th></tr></thead>
                 <tbody>
                   {data.top_posts.map((p) => (
                     <tr key={p.id} style={{ cursor: 'pointer' }} onClick={() => openPost(p.id)}>
                       <td>
-                        <div class="row">
+                        <div className="row">
                           {p.thumb ? <img src={p.thumb} alt="" style={{ width: 30, height: 38, objectFit: 'cover', borderRadius: 6 }} /> : <span style={{ width: 30 }} />}
                           <div style={{ minWidth: 0 }}>
-                            <div class="row small" style={{ gap: 5 }}><PfMark platform={p.platform} size={14} /><b>@{p.username}</b><span class="faint tiny">{KIND[p.kind]} · {relTime(p.published_at)}</span></div>
-                            <div class="small ellipsis" style={{ maxWidth: 320 }}>{p.title || p.caption}</div>
+                            <div className="row small" style={{ gap: 5 }}><PfMark platform={p.platform} size={14} /><b>@{p.username}</b><span className="faint tiny">{KIND[p.kind]} · {relTime(p.published_at)}</span></div>
+                            <div className="small ellipsis" style={{ maxWidth: 320 }}>{p.title || p.caption}</div>
                           </div>
                         </div>
                       </td>
-                      <td class="r"><b>{fmtNum(p.metrics?.views)}</b></td>
-                      <td class="r">{fmtNum(p.metrics?.likes)}</td>
-                      <td class="r">{fmtNum(p.metrics?.comments)}</td>
+                      <td className="r"><b>{fmtNum(p.metrics?.views)}</b></td>
+                      <td className="r">{fmtNum(p.metrics?.likes)}</td>
+                      <td className="r">{fmtNum(p.metrics?.comments)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
-        </section>
-        <section class="card pad">
+        </Card>
+        <Card pad>
           <h2>Accounts</h2>
-          <div class="table-wrap">
-            <table class="table">
-              <thead><tr><th>Account</th><th class="r">Followers</th><th>Trend</th></tr></thead>
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Account</th><th className="r">Followers</th><th>Trend</th></tr></thead>
               <tbody>
                 {data.by_account.map((a) => (
                   <tr key={a.id} style={{ cursor: 'pointer' }} onClick={() => { location.hash = `#/analytics?page=${a.id}`; }}>
-                    <td><div class="row"><Avatar src={a.profile_picture_url} name={a.username} platform={a.platform} size={26} /><span class="small ellipsis" style={{ maxWidth: 120 }}>@{a.username}</span></div></td>
-                    <td class="r">{fmtNum(a.followers_count)}</td>
+                    <td><div className="row"><Avatar src={a.profile_picture_url} name={a.username} platform={a.platform} size={26} /><span className="small ellipsis" style={{ maxWidth: 120 }}>@{a.username}</span></div></td>
+                    <td className="r">{fmtNum(a.followers_count)}</td>
                     <td><Spark points={followersBy(a.id)} /></td>
                   </tr>
                 ))}
@@ -251,15 +251,15 @@ function Overview({ tabs }) {
           </div>
           {data.best_hours.length > 0 && (
             <>
-              <div class="divider" />
-              <h2 class="row"><Icon name="clock" size={16} /> Best hours to post</h2>
-              <div class="row wrap">
-                {data.best_hours.map((h) => <span key={h.hour} class="pill" title={`${h.posts} posts`}>{new Intl.DateTimeFormat('en', { hour: 'numeric' }).format(new Date(2020, 0, 1, h.hour))} · {fmtNum(h.avg_views)} avg views</span>)}
+              <div className="divider" />
+              <h2 className="row"><Icon name="clock" size={16} /> Best hours to post</h2>
+              <div className="row wrap">
+                {data.best_hours.map((h) => <Pill key={h.hour} title={`${h.posts} posts`}>{new Intl.DateTimeFormat('en', { hour: 'numeric' }).format(new Date(2020, 0, 1, h.hour))} · {fmtNum(h.avg_views)} avg views</Pill>)}
               </div>
-              <p class="tiny faint">From your last 90 days, by average views.</p>
+              <p className="tiny faint">From your last 90 days, by average views.</p>
             </>
           )}
-        </section>
+        </Card>
       </div>
     </>
   );

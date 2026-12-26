@@ -1,6 +1,18 @@
-// Shared UI pieces.
-import { createContext } from 'preact';
-import { useContext, useEffect, useState, useCallback } from 'preact/hooks';
+// Shared UI pieces. The look comes from Astryx (Meta's open-source design system, https://astryx.atmeta.com): the
+// components below wrap the real Astryx ones, so screens stay short and one place decides how each part behaves.
+import { createContext, useContext, useEffect, useRef, useState, useCallback, Children, isValidElement } from 'react';
+import { Avatar as AxAvatar } from '@astryxdesign/core/Avatar';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Button } from '@astryxdesign/core/Button';
+import { Card as AxCard } from '@astryxdesign/core/Card';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
+import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { Spinner as AxSpinner } from '@astryxdesign/core/Spinner';
+import { TextArea } from '@astryxdesign/core/TextArea';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 
 export const AppCtx = createContext(null);
 export const useApp = () => useContext(AppCtx);
@@ -69,7 +81,7 @@ const P = {
 };
 export function Icon({ name, size = 18, stroke = 1.8, ...rest }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={stroke} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {...rest}>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...rest}>
       <path d={P[name]} />
     </svg>
   );
@@ -80,13 +92,13 @@ export function PfMark({ platform, size = 18 }) {
   const s = size * 0.62;
   const glyph = {
     instagram: (
-      <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4"><rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r="0.6" fill="#fff" /></svg>
+      <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4"><rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r="0.6" fill="#fff" /></svg>
     ),
     youtube: (
       <svg width={s} height={s} viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="#fff" /></svg>
     ),
     tiktok: (
-      <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><path d="M14 3v11.5a3.5 3.5 0 1 1-3.5-3.5M14 3c.5 2.8 2.4 4.6 5 5" /></svg>
+      <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round"><path d="M14 3v11.5a3.5 3.5 0 1 1-3.5-3.5M14 3c.5 2.8 2.4 4.6 5 5" /></svg>
     ),
     facebook: (
       <svg width={s} height={s} viewBox="0 0 24 24"><path d="M14.5 21v-7.5h2.6l.4-3h-3V8.6c0-.9.3-1.5 1.5-1.5h1.6V4.4c-.3 0-1.2-.1-2.3-.1-2.3 0-3.9 1.4-3.9 4v2.2H8.8v3h2.6V21z" fill="#fff" /></svg>
@@ -95,27 +107,109 @@ export function PfMark({ platform, size = 18 }) {
       <svg width={s} height={s} viewBox="0 0 24 24"><path d="M17.8 3h3.1l-6.8 7.8L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.3-8.3L1.9 3h6.4l4.4 5.9zm-1.1 16.2h1.7L7.4 4.7H5.6z" fill="#fff" /></svg>
     ),
   }[platform];
-  return <span class={`pf-mark ${platform}`} style={{ width: size, height: size }} title={PF[platform]?.label}>{glyph}</span>;
+  return <span className={`pf-mark ${platform}`} style={{ width: size, height: size }} title={PF[platform]?.label}>{glyph}</span>;
+}
+
+// ---------------------------------------------------------------- Astryx parts
+const cx = (...a) => a.filter(Boolean).join(' ') || undefined;
+/** The plain words inside a piece of UI, used as its accessible name. */
+export function textOf(n) {
+  if (typeof n === 'string' || typeof n === 'number') return String(n);
+  if (Array.isArray(n)) return n.map(textOf).join('');
+  return isValidElement(n) ? textOf(n.props.children) : '';
+}
+const isGlyph = (n) => isValidElement(n) && (n.type === Icon || n.type === PfMark || n.type === Avatar);
+/** Splits `<Icon /> Words <Icon />` into the slots Astryx buttons have: icon, words, end icon, and whether it is busy. */
+function slots(children) {
+  let parts = Children.toArray(children);
+  const busy = parts.some((n) => isValidElement(n) && n.type === Spinner);
+  const blank = (n) => typeof n === 'string' && !n.trim();
+  const trim = () => { while (blank(parts[0])) parts.shift(); while (blank(parts.at(-1))) parts.pop(); };
+  parts = parts.filter((n) => !(isValidElement(n) && n.type === Spinner)); trim();
+  const icon = isGlyph(parts[0]) ? parts.shift() : undefined;
+  const end = parts.length && isGlyph(parts.at(-1)) ? parts.pop() : undefined;
+  trim();
+  const plain = parts.every((n) => typeof n === 'string' || typeof n === 'number');
+  return { busy, icon, end, text: textOf(parts).replace(/\s+/g, ' ').trim(), body: plain ? undefined : parts };
+}
+
+/** A button, or a link that looks like one (give `href`). kind: primary | ghost | nothing (the quiet default). */
+export function Btn({ kind = 'secondary', size, danger, iconOnly, block, disabled, busy, className, children, 'aria-label': aria, title, ...rest }) {
+  const s = slots(children);
+  const words = s.body || s.text;
+  const only = iconOnly || !words;
+  return (
+    <Button {...rest} variant={kind} size={size} title={title} isDisabled={!!disabled && !(busy || s.busy)} isLoading={!!busy || s.busy} isIconOnly={only}
+      label={aria || s.text || title || 'Working'} icon={only && !s.icon ? s.body || s.text : s.icon} endContent={s.end}
+      className={cx('btn', danger && 'danger', block && 'block', className)}>
+      {only ? undefined : s.body}
+    </Button>
+  );
+}
+
+/** A filter that stays pressed while it is on. */
+export function Chip({ on, onClick, disabled, children, title, style }) {
+  const s = slots(children);
+  return (
+    <ToggleButton className="chip-filter" size="sm" isPressed={!!on} onPressedChange={() => onClick?.()} isDisabled={disabled} label={s.text || title || 'Filter'} title={title} icon={s.icon} style={style}>
+      {s.body}
+    </ToggleButton>
+  );
+}
+
+const TONES = { good: 'success', warn: 'warning', bad: 'error', info: 'info' };
+const SOFT = { good: 'green', warn: 'yellow', bad: 'red', info: 'blue', fix: 'purple' }; // calm enough for a label on every row
+/** A small state label ("Published", "3 to check"). */
+export function Pill({ tone, children, className, ...rest }) {
+  const parts = Children.toArray(children);
+  const icon = isGlyph(parts[0]) || (isValidElement(parts[0]) && parts[0].props.className === 'dot') ? parts.shift() : undefined;
+  return <Badge {...rest} className={cx('pill', className)} variant={SOFT[tone] || 'neutral'} icon={icon} label={parts.every((n) => typeof n !== 'object') ? parts.join('').trim() : parts} />;
+}
+
+/** A message on the page: something to know (info), to look at (warn), that failed (bad) or worked (good). */
+export function Notice({ tone = 'info', children, action, className, style, ...rest }) {
+  const parts = Children.toArray(children);
+  if (isGlyph(parts[0])) parts.shift();
+  return <Banner {...rest} className={cx('notice', className)} style={style} status={TONES[tone] || 'info'} title={parts} endContent={action} />;
+}
+
+export function Card({ pad, className, children, ...rest }) {
+  return <AxCard {...rest} padding={pad ? 4 : 0} className={cx('card', pad && 'pad', className)}>{children}</AxCard>;
+}
+
+/** One line of text. Give `label` for a visible label; without it the placeholder names the field for screen readers. */
+export function TextField({ label, 'aria-label': aria, value, onChange, disabled, readOnly, autoFocus, className, style, inputRef, ...rest }) {
+  return (
+    <TextInput {...rest} ref={inputRef} label={label || aria || rest.placeholder || 'Text'} isLabelHidden={!label} value={value == null ? '' : String(value)}
+      onChange={(_, e) => onChange?.(e)} isDisabled={!!disabled} isReadOnly={!!readOnly} hasAutoFocus={!!autoFocus} containerClassName={cx('tf', className)} containerStyle={style} />
+  );
+}
+/** Several lines of text. */
+export function TextBox({ label, 'aria-label': aria, value, onChange, disabled, readOnly, autoFocus, className, style, inputRef, rows = 4, ...rest }) {
+  return (
+    <TextArea {...rest} ref={inputRef} rows={rows} label={label || aria || rest.placeholder || 'Text'} isLabelHidden={!label} value={value == null ? '' : String(value)}
+      onChange={(_, e) => onChange?.(e)} isDisabled={!!disabled} isReadOnly={!!readOnly} hasAutoFocus={!!autoFocus} containerClassName={cx('tf', className)} containerStyle={style} />
+  );
+}
+export function Check({ checked, onChange, label, hideLabel, disabled, className, ...rest }) {
+  return <CheckboxInput {...rest} className={className} label={label} isLabelHidden={!!hideLabel} value={!!checked} isDisabled={!!disabled} onChange={(v) => onChange?.(v)} />;
 }
 
 export function Avatar({ src, name = '?', platform, size = 32 }) {
-  const [broken, setBroken] = useState(false);
   return (
-    <span class="avatar" style={{ width: size, height: size }}>
-      {src && !broken ? <img src={src} alt="" onError={() => setBroken(true)} /> : <span class="ph">{String(name).replace(/^@/, '').slice(0, 1).toUpperCase()}</span>}
-      {platform && <span class="pf"><PfMark platform={platform} size={Math.max(14, size * 0.46)} /></span>}
-    </span>
+    <AxAvatar className="avatar" src={src || undefined} name={String(name).replace(/^@/, '')} size={size} tooltip={false}
+      status={platform ? <PfMark platform={platform} size={Math.max(14, Math.round(size * 0.46))} /> : undefined} />
   );
 }
 
 export function StatusPill({ status, post }) {
   const s = STATUS[status] || { label: status, cls: '' };
-  if (post?.inbox) return <span class="pill info"><Icon name="inbox" size={12} /> In TikTok inbox</span>;
-  return <span class={`pill ${s.cls}`}><span class="dot" />{s.label}</span>;
+  if (post?.inbox) return <Pill tone="info"><Icon name="inbox" size={12} />In TikTok inbox</Pill>;
+  return <Pill tone={s.cls}><span className="dot" />{s.label}</Pill>;
 }
 
 export function Spinner() {
-  return <span class="spinner" role="status" aria-label="Loading" />;
+  return <AxSpinner className="spinner" size="sm" shade="inherit" aria-label="Loading" />;
 }
 
 /** Copy text and open a link (the post or chat in the Instagram / Facebook app). The copy runs first and in the same tap,
@@ -136,73 +230,30 @@ export function copyAndOpen(text, url) {
 export const appName = (platform) => (platform === 'facebook' ? 'Facebook' : platform === 'youtube' ? 'YouTube' : 'Instagram');
 
 export function Empty({ icon = 'calendar', title, children, action }) {
+  return <EmptyState className="empty-state" title={title} description={children} icon={<Icon name={icon} size={24} />} actions={action} />;
+}
+
+/** Tabs or a small choice where one option is always on. */
+export function Seg({ value, onChange, options, label = 'View', fill, size }) {
   return (
-    <div class="empty">
-      <div class="ic-big"><Icon name={icon} size={22} /></div>
-      <h3>{title}</h3>
-      <div class="small">{children}</div>
-      {action && <div style={{ marginTop: 14 }}>{action}</div>}
+    <div className={cx('seg', fill && 'fill')}>
+      <SegmentedControl label={label} size={size} layout={fill ? 'fill' : 'hug'} value={String(value)} onChange={(v) => onChange(options.find((o) => String(o.value) === v)?.value)}>
+        {options.map((o) => <SegmentedControlItem key={o.value} value={String(o.value)} label={typeof o.label === 'string' ? o.label : textOf(o.label)} icon={o.icon} />)}
+      </SegmentedControl>
     </div>
   );
 }
 
-export function Drawer({ onClose, title, children, foot }) {
+/** The end of a list that is drawn in parts: asks for the next part well before you scroll to it. */
+export function More({ left, onMore }) {
+  const el = useRef(null);
   useEffect(() => {
-    const k = (e) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
-  return (
-    <>
-      <div class="overlay" onClick={onClose} />
-      <aside class="drawer" role="dialog" aria-modal="true">
-        <div class="drawer-head">
-          <div class="grow">{title}</div>
-          <button class="btn ghost icon" onClick={onClose} aria-label="Close"><Icon name="x" /></button>
-        </div>
-        <div class="drawer-body">{children}</div>
-        {foot && <div class="drawer-foot">{foot}</div>}
-      </aside>
-    </>
-  );
-}
-
-export function Modal({ onClose, children }) {
-  useEffect(() => {
-    const k = (e) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
-  return (
-    <>
-      <div class="overlay" onClick={onClose} />
-      <div class="modal" role="dialog" aria-modal="true">{children}</div>
-    </>
-  );
-}
-
-export function Seg({ value, onChange, options }) {
-  return (
-    <div class="seg" role="tablist">
-      {options.map((o) => (
-        <button type="button" key={o.value} class={value === o.value ? 'on' : ''} onClick={() => onChange(o.value)} role="tab" aria-selected={value === o.value}>
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-export function Toggle({ checked, onChange, label, hint }) {
-  return (
-    <label class="toggle">
-      <input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.currentTarget.checked)} />
-      <span class="col" style={{ gap: 0 }}>
-        <span>{label}</span>
-        {hint && <span class="tiny faint">{hint}</span>}
-      </span>
-    </label>
-  );
+    if (left <= 0) return undefined;
+    const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) onMore(); }, { rootMargin: '1200px 0px' });
+    io.observe(el.current);
+    return () => io.disconnect();
+  }, [left]);
+  return left > 0 ? <div ref={el} className="more" aria-hidden="true"><Spinner /></div> : null;
 }
 
 // ---- instant screens: remember the last answer of each data request on this device and show it straight away,
@@ -254,9 +305,9 @@ export function useAsync(fn, deps = []) {
 export function CopyField({ value }) {
   const { toast } = useApp();
   return (
-    <div class="copy-field">
-      <input class="input" readOnly value={value} onFocus={(e) => e.currentTarget.select()} />
-      <button class="btn icon" aria-label="Copy" onClick={() => navigator.clipboard.writeText(value).then(() => toast('Copied'))}><Icon name="copy" size={16} /></button>
+    <div className="copy-field">
+      <TextField aria-label="Text to copy" readOnly value={value} onFocus={(e) => e.currentTarget.select()} />
+      <Btn iconOnly aria-label="Copy" onClick={() => navigator.clipboard.writeText(value).then(() => toast('Copied'))}><Icon name="copy" size={16} /></Btn>
     </div>
   );
 }

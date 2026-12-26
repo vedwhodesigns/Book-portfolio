@@ -124,7 +124,7 @@ export async function weekData({ brand, start, end }) {
     left join postroom.plan_series s on s.id = i.series_id
     left join postroom.media m on m.id = p.media_ids[1]
     where p.status = 'published' and p.archived_at is null and p.account_id = any(${ids}) and p.published_at >= ${prevStart} and p.published_at < ${end}
-    order by p.published_at`;
+    order by p.published_at, p.platform, p.id`;
   // plus everything posted on these accounts outside Postroom (phone, Studio…), so each brand's report is complete
   const notes = [];
   const known = new Set((await db()`select external_id from postroom.posts where account_id = any(${ids}) and external_id is not null`).map((r) => String(r.external_id)));

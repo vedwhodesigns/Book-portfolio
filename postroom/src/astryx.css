@@ -1,0 +1,15 @@
+/* Astryx: its reset, component styles, the neutral theme and the theme's font. Everything here sits in CSS layers
+   (reset < astryx-base < astryx-theme), so our own styles.css, which is in no layer, always has the last word. */
+@import '@astryxdesign/core/reset.css';
+@import '@astryxdesign/core/astryx.css';
+@import '@astryxdesign/theme-neutral/theme.css';
+@import '@astryxdesign/theme-neutral/fonts.css';
+
+/* our screens were written against the browser's own defaults for text; give those back (Astryx parts set their own) */
+@layer reset {
+  svg { display: inline; vertical-align: baseline; }
+  p { margin: 1em 0; }
+  h1, h2, h3, h4 { font-weight: 700; margin: .83em 0; }
+  ul { list-style: disc; margin: 1em 0; padding-left: 40px; }
+  ol { list-style: decimal; margin: 1em 0; padding-left: 40px; }
+}

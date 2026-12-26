@@ -58,10 +58,12 @@ if (standby) console.log(`${new Date().toISOString()} the server does the postin
 const lab = await import('../api/_lib/labjobs.js');
 
 const PORT = Number(env.PORT || 3000);
-const TYPES = { '.gif': 'image/gif', '.webm': 'video/webm', '.m4v': 'video/x-m4v', '.heic': 'image/heic', '.heif': 'image/heif', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webmanifest': 'application/manifest+json', '.md': 'text/markdown; charset=utf-8', '.ps1': 'text/plain; charset=utf-8', '.sh': 'text/plain; charset=utf-8', '.json': 'application/json' };
+const TYPES = { '.woff2': 'font/woff2', '.gif': 'image/gif', '.webm': 'video/webm', '.m4v': 'video/x-m4v', '.heic': 'image/heic', '.heif': 'image/heif', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webmanifest': 'application/manifest+json', '.md': 'text/markdown; charset=utf-8', '.ps1': 'text/plain; charset=utf-8', '.sh': 'text/plain; charset=utf-8', '.json': 'application/json' };
 const MAX_JSON = 5 * 1024 * 1024;
 const MEDIA_EXT = /\.(jpe?g|png|webp|gif|heic|heif|mp4|mov|m4v|webm)$/i;
 const NO_CACHE = new Set(['index.html', 'app.js', 'app.css', 'sw.js', 'manifest.webmanifest']);
+// files whose name changes with their contents (React + Astryx, the font), so a phone may keep them for good
+const BUILT = /^(chunk|font)-[\w-]+\.(js|woff2)$/;
 
 // Text files are sent gzip-compressed (about 4× smaller through the tunnel) with an ETag, so a phone that already has
 // this version gets a tiny "not modified" instead of the whole file again.
@@ -159,7 +161,7 @@ const server = http.createServer(async (req, res) => {
     }
     const rel = u.pathname === '/' ? 'index.html' : decodeURIComponent(u.pathname.slice(1));
     const safe = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
-    return serveFile(req, res, path.join(ROOT, 'public', safe), { cache: !NO_CACHE.has(safe) && /\.(png|svg|jpg)$/.test(safe) });
+    return serveFile(req, res, path.join(ROOT, 'public', safe), { cache: !NO_CACHE.has(safe) && (/\.(png|svg|jpg)$/.test(safe) || BUILT.test(safe) || (safe === 'astryx.css' && u.searchParams.has('v'))) });
   } catch (e) {
     console.error(e);
     if (!res.headersSent) { res.writeHead(500, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'Server error' })); }

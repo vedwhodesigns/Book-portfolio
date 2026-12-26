@@ -1,18 +1,17 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-astryx-theme="neutral">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Postroom</title>
   <meta name="description" content="Schedule and cross-post to Instagram, YouTube and TikTok." />
-  <meta name="theme-color" content="#121211" />
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f1f1f1" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1b1b1b" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@600;700&display=swap" />
-  <link rel="stylesheet" href="/app.css" />
-  <script>try{var t=localStorage.getItem('pr-theme');if(t&&t!=='system')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+  <!-- build -->
+  <script>try{var t=localStorage.getItem('pr-theme');if(t&&t!=='system'){document.documentElement.setAttribute('data-theme',t);document.querySelectorAll('meta[name=theme-color]').forEach(function(m){m.content=t==='dark'?'#1b1b1b':'#f1f1f1'})}}catch(e){}</script>
 </head>
 <body>
   <div id="app"></div>

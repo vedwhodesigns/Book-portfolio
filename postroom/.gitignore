@@ -6,4 +6,10 @@ node_modules
 public/app.js
 public/app.js.map
 public/app.css
+public/index.html
+public/astryx.css
+public/vendor.js
+public/vendor.js.map
+public/chunk-*
+public/font-*
 public/postroom.mjs

@@ -1,6 +1,6 @@
-import { useState, useMemo } from 'preact/hooks';
+import { useState, useMemo } from 'react';
 import { api, dayKey, addDays, weekdayOf, todayKey, fmtTime, fmtDate, partsInTz } from '../api.js';
-import { useApp, useAsync, Icon, Seg, PfMark, PF, KIND, Empty, Spinner, Avatar } from '../ui.jsx';
+import { useApp, useAsync, Icon, Seg, PfMark, PF, KIND, Empty, Spinner, Avatar, Btn, Card, Chip } from '../ui.jsx';
 
 const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const startOfWeek = (key) => addDays(key, -((weekdayOf(key) + 6) % 7));
@@ -39,22 +39,22 @@ export function PostChip({ group, draggable, onOpen }) {
   const text = p.title || p.caption || '(no caption)';
   return (
     <button
-      class={`chip ${st}`}
+      className={`chip ${st}`}
       draggable={draggable && ['scheduled', 'draft', 'failed'].includes(st)}
       onDragStart={(e) => { e.dataTransfer.setData('text/plain', JSON.stringify(group.posts.map((x) => x.id))); e.dataTransfer.effectAllowed = 'move'; }}
       onClick={() => onOpen(p.id)}
       title={`${group.posts.map((x) => `${PF[x.platform].label} @${x.username}`).join(', ')}\n${text}`}
     >
-      <span class="bar" style={{ background: st === 'failed' ? 'var(--bad)' : PF[pfs[0]].color }} />
-      {p.thumb ? <img class="thumb" src={p.thumb} alt="" loading="lazy" /> : <span class="thumb" />}
-      <span class="grow" style={{ minWidth: 0 }}>
-        <span class="row" style={{ gap: 4 }}>
-          <span class="t num">{fmtTime(p.scheduled_at)}</span>
+      <span className="bar" style={{ background: st === 'failed' ? 'var(--bad)' : PF[pfs[0]].color }} />
+      {p.thumb ? <img className="thumb" src={p.thumb} alt="" loading="lazy" /> : <span className="thumb" />}
+      <span className="grow" style={{ minWidth: 0 }}>
+        <span className="row" style={{ gap: 4 }}>
+          <span className="t num">{fmtTime(p.scheduled_at)}</span>
           {STATUS_ICON[st] && <Icon name={STATUS_ICON[st]} size={12} style={{ color: st === 'failed' ? 'var(--bad)' : st === 'published' ? 'var(--good)' : 'var(--warn)' }} />}
-          <span class="row" style={{ gap: 2, marginLeft: 'auto' }}>{pfs.map((x) => <PfMark key={x} platform={x} size={14} />)}</span>
+          <span className="row" style={{ gap: 2, marginLeft: 'auto' }}>{pfs.map((x) => <PfMark key={x} platform={x} size={14} />)}</span>
         </span>
-        <span class="c ellipsis" style={{ display: 'block' }}>{group.posts.length > 1 ? `${group.posts.length} accounts · ` : `@${p.username} · `}{KIND[p.kind]}</span>
-        <span class="c ellipsis" style={{ display: 'block', color: 'var(--text)' }}>{text}</span>
+        <span className="c ellipsis" style={{ display: 'block' }}>{group.posts.length > 1 ? `${group.posts.length} accounts · ` : `@${p.username} · `}{KIND[p.kind]}</span>
+        <span className="c ellipsis" style={{ display: 'block', color: 'var(--text)' }}>{text}</span>
       </span>
     </button>
   );
@@ -66,18 +66,18 @@ export function FilterBar({ value, onChange }) {
   const toggle = (k) => onChange(value.includes(k) ? value.filter((x) => x !== k) : [...value, k]);
   if (accounts.length < 2) return null;
   return (
-    <div class="filters" role="group" aria-label="Filter">
+    <div className="filters" role="group" aria-label="Filter">
       {pfs.map((pf) => (
-        <button key={pf} class={`chip-filter ${value.includes(pf) ? 'on' : ''}`} onClick={() => toggle(pf)} aria-pressed={value.includes(pf)}>
+        <Chip key={pf} on={value.includes(pf)} onClick={() => toggle(pf)}>
           <PfMark platform={pf} size={14} /> {PF[pf].label}
-        </button>
+        </Chip>
       ))}
       {accounts.length > pfs.length && accounts.map((a) => (
-        <button key={a.id} class={`chip-filter ${value.includes(a.id) ? 'on' : ''}`} onClick={() => toggle(a.id)} aria-pressed={value.includes(a.id)}>
+        <Chip key={a.id} on={value.includes(a.id)} onClick={() => toggle(a.id)}>
           <Avatar src={a.profile_picture_url} name={a.username} size={18} /> @{a.username}
-        </button>
+        </Chip>
       ))}
-      {value.length > 0 && <button class="btn ghost sm" onClick={() => onChange([])}>Clear</button>}
+      {value.length > 0 && <Btn kind="ghost" size="sm" onClick={() => onChange([])}>Clear</Btn>}
     </div>
   );
 }
@@ -147,8 +147,8 @@ export default function Calendar({ params }) {
   if (!accounts.length) {
     return (
       <>
-        <div class="page-head"><h1>Calendar</h1></div>
-        <div class="card"><Empty icon="users" title="Connect your first account" action={<button class="btn primary" onClick={() => go('accounts')}>Go to Accounts</button>}>Connect Instagram, YouTube or TikTok — you log in on the platform's own page, Postroom never sees your password.</Empty></div>
+        <div className="page-head"><h1>Calendar</h1></div>
+        <Card><Empty icon="users" title="Connect your first account" action={<Btn kind="primary" onClick={() => go('accounts')}>Go to Accounts</Btn>}>Connect Instagram, YouTube or TikTok — you log in on the platform's own page, Postroom never sees your password.</Empty></Card>
       </>
     );
   }
@@ -158,64 +158,64 @@ export default function Calendar({ params }) {
 
   return (
     <>
-      <div class="page-head">
+      <div className="page-head">
         <h1>Calendar</h1>
-        <div class="grow" />
-        <a class="btn primary hide-sm" href={`#/compose`}><Icon name="plus" size={16} /> New post</a>
+        <div className="grow" />
+        <Btn kind="primary" className="hide-sm" href={`#/compose`}><Icon name="plus" size={16} /> New post</Btn>
       </div>
-      <div class="week-wrap">
-        <div class="cal-toolbar">
-          <div class="row">
-            <button class="btn icon sm" onClick={() => move(-1)} aria-label="Previous"><Icon name="chevL" size={16} /></button>
-            <button class="btn sm" onClick={() => setAnchor(todayKey())}>Today</button>
-            <button class="btn icon sm" onClick={() => move(1)} aria-label="Next"><Icon name="chevR" size={16} /></button>
+      <div className="week-wrap">
+        <div className="cal-toolbar">
+          <div className="row">
+            <Btn iconOnly size="sm" onClick={() => move(-1)} aria-label="Previous"><Icon name="chevL" size={16} /></Btn>
+            <Btn size="sm" onClick={() => setAnchor(todayKey())}>Today</Btn>
+            <Btn iconOnly size="sm" onClick={() => move(1)} aria-label="Next"><Icon name="chevR" size={16} /></Btn>
           </div>
-          <div class="range">{title}</div>
+          <div className="range">{title}</div>
           {loading && <Spinner />}
-          <div class="grow" />
+          <div className="grow" />
           <FilterBar value={filter} onChange={setFilter} />
           <Seg value={view} onChange={setView} options={[{ value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }]} />
         </div>
-        <div class={`week ${view}`}>
-          {view === 'month' && WD.map((w) => <div key={w} class="day-head" style={{ background: 'var(--surface)', padding: '6px 9px' }}>{w}</div>)}
+        <div className={`week ${view}`}>
+          {view === 'month' && WD.map((w) => <div key={w} className="day-head" style={{ background: 'var(--surface)', padding: '6px 9px' }}>{w}</div>)}
           {days.map((k, i) => {
             const groups = byDay.get(k) || [];
             const shown = view === 'month' ? groups.slice(0, 3) : groups;
             return (
               <div
                 key={k}
-                class={`day ${k === today ? 'today' : ''} ${k < today ? 'past' : ''} ${view === 'month' && k.slice(0, 7) !== anchorMonth ? 'out' : ''} ${dropKey === k ? 'drop' : ''}`}
+                className={`day ${k === today ? 'today' : ''} ${k < today ? 'past' : ''} ${view === 'month' && k.slice(0, 7) !== anchorMonth ? 'out' : ''} ${dropKey === k ? 'drop' : ''}`}
                 onDragOver={(e) => { if (k >= today) { e.preventDefault(); setDropKey(k); } }}
                 onDragLeave={() => setDropKey(null)}
                 onDrop={(e) => onDrop(e, k)}
               >
-                <div class="day-head">
+                <div className="day-head">
                   {view === 'week' && <span>{WD[i]}</span>}
-                  <span class="d">{Number(k.slice(8))}</span>
-                  {groups.length > 0 && view === 'week' && <span class="tiny faint" style={{ marginLeft: 'auto' }}>{groups.reduce((n, g) => n + g.posts.length, 0)}</span>}
+                  <span className="d">{Number(k.slice(8))}</span>
+                  {groups.length > 0 && view === 'week' && <span className="tiny faint" style={{ marginLeft: 'auto' }}>{groups.reduce((n, g) => n + g.posts.length, 0)}</span>}
                 </div>
-                <div class="day-body">
+                <div className="day-body">
                   {shown.map((g) => <PostChip key={g.key} group={g} draggable onOpen={openPost} />)}
-                  {groups.length > shown.length && <button class="more-link" onClick={() => { setView('week'); setAnchor(k); }}>+{groups.length - shown.length} more</button>}
-                  {k >= today && <button class="day-add" onClick={() => go(`compose?date=${k}`)}>+ Add</button>}
+                  {groups.length > shown.length && <button className="more-link" onClick={() => { setView('week'); setAnchor(k); }}>+{groups.length - shown.length} more</button>}
+                  {k >= today && <button className="day-add" onClick={() => go(`compose?date=${k}`)}>+ Add</button>}
                 </div>
               </div>
             );
           })}
         </div>
-        <p class="tiny faint" style={{ marginTop: 8 }}>Drag a post to another day to reschedule it (keeps the time).</p>
+        <p className="tiny faint" style={{ marginTop: 8 }}>Drag a post to another day to reschedule it (keeps the time).</p>
       </div>
 
-      <div class="agenda-only">
-        <div class="cal-toolbar"><FilterBar value={filter} onChange={setFilter} /></div>
+      <div className="agenda-only">
+        <div className="cal-toolbar"><FilterBar value={filter} onChange={setFilter} /></div>
         {agenda.loading ? <Spinner /> : agendaDays.length === 0 ? (
-          <div class="card"><Empty title="Nothing scheduled" action={<a class="btn primary" href="#/compose">Schedule a post</a>}>The next three weeks are empty.</Empty></div>
+          <Card><Empty title="Nothing scheduled" action={<Btn kind="primary" href="#/compose">Schedule a post</Btn>}>The next three weeks are empty.</Empty></Card>
         ) : (
-          <div class="agenda">
+          <div className="agenda">
             {agendaDays.map((k) => (
-              <div class="agenda-day" key={k}>
+              <div className="agenda-day" key={k}>
                 <h3>{k === today ? 'Today' : k === addDays(today, 1) ? 'Tomorrow' : fmtDate(`${k}T12:00:00Z`, { weekday: 'long', day: 'numeric', month: 'short' })}</h3>
-                <div class="col" style={{ gap: 6 }}>
+                <div className="col" style={{ gap: 6 }}>
                   {agendaGroups.filter((g) => dayKey(g.at) === k).map((g) => <PostChip key={g.key} group={g} onOpen={openPost} />)}
                 </div>
               </div>

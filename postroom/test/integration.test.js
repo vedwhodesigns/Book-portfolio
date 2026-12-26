@@ -1371,7 +1371,7 @@ test('archived posts: Instagram archives are detected and archived posts leave a
   const [acct] = await sql`select id from postroom.accounts where username = 'brand.one'`;
   await sql`update postroom.accounts set status = 'active' where id = ${acct.id}`;
   const [p] = await sql`insert into postroom.posts (account_id, platform, kind, caption, scheduled_at, status, published_at, external_id, metrics)
-    values (${acct.id}, 'instagram', 'reel', 'archived one', now(), 'published', now(), 'gone123', ${sql.json({ views: 999999 })}) returning id`;
+    values (${acct.id}, 'instagram', 'reel', 'archived one', now(), 'published', now() - interval '1 minute', 'gone123', ${sql.json({ views: 999999 })}) returning id`;
   const before = await analytics.overview({ days: 30 });
   assert.ok(before.top_posts.some((x) => x.id === p.id), 'counted while live');
   const r = await posts.syncInstagramArchive();

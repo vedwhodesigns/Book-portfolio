@@ -7,7 +7,7 @@ import handler from '../api/router.js';
 import { LOCAL_DIR } from '../api/_lib/storage.js';
 
 const PORT = Number(process.env.PORT || 3000);
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.webmanifest': 'application/manifest+json', '.map': 'application/json' };
+const TYPES = { '.woff2': 'font/woff2', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.webmanifest': 'application/manifest+json', '.map': 'application/json' };
 
 function serveFile(req, res, file) {
   fs.stat(file, (err, st) => {

@@ -4,9 +4,9 @@
 //  - every post judged against the page's own typical range for its format, and at the same age (24 h) (YouTube)
 //  - a content table that scales: sort on any column incl. "fastest growing" (TikTok), format chips, search,
 //    column picker saved per page and CSV export (Metricool, Sprout), cards on phones.
-import { useState, useEffect } from 'preact/hooks';
+import { useState, useEffect } from 'react';
 import { api, fmtNum, fmtDate, relTime } from '../api.js';
-import { useApp, useAsync, Seg, PF, Avatar, Empty, Spinner, KIND, Icon } from '../ui.jsx';
+import { useApp, useAsync, Seg, PF, Avatar, Empty, Spinner, KIND, Icon, Btn, Card, Chip, Pill, TextField, Check } from '../ui.jsx';
 import { LineChart } from '../charts.jsx';
 import { AccountAudience } from './Insights.jsx';
 
@@ -24,17 +24,17 @@ const exact = (n) => (n == null ? '' : Number(n).toLocaleString('en-IN'));
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } } };
 
 function Change({ value, invert = false, suffix = '%' }) {
-  if (value == null || !Number.isFinite(value)) return <span class="chg flat">–</span>;
+  if (value == null || !Number.isFinite(value)) return <span className="chg flat">–</span>;
   const flat = Math.abs(value) < 0.5;
   const good = invert ? value < 0 : value > 0;
-  return <span class={`chg ${flat ? 'flat' : good ? 'up' : 'down'}`}>{flat ? '±0' : `${value > 0 ? '▲' : '▼'} ${Math.abs(Math.round(value))}`}{suffix}</span>;
+  return <span className={`chg ${flat ? 'flat' : good ? 'up' : 'down'}`}>{flat ? '±0' : `${value > 0 ? '▲' : '▼'} ${Math.abs(Math.round(value))}`}{suffix}</span>;
 }
 
 /** "2.3× typical" / "Typical" / "Below typical": the page's own range for this format. */
 function Typical({ v, short = false }) {
   if (!v) return null;
   const txt = v.band === 'above' ? `${v.ratio}× typical` : v.band === 'below' ? (short ? 'Below' : 'Below typical') : 'Typical';
-  return <span class={`vs ${v.band === 'above' ? (v.ratio >= 2 ? 'hot' : 'up') : v.band === 'below' ? 'down' : 'mid'}`} title="Against this page's usual range (middle half of its last 30 posts of this format)">{txt}</span>;
+  return <span className={`vs ${v.band === 'above' ? (v.ratio >= 2 ? 'hot' : 'up') : v.band === 'below' ? 'down' : 'mid'}`} title="Against this page's usual range (middle half of its last 30 posts of this format)">{txt}</span>;
 }
 
 function Sparkline({ points, w = 120, h = 32 }) {
@@ -42,7 +42,7 @@ function Sparkline({ points, w = 120, h = 32 }) {
   if (ys.length < 2) return <svg width={w} height={h} />;
   const min = Math.min(...ys), max = Math.max(...ys);
   const d = points.filter((p) => p.y != null).map((p, i, a) => `${i ? 'L' : 'M'}${((i / (a.length - 1)) * (w - 2) + 1).toFixed(1)},${(h - 2 - ((p.y - min) / (max - min || 1)) * (h - 4)).toFixed(1)}`).join(' ');
-  return <svg width={w} height={h} class="spark" aria-hidden="true"><path d={d} fill="none" stroke="var(--series-total)" stroke-width="1.6" stroke-linejoin="round" /></svg>;
+  return <svg width={w} height={h} className="spark" aria-hidden="true"><path d={d} fill="none" stroke="var(--series-total)" strokeWidth="1.6" strokeLinejoin="round" /></svg>;
 }
 
 // ============================== Pages home ==============================
@@ -62,50 +62,50 @@ export function PagesHome({ tabs, refresh }) {
     : [[null, [...list].sort((a, b) => (sortBy === 'views' ? (stat(b.id).views || 0) - (stat(a.id).views || 0) : (b.followers_count || 0) - (a.followers_count || 0)))]];
   return (
     <>
-      <div class="page-head">
+      <div className="page-head">
         <h1>Analytics</h1>
         {loading && <Spinner />}
-        <div class="grow" />
+        <div className="grow" />
         {refresh}
         {tabs}
       </div>
-      <div class="an-filters">
-        <span class="small muted">{list.length} page{list.length === 1 ? '' : 's'} · <b title={exact(totalViews)}>{fmtNum(totalViews)}</b> views in {days} days</span>
-        <span class="grow" />
+      <div className="an-filters">
+        <span className="small muted">{list.length} page{list.length === 1 ? '' : 's'} · <b title={exact(totalViews)}>{fmtNum(totalViews)}</b> views in {days} days</span>
+        <span className="grow" />
         {pfs.length > 1 && <Seg value={pf} onChange={setPf} options={[{ value: '', label: 'All' }, ...pfs.map((p) => ({ value: p, label: PF[p]?.label || p }))]} />}
         <Seg value={sortBy} onChange={(v) => { setSortBy(v); store.set('pr:pages-sort', v); }} options={[{ value: 'brand', label: 'By brand' }, { value: 'views', label: 'Most views' }, { value: 'followers', label: 'Most followers' }]} />
         <Seg value={days} onChange={setDays} options={PERIODS} />
       </div>
-      {!all.length && <div class="card"><Empty icon="users" title="No pages connected">Connect an Instagram account, YouTube channel or Facebook Page in Accounts. Each one gets its own dashboard here.</Empty></div>}
+      {!all.length && <Card><Empty icon="users" title="No pages connected">Connect an Instagram account, YouTube channel or Facebook Page in Accounts. Each one gets its own dashboard here.</Empty></Card>}
       {groups.map(([b, items]) => (
-        <section key={b || 'all'} class="pages-brand">
-          {b && <h2 class="pages-brand-title">{b}</h2>}
-          <div class="page-cards">
+        <section key={b || 'all'} className="pages-brand">
+          {b && <h2 className="pages-brand-title">{b}</h2>}
+          <div className="page-cards">
             {items.map((a) => {
               const st = stat(a.id);
               const f = (data?.followers || []).filter((x) => x.account_id === a.id);
               const gained = f.length > 1 ? f[f.length - 1].followers - f[0].followers : null;
               return (
-                <a key={a.id} class="card page-card" href={pageHref(a.id)}>
-                  <div class="page-card-top">
+                <a key={a.id} className="card page-card" href={pageHref(a.id)}>
+                  <div className="page-card-top">
                     <Avatar src={a.profile_picture_url} name={a.username} platform={a.platform} size={40} />
-                    <div class="grow" style={{ minWidth: 0 }}>
-                      <b class="ellipsis" style={{ display: 'block' }}>{pageName(a)}</b>
-                      <span class="tiny faint">{PF[a.platform]?.label}</span>
+                    <div className="grow" style={{ minWidth: 0 }}>
+                      <b className="ellipsis" style={{ display: 'block' }}>{pageName(a)}</b>
+                      <span className="tiny faint">{PF[a.platform]?.label}</span>
                     </div>
-                    {a.status !== 'active' ? <span class="pill warn tiny">Reconnect</span> : <Icon name="chevR" size={16} />}
+                    {a.status !== 'active' ? <Pill tone="warn">Reconnect</Pill> : <Icon name="chevR" size={16} />}
                   </div>
-                  <div class="page-card-main">
+                  <div className="page-card-main">
                     <div>
-                      <div class="tiny faint">Views · {days}d</div>
-                      <div class="big num" title={exact(st.views)}>{fmtNum(st.views)}</div>
-                      <span class="row" style={{ gap: 6 }}><Change value={pct(st.views || 0, st.prev_views)} /><span class="tiny faint">vs prior {days}d</span></span>
+                      <div className="tiny faint">Views · {days}d</div>
+                      <div className="big num" title={exact(st.views)}>{fmtNum(st.views)}</div>
+                      <span className="row" style={{ gap: 6 }}><Change value={pct(st.views || 0, st.prev_views)} /><span className="tiny faint">vs prior {days}d</span></span>
                     </div>
                     <Sparkline points={f.map((x) => ({ y: x.followers }))} />
                   </div>
-                  <div class="page-card-foot">
-                    <span><b class="num">{fmtNum(a.followers_count)}</b> <span class="faint">{followerWord(a)}</span>{gained ? <span class={gained > 0 ? 'up' : 'down'}> {gained > 0 ? '+' : ''}{fmtNum(gained)}</span> : null}</span>
-                    <span><b class="num">{fmtNum(st.posts)}</b> <span class="faint">posts</span></span>
+                  <div className="page-card-foot">
+                    <span><b className="num">{fmtNum(a.followers_count)}</b> <span className="faint">{followerWord(a)}</span>{gained ? <span className={gained > 0 ? 'up' : 'down'}> {gained > 0 ? '+' : ''}{fmtNum(gained)}</span> : null}</span>
+                    <span><b className="num">{fmtNum(st.posts)}</b> <span className="faint">posts</span></span>
                   </div>
                 </a>
               );
@@ -113,7 +113,7 @@ export function PagesHome({ tabs, refresh }) {
           </div>
         </section>
       ))}
-      {all.length > 1 && <a class="btn sm" href={pageHref('all')}><Icon name="chart" size={14} /> All pages combined</a>}
+      {all.length > 1 && <Btn size="sm" href={pageHref('all')}><Icon name="chart" size={14} /> All pages combined</Btn>}
     </>
   );
 }
@@ -124,10 +124,10 @@ function PageSwitcher({ current }) {
   const list = accounts.filter((a) => a.status !== 'disconnected');
   if (list.length < 2) return null;
   return (
-    <nav class="page-switch" aria-label="Pages">
+    <nav className="page-switch" aria-label="Pages">
       {list.map((a) => (
-        <a key={a.id} class={`page-switch-item ${a.id === current ? 'on' : ''}`} href={pageHref(a.id)} aria-current={a.id === current ? 'page' : undefined}>
-          <Avatar src={a.profile_picture_url} name={a.username} platform={a.platform} size={20} /><span class="ellipsis">{pageName(a)}</span>
+        <a key={a.id} className={`page-switch-item ${a.id === current ? 'on' : ''}`} href={pageHref(a.id)} aria-current={a.id === current ? 'page' : undefined}>
+          <Avatar src={a.profile_picture_url} name={a.username} platform={a.platform} size={20} /><span className="ellipsis">{pageName(a)}</span>
         </a>
       ))}
     </nav>
@@ -146,17 +146,17 @@ export function PageDashboard({ acct, tabs, refresh }) {
 
   const head = (
     <>
-      <div class="page-head">
-        <a class="btn sm ghost" href="#/analytics" title="All pages"><Icon name="chevL" size={14} /><span class="hide-sm"> Pages</span></a>
-        <div class="row page-title">
+      <div className="page-head">
+        <Btn size="sm" kind="ghost" href="#/analytics" title="All pages"><Icon name="chevL" size={14} /><span className="hide-sm"> Pages</span></Btn>
+        <div className="row page-title">
           <Avatar src={acct.profile_picture_url} name={acct.username} platform={acct.platform} size={40} />
           <div style={{ minWidth: 0 }}>
-            <h1 class="ellipsis">{pageName(acct)}</h1>
-            <span class="tiny faint">{PF[acct.platform]?.label}{acct.brand?.name ? ` · ${acct.brand.name}` : ''}{data?.updated_at ? ` · updated ${relTime(data.updated_at)}` : ''}{acct.profile_url ? <> · <a href={acct.profile_url} target="_blank" rel="noreferrer">open ↗</a></> : null}</span>
+            <h1 className="ellipsis">{pageName(acct)}</h1>
+            <span className="tiny faint">{PF[acct.platform]?.label}{acct.brand?.name ? ` · ${acct.brand.name}` : ''}{data?.updated_at ? ` · updated ${relTime(data.updated_at)}` : ''}{acct.profile_url ? <> · <a href={acct.profile_url} target="_blank" rel="noreferrer">open ↗</a></> : null}</span>
           </div>
         </div>
         {loading && <Spinner />}
-        <div class="grow" />
+        <div className="grow" />
         <Seg value={days} onChange={setDays} options={PERIODS} />
         {refresh}
         {tabs}
@@ -164,7 +164,7 @@ export function PageDashboard({ acct, tabs, refresh }) {
       <PageSwitcher current={acct.id} />
     </>
   );
-  if (!data) return <>{head}<div class="skeleton" style={{ height: 340 }} /></>;
+  if (!data) return <>{head}<div className="skeleton" style={{ height: 340 }} /></>;
 
   const t = data.totals, pv = data.previous;
   const f = data.followers.filter((x) => x.account_id === acct.id);
@@ -207,102 +207,102 @@ export function PageDashboard({ acct, tabs, refresh }) {
   return (
     <>
       {head}
-      <section class="card hero">
-        <div class="metric-tabs" role="tablist" aria-label="Metrics">
+      <Card className="hero">
+        <div className="metric-tabs" role="tablist" aria-label="Metrics">
           {metrics.map((m) => (
-            <button key={m.key} role="tab" aria-selected={m.key === cur.key} class={`metric-tab ${m.key === cur.key ? 'on' : ''}`} onClick={() => setMetric(m.key)}>
-              <span class="mt-label">{m.label}</span>
-              <span class="mt-value num" title={exact(m.value)}>{m.display ?? fmtNum(m.value)}</span>
-              <span class="mt-sub">{m.sub ? <span class="faint">{m.sub}</span> : m.change != null ? <><Change value={m.change} suffix={m.suffix} /><span class="faint"> vs prior {days}d</span></> : <span class="faint">&nbsp;</span>}</span>
+            <button key={m.key} role="tab" aria-selected={m.key === cur.key} className={`metric-tab ${m.key === cur.key ? 'on' : ''}`} onClick={() => setMetric(m.key)}>
+              <span className="mt-label">{m.label}</span>
+              <span className="mt-value num" title={exact(m.value)}>{m.display ?? fmtNum(m.value)}</span>
+              <span className="mt-sub">{m.sub ? <span className="faint">{m.sub}</span> : m.change != null ? <><Change value={m.change} suffix={m.suffix} /><span className="faint"> vs prior {days}d</span></> : <span className="faint">&nbsp;</span>}</span>
             </button>
           ))}
         </div>
-        <div class="hero-chart">
+        <div className="hero-chart">
           {cur.points.filter((p) => p.y != null).length > 1
             ? <LineChart series={series} area height={240} xFmt={xFmt} yFmt={cur.yFmt} markers={cur.key === 'followers' || cur.key === 'reach' || cur.key === 'views' ? marks : null} ariaLabel={`${cur.label} for ${pageName(acct)}`} />
-            : <p class="small muted" style={{ margin: '40px 0', textAlign: 'center' }}>Not enough data for this chart yet. It fills in as posts go out and stats come back.</p>}
-          <div class="row wrap" style={{ gap: 12, marginTop: 6 }}>
-            <span class="tiny faint grow">{cur.note}{cur.key === 'reach' || (cur.key === 'views' && hasDailyViews) ? ' (Meta and Google share the last 30 days)' : ''}. {marks.length > 0 && (cur.key !== 'eng' && cur.key !== 'posts') ? 'Ticks on the axis mark each post.' : ''}</span>
-            {cur.prev && <label class="tiny row" style={{ gap: 6, cursor: 'pointer' }}><input type="checkbox" checked={compare} onChange={(e) => { setCompare(e.currentTarget.checked); store.set('pr:compare', e.currentTarget.checked); }} /> Compare with previous {days} days</label>}
+            : <p className="small muted" style={{ margin: '40px 0', textAlign: 'center' }}>Not enough data for this chart yet. It fills in as posts go out and stats come back.</p>}
+          <div className="row wrap" style={{ gap: 12, marginTop: 6 }}>
+            <span className="tiny faint" style={{ flex: '1 1 240px' }}>{cur.note}{cur.key === 'reach' || (cur.key === 'views' && hasDailyViews) ? ' (Meta and Google share the last 30 days)' : ''}. {marks.length > 0 && (cur.key !== 'eng' && cur.key !== 'posts') ? 'Ticks on the axis mark each post.' : ''}</span>
+            {cur.prev && <Check label={`Compare with previous ${days} days`} checked={compare} onChange={(on) => { setCompare(on); store.set('pr:compare', on); }} />}
           </div>
         </div>
-      </section>
+      </Card>
 
       {data.recent?.length > 0 && (
-        <section class="card pad" style={{ marginBottom: 14 }}>
-          <div class="row"><h2 class="grow" style={{ margin: 0 }}>Latest posts</h2><span class="tiny faint">views at 24 hours, against this page's typical</span></div>
-          <div class="recent-strip">
+        <Card pad style={{ marginBottom: 14 }}>
+          <div className="row"><h2 className="grow" style={{ margin: 0 }}>Latest posts</h2><span className="tiny faint">views at 24 hours, against this page's typical</span></div>
+          <div className="recent-strip">
             {data.recent.map((p) => {
               const fresh = p.age_h < 24;
               return (
-                <button key={p.id} class="recent-card" onClick={() => openPost(p.id)} title={p.title || p.caption}>
-                  <span class="recent-thumb">{p.thumb ? <img src={p.thumb} alt="" loading="lazy" /> : <span class="top-ph">{KIND[p.kind]}</span>}{fresh && <span class="live-dot" title="Under 24 hours old">LIVE</span>}</span>
-                  <span class="recent-body">
-                    <span class="tiny faint">{KIND[p.kind]} · {relTime(p.published_at)}</span>
-                    <b class="num" title={exact(fresh ? p.metrics?.views : p.views_24h)}>{fmtNum(fresh ? p.metrics?.views : p.views_24h ?? p.metrics?.views)}</b>
-                    <span class="tiny faint">{fresh ? `so far · typical at 24 h ${p.typical_24h != null ? fmtNum(p.typical_24h) : '–'}` : p.views_24h != null ? `at 24 h · now ${fmtNum(p.metrics?.views)}` : `views · now`}</span>
-                    {fresh ? (p.typical_24h ? <span class="recent-bar"><span style={{ width: `${Math.min(100, ((p.metrics?.views || 0) / p.typical_24h) * 100)}%` }} /></span> : null) : <Typical v={p.vs_typical_24h} />}
+                <button key={p.id} className="recent-card" onClick={() => openPost(p.id)} title={p.title || p.caption}>
+                  <span className="recent-thumb">{p.thumb ? <img src={p.thumb} alt="" loading="lazy" /> : <span className="top-ph">{KIND[p.kind]}</span>}{fresh && <span className="live-dot" title="Under 24 hours old">LIVE</span>}</span>
+                  <span className="recent-body">
+                    <span className="tiny faint">{KIND[p.kind]} · {relTime(p.published_at)}</span>
+                    <b className="num" title={exact(fresh ? p.metrics?.views : p.views_24h)}>{fmtNum(fresh ? p.metrics?.views : p.views_24h ?? p.metrics?.views)}</b>
+                    <span className="tiny faint">{fresh ? `so far · typical at 24 h ${p.typical_24h != null ? fmtNum(p.typical_24h) : '–'}` : p.views_24h != null ? `at 24 h · now ${fmtNum(p.metrics?.views)}` : `views · now`}</span>
+                    {fresh ? (p.typical_24h ? <span className="recent-bar"><span style={{ width: `${Math.min(100, ((p.metrics?.views || 0) / p.typical_24h) * 100)}%` }} /></span> : null) : <Typical v={p.vs_typical_24h} />}
                   </span>
                 </button>
               );
             })}
           </div>
-        </section>
+        </Card>
       )}
 
-      <div class="an-grid">
-        <section class="card pad">
-          <div class="row"><h2 class="grow">Top content</h2><span class="tiny faint">most views · {days}d</span></div>
-          {data.top_posts.length === 0 ? <p class="small muted">No posts in this period.</p> : (
-            <div class="top-grid">
+      <div className="an-grid">
+        <Card pad>
+          <div className="row"><h2 className="grow">Top content</h2><span className="tiny faint">most views · {days}d</span></div>
+          {data.top_posts.length === 0 ? <p className="small muted">No posts in this period.</p> : (
+            <div className="top-grid">
               {data.top_posts.slice(0, 8).map((p, i) => (
-                <button key={p.id} class="top-tile" onClick={() => openPost(p.id)} title={p.title || p.caption}>
-                  {p.thumb ? <img src={p.thumb} alt="" loading="lazy" /> : <span class="top-ph">{KIND[p.kind]}</span>}
-                  <span class="top-rank">{i + 1}</span>
-                  <span class="top-over"><b class="num">{fmtNum(p.metrics?.views)}</b><span>{relTime(p.published_at)}</span></span>
+                <button key={p.id} className="top-tile" onClick={() => openPost(p.id)} title={p.title || p.caption}>
+                  {p.thumb ? <img src={p.thumb} alt="" loading="lazy" /> : <span className="top-ph">{KIND[p.kind]}</span>}
+                  <span className="top-rank">{i + 1}</span>
+                  <span className="top-over"><b className="num">{fmtNum(p.metrics?.views)}</b><span>{relTime(p.published_at)}</span></span>
                 </button>
               ))}
             </div>
           )}
-        </section>
-        <section class="card pad">
+        </Card>
+        <Card pad>
           <h2>How people watch</h2>
-          <div class="stat-list">
-            {acct.platform === 'instagram' && <div><span class="faint small">Avg skip rate (first 3 s)</span><b class="num">{per(t.skip_rate)}</b><Change value={t.skip_rate != null && pv.skip_rate != null ? t.skip_rate - pv.skip_rate : null} invert suffix=" pts" /></div>}
-            <div><span class="faint small">Avg watch time</span><b class="num">{fmtSec(t.avg_watch_s)}</b><Change value={pv.avg_watch_s ? pct(t.avg_watch_s, pv.avg_watch_s) : null} /></div>
-            {acct.platform !== 'youtube' && <div><span class="faint small">Shares</span><b class="num">{fmtNum(t.shares)}</b><Change value={pct(t.shares, pv.shares)} /></div>}
-            {acct.platform === 'instagram' && <div><span class="faint small">Saves</span><b class="num">{fmtNum(t.saves)}</b><Change value={pct(t.saves, pv.saves)} /></div>}
-            <div><span class="faint small">{acct.platform === 'facebook' ? 'Reactions' : 'Likes'}</span><b class="num">{fmtNum(t.likes)}</b><Change value={pct(t.likes, pv.likes)} /></div>
-            <div><span class="faint small">Comments</span><b class="num">{fmtNum(t.comments)}</b><Change value={pct(t.comments, pv.comments)} /></div>
+          <div className="stat-list">
+            {acct.platform === 'instagram' && <div><span className="faint small">Avg skip rate (first 3 s)</span><b className="num">{per(t.skip_rate)}</b><Change value={t.skip_rate != null && pv.skip_rate != null ? t.skip_rate - pv.skip_rate : null} invert suffix=" pts" /></div>}
+            <div><span className="faint small">Avg watch time</span><b className="num">{fmtSec(t.avg_watch_s)}</b><Change value={pv.avg_watch_s ? pct(t.avg_watch_s, pv.avg_watch_s) : null} /></div>
+            {acct.platform !== 'youtube' && <div><span className="faint small">Shares</span><b className="num">{fmtNum(t.shares)}</b><Change value={pct(t.shares, pv.shares)} /></div>}
+            {acct.platform === 'instagram' && <div><span className="faint small">Saves</span><b className="num">{fmtNum(t.saves)}</b><Change value={pct(t.saves, pv.saves)} /></div>}
+            <div><span className="faint small">{acct.platform === 'facebook' ? 'Reactions' : 'Likes'}</span><b className="num">{fmtNum(t.likes)}</b><Change value={pct(t.likes, pv.likes)} /></div>
+            <div><span className="faint small">Comments</span><b className="num">{fmtNum(t.comments)}</b><Change value={pct(t.comments, pv.comments)} /></div>
           </div>
           {data.formats?.length > 0 && (
             <>
-              <div class="divider" />
-              <div class="label">By format · {days}d</div>
-              <table class="table compact">
-                <thead><tr><th>Format</th><th class="r">Posts</th><th class="r">Median views</th><th class="r">Eng.</th></tr></thead>
-                <tbody>{data.formats.map((x) => <tr key={x.kind}><td>{KIND[x.kind] || x.kind}</td><td class="r">{x.posts}</td><td class="r num">{fmtNum(x.median_views)}</td><td class="r">{per(x.eng_rate)}</td></tr>)}</tbody>
+              <div className="divider" />
+              <div className="label">By format · {days}d</div>
+              <table className="table compact">
+                <thead><tr><th>Format</th><th className="r">Posts</th><th className="r">Median views</th><th className="r">Eng.</th></tr></thead>
+                <tbody>{data.formats.map((x) => <tr key={x.kind}><td>{KIND[x.kind] || x.kind}</td><td className="r">{x.posts}</td><td className="r num">{fmtNum(x.median_views)}</td><td className="r">{per(x.eng_rate)}</td></tr>)}</tbody>
               </table>
             </>
           )}
           {data.best_hours.length > 0 && (
             <>
-              <div class="divider" />
-              <div class="label">Best hours to post (last 90 days)</div>
-              <div class="row wrap" style={{ gap: 6 }}>
-                {data.best_hours.map((h) => <span key={h.hour} class="pill" title={`${h.posts} posts`}>{new Intl.DateTimeFormat('en', { hour: 'numeric' }).format(new Date(2020, 0, 1, h.hour))} · {fmtNum(h.avg_views)}</span>)}
+              <div className="divider" />
+              <div className="label">Best hours to post (last 90 days)</div>
+              <div className="row wrap" style={{ gap: 6 }}>
+                {data.best_hours.map((h) => <Pill key={h.hour} title={`${h.posts} posts`}>{new Intl.DateTimeFormat('en', { hour: 'numeric' }).format(new Date(2020, 0, 1, h.hour))} · {fmtNum(h.avg_views)}</Pill>)}
               </div>
             </>
           )}
-        </section>
+        </Card>
       </div>
 
       <ContentTable acct={acct} days={days} onOpen={openPost} typicalKinds={kinds} />
 
-      <section class="card pad" style={{ marginTop: 14 }}>
+      <Card pad style={{ marginTop: 14 }}>
         <h2>Audience & daily activity</h2>
         <AccountAudience bare acct={{ ...acct, avatar: acct.profile_picture_url, brand: acct.brand?.name }} items={items} />
-      </section>
+      </Card>
     </>
   );
 }
@@ -342,7 +342,7 @@ function ContentTable({ acct, days, onOpen }) {
   const label = (c) => c.pfLabel?.[acct.platform] || c.label;
   const toggleCol = (k) => { const next = hidden.includes(k) ? hidden.filter((x) => x !== k) : [...hidden, k]; setHidden(next); store.set(`pr:ct-cols:${acct.id}`, next); };
   const head = (k, text, title) => (
-    <th class={`r sortable ${sort.key === k ? 'on' : ''}`} aria-sort={sort.key === k ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} title={title}>
+    <th className={`r sortable ${sort.key === k ? 'on' : ''}`} aria-sort={sort.key === k ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} title={title}>
       <button onClick={() => setSort((s) => ({ key: k, dir: s.key === k && s.dir === 'desc' ? 'asc' : 'desc' }))}>{text}{sort.key === k ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}</button>
     </th>
   );
@@ -372,35 +372,35 @@ function ContentTable({ acct, days, onOpen }) {
   };
   const pages = data ? Math.max(1, Math.ceil(data.total / size)) : 1;
   return (
-    <section class="card pad content-table" style={{ marginTop: 14 }}>
-      <div class="ct-bar">
-        <h2 style={{ margin: 0 }}>All content <span class="faint small">{data ? `${fmtNum(data.total)} posts · ${days}d` : ''}</span></h2>
+    <Card pad className="content-table" style={{ marginTop: 14 }}>
+      <div className="ct-bar">
+        <h2 style={{ margin: 0 }}>All content <span className="faint small">{data ? `${fmtNum(data.total)} posts · ${days}d` : ''}</span></h2>
         {loading && <Spinner />}
-        <span class="grow" />
-        <input class="input sm" type="search" placeholder="Search captions" value={qLive} onInput={(e) => setQLive(e.currentTarget.value)} aria-label="Search captions" />
-        <select class="select sm" value={sort.key} onChange={(e) => setSort({ key: e.currentTarget.value, dir: 'desc' })} aria-label="Sort">
+        <span className="grow" />
+        <TextField className="sm" type="search" placeholder="Search captions" value={qLive} onChange={(e) => setQLive(e.currentTarget.value)} aria-label="Search captions" />
+        <select className="select sm" value={sort.key} onChange={(e) => setSort({ key: e.currentTarget.value, dir: 'desc' })} aria-label="Sort">
           {SORTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           {!SORTS.some((o) => o.value === sort.key) && <option value={sort.key}>By {label(COLS.find((c) => c.key === sort.key) || { label: sort.key })}</option>}
         </select>
-        <span class="ct-pick">
-          <button class="btn sm" onClick={() => setPicker((v) => !v)} aria-expanded={picker}>Columns</button>
+        <span className="ct-pick">
+          <Btn size="sm" onClick={() => setPicker((v) => !v)} aria-expanded={picker}>Columns</Btn>
           {picker && (
-            <span class="ct-pick-menu card">
-              {avail.map((c) => <label key={c.key} class="row small" style={{ gap: 8 }}><input type="checkbox" checked={!hidden.includes(c.key)} onChange={() => toggleCol(c.key)} />{label(c)}</label>)}
+            <span className="ct-pick-menu card">
+              {avail.map((c) => <Check key={c.key} label={label(c)} checked={!hidden.includes(c.key)} onChange={() => toggleCol(c.key)} />)}
             </span>
           )}
         </span>
-        <button class="btn sm" disabled={exporting || !data?.total} onClick={exportCsv} title="Download every post in this view as CSV">{exporting ? <Spinner /> : <Icon name="download" size={14} />}<span class="hide-sm"> CSV</span></button>
+        <Btn size="sm" disabled={exporting || !data?.total} onClick={exportCsv} title="Download every post in this view as CSV">{exporting ? <Spinner /> : <Icon name="download" size={14} />}<span className="hide-sm"> CSV</span></Btn>
       </div>
       {data?.kinds?.length > 1 && (
-        <div class="row wrap" style={{ gap: 6, margin: '10px 0 0' }}>
-          {[{ value: '', label: 'All formats' }, ...data.kinds.map((k) => ({ value: k, label: KIND[k] || k }))].map((o) => <button key={o.value} class={`chip-filter ${kind === o.value ? 'on' : ''}`} onClick={() => setKind(o.value)}>{o.label}</button>)}
+        <div className="row wrap" style={{ gap: 6, margin: '10px 0 0' }}>
+          {[{ value: '', label: 'All formats' }, ...data.kinds.map((k) => ({ value: k, label: KIND[k] || k }))].map((o) => <Chip key={o.value} on={kind === o.value} onClick={() => setKind(o.value)}>{o.label}</Chip>)}
         </div>
       )}
-      <p class="tiny faint" style={{ margin: '10px 0 8px' }}>The badge compares each post with this page's usual range for that format (the middle half of its last 30 posts). Pages need 5 earlier posts of a format before it shows.</p>
+      <p className="tiny faint" style={{ margin: '10px 0 8px' }}>The badge compares each post with this page's usual range for that format (the middle half of its last 30 posts). Pages need 5 earlier posts of a format before it shows.</p>
 
-      <div class="table-wrap ct-table">
-        <table class="table">
+      <div className="table-wrap ct-table">
+        <table className="table">
           <thead>
             <tr>
               <th>Post</th>
@@ -410,48 +410,48 @@ function ContentTable({ acct, days, onOpen }) {
           </thead>
           <tbody>
             {(data?.rows || []).map((r) => (
-              <tr key={r.id} class="click" onClick={() => onOpen(r.id)}>
+              <tr key={r.id} className="click" onClick={() => onOpen(r.id)}>
                 <td>
-                  <div class="row" style={{ gap: 8 }}>
-                    {r.thumb ? <img class="ct-thumb" src={r.thumb} alt="" loading="lazy" /> : <span class="ct-thumb" />}
+                  <div className="row" style={{ gap: 8 }}>
+                    {r.thumb ? <img className="ct-thumb" src={r.thumb} alt="" loading="lazy" /> : <span className="ct-thumb" />}
                     <div style={{ minWidth: 0 }}>
-                      <div class="small ellipsis ct-cap">{r.title || r.caption || <span class="faint">No caption</span>}</div>
-                      <div class="row" style={{ gap: 6 }}><span class="tiny faint">{KIND[r.kind]}</span><Typical v={r.vs_typical} /></div>
+                      <div className="small ellipsis ct-cap">{r.title || r.caption || <span className="faint">No caption</span>}</div>
+                      <div className="row" style={{ gap: 6 }}><span className="tiny faint">{KIND[r.kind]}</span><Typical v={r.vs_typical} /></div>
                     </div>
                   </div>
                 </td>
-                <td class="r small faint" title={new Date(r.published_at).toLocaleString()}>{fmtDate(new Date(r.published_at), { day: 'numeric', month: 'short' })}</td>
-                {cols.map((c) => <td key={c.key} class={`r num ${c.key === sort.key ? 'sorted' : ''} ${c.key === 'trending' && r.gained_24h > 0 ? 'up' : ''}`} title={exact(raw(r, c.key))}>{val(r, c.key)}</td>)}
+                <td className="r small faint" title={new Date(r.published_at).toLocaleString()}>{fmtDate(new Date(r.published_at), { day: 'numeric', month: 'short' })}</td>
+                {cols.map((c) => <td key={c.key} className={`r num ${c.key === sort.key ? 'sorted' : ''} ${c.key === 'trending' && r.gained_24h > 0 ? 'up' : ''}`} title={exact(raw(r, c.key))}>{val(r, c.key)}</td>)}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
 
-      <div class="ct-cards">
+      <div className="ct-cards">
         {(data?.rows || []).map((r) => (
-          <button key={r.id} class="ct-card" onClick={() => onOpen(r.id)}>
-            {r.thumb ? <img class="ct-thumb" src={r.thumb} alt="" loading="lazy" /> : <span class="ct-thumb" />}
-            <span class="grow" style={{ minWidth: 0 }}>
-              <span class="small ellipsis" style={{ display: 'block' }}>{r.title || r.caption || 'No caption'}</span>
-              <span class="row tiny faint" style={{ gap: 6 }}>{KIND[r.kind]} · {fmtDate(new Date(r.published_at), { day: 'numeric', month: 'short' })}<Typical v={r.vs_typical} short /></span>
-              <span class="ct-card-stats">{cols.slice(0, 4).map((c) => <span key={c.key}><b class="num">{val(r, c.key)}</b> <span class="faint">{label(c).toLowerCase()}</span></span>)}</span>
+          <button key={r.id} className="ct-card" onClick={() => onOpen(r.id)}>
+            {r.thumb ? <img className="ct-thumb" src={r.thumb} alt="" loading="lazy" /> : <span className="ct-thumb" />}
+            <span className="grow" style={{ minWidth: 0 }}>
+              <span className="small ellipsis" style={{ display: 'block' }}>{r.title || r.caption || 'No caption'}</span>
+              <span className="row tiny faint" style={{ gap: 6 }}>{KIND[r.kind]} · {fmtDate(new Date(r.published_at), { day: 'numeric', month: 'short' })}<Typical v={r.vs_typical} short /></span>
+              <span className="ct-card-stats">{cols.slice(0, 4).map((c) => <span key={c.key}><b className="num">{val(r, c.key)}</b> <span className="faint">{label(c).toLowerCase()}</span></span>)}</span>
             </span>
           </button>
         ))}
       </div>
 
-      {data && data.total === 0 && <p class="small muted" style={{ textAlign: 'center' }}>No posts match. Try a longer period or clear the search.</p>}
+      {data && data.total === 0 && <p className="small muted" style={{ textAlign: 'center' }}>No posts match. Try a longer period or clear the search.</p>}
       {data && data.total > 0 && (
-        <div class="row wrap" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
-          <select class="select sm" value={size} onChange={(e) => { const n = Number(e.currentTarget.value); setSize(n); store.set('pr:ct-size', n); }} aria-label="Posts per page">
+        <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
+          <select className="select sm" value={size} onChange={(e) => { const n = Number(e.currentTarget.value); setSize(n); store.set('pr:ct-size', n); }} aria-label="Posts per page">
             {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n} per page</option>)}
           </select>
-          <span class="tiny faint">{page * size + 1}–{Math.min(data.total, (page + 1) * size)} of {fmtNum(data.total)}</span>
-          <button class="btn sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)} aria-label="Previous page"><Icon name="chevL" size={14} /></button>
-          <button class="btn sm" disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)} aria-label="Next page"><Icon name="chevR" size={14} /></button>
+          <span className="tiny faint">{page * size + 1}–{Math.min(data.total, (page + 1) * size)} of {fmtNum(data.total)}</span>
+          <Btn size="sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)} aria-label="Previous page"><Icon name="chevL" size={14} /></Btn>
+          <Btn size="sm" disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)} aria-label="Next page"><Icon name="chevR" size={14} /></Btn>
         </div>
       )}
-    </section>
+    </Card>
   );
 }

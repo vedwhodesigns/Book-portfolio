@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, putToStorage, fmtDateTime, relTime } from '../api.js';
-import { useApp, useAsync, Icon, Spinner, Empty, Drawer, Modal, Seg, PfMark } from '../ui.jsx';
+import { useApp, useAsync, Icon, Spinner, Empty, Seg, PfMark, Btn, Card, Notice, Pill, TextBox, TextField, Chip, Check } from '../ui.jsx';
+import { Drawer, Modal } from '../overlays.jsx';
 import BoardView from './Board.jsx';
 
 const STAGES = [
@@ -19,7 +20,7 @@ function useBrand() {
 
 function BrandPicker({ brands, value, onChange, all = true }) {
   return (
-    <select class="select" style={{ width: 'auto', minWidth: 170 }} value={value} onChange={(e) => onChange(e.currentTarget.value)} aria-label="Brand">
+    <select className="select" style={{ width: 'auto', minWidth: 170 }} value={value} onChange={(e) => onChange(e.currentTarget.value)} aria-label="Brand">
       {all && <option value="">All brands</option>}
       {!all && <option value="">No brand</option>}
       {brands.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
@@ -53,42 +54,42 @@ function RefCard({ r, onChanged, onPick, picking, boards }) {
     try { await api(`planner/boards/${boardId}/items`, { method: 'POST', body: { kind: 'ref', ref_id: r.id } }); toast('Pinned on the board'); } catch (e) { toast(e.message, 'bad'); }
   };
   return (
-    <div class={`ref-card ${picking ? 'picking' : ''}`} onClick={picking ? () => onPick(r) : undefined}>
-      <div class={`ref-thumb ${r.kind === 'note' && !r.thumb_url ? 'is-note' : ''}`} style={r.kind === 'color' ? { background: r.color } : undefined}>
-        {r.thumb_url ? <img src={r.thumb_url} alt="" loading="lazy" /> : r.kind === 'color' ? <span class="hex">{r.color}</span> : r.kind === 'note' ? <span class="note-txt">{r.note || r.title}</span> : <Icon name="link" size={22} />}
-        {r.platform && r.platform !== 'upload' && r.platform !== 'web' && <span class="pf"><PfMark platform={r.platform} size={18} /></span>}
-        {r.status === 'suggested' && <span class="sug">Suggested</span>}
+    <div className={`ref-card ${picking ? 'picking' : ''}`} onClick={picking ? () => onPick(r) : undefined}>
+      <div className={`ref-thumb ${r.kind === 'note' && !r.thumb_url ? 'is-note' : ''}`} style={r.kind === 'color' ? { background: r.color } : undefined}>
+        {r.thumb_url ? <img src={r.thumb_url} alt="" loading="lazy" /> : r.kind === 'color' ? <span className="hex">{r.color}</span> : r.kind === 'note' ? <span className="note-txt">{r.note || r.title}</span> : <Icon name="link" size={22} />}
+        {r.platform && r.platform !== 'upload' && r.platform !== 'web' && <span className="pf"><PfMark platform={r.platform} size={18} /></span>}
+        {r.status === 'suggested' && <span className="sug">Suggested</span>}
       </div>
-      <div class="ref-body">
-        {(r.title || r.author) && <div class="small ellipsis2" style={{ fontWeight: 600 }}>{r.title || r.url}</div>}
-        {r.author && <div class="tiny faint">@{r.author}</div>}
-        {!edit && r.note && r.kind !== 'note' && <div class="tiny muted ellipsis2">{r.note}</div>}
-        {!edit && r.tags.length > 0 && <div class="row wrap" style={{ gap: 4 }}>{r.tags.map((t) => <span key={t} class="tag">{t}</span>)}</div>}
+      <div className="ref-body">
+        {(r.title || r.author) && <div className="small ellipsis2" style={{ fontWeight: 600 }}>{r.title || r.url}</div>}
+        {r.author && <div className="tiny faint">@{r.author}</div>}
+        {!edit && r.note && r.kind !== 'note' && <div className="tiny muted ellipsis2">{r.note}</div>}
+        {!edit && r.tags.length > 0 && <div className="row wrap" style={{ gap: 4 }}>{r.tags.map((t) => <span key={t} className="tag">{t}</span>)}</div>}
         {edit && (
-          <div class="col" style={{ gap: 6 }} onClick={(e) => e.stopPropagation()}>
-            <input class="input" placeholder="tags, comma separated" value={tags} onInput={(e) => setTags(e.currentTarget.value)} />
-            <textarea class="textarea" style={{ minHeight: 60 }} placeholder="What to take from it" value={note} onInput={(e) => setNote(e.currentTarget.value)} />
-            <div class="row"><button class="btn sm primary" onClick={() => { save({ tags, note }); setEdit(false); }}>Save</button><button class="btn sm ghost" onClick={() => setEdit(false)}>Cancel</button></div>
+          <div className="col" style={{ gap: 6 }} onClick={(e) => e.stopPropagation()}>
+            <TextField placeholder="tags, comma separated" value={tags} onChange={(e) => setTags(e.currentTarget.value)} />
+            <TextBox style={{ minHeight: 60 }} placeholder="What to take from it" value={note} onChange={(e) => setNote(e.currentTarget.value)} />
+            <div className="row"><Btn size="sm" kind="primary" onClick={() => { save({ tags, note }); setEdit(false); }}>Save</Btn><Btn size="sm" kind="ghost" onClick={() => setEdit(false)}>Cancel</Btn></div>
           </div>
         )}
         {!picking && !edit && (
-          <div class="row ref-actions" onClick={(e) => e.stopPropagation()}>
+          <div className="row ref-actions" onClick={(e) => e.stopPropagation()}>
             {r.status === 'suggested' ? (
               <>
-                <button class="btn sm primary" onClick={() => save({ status: 'kept' })}><Icon name="check" size={14} /> Keep</button>
-                <button class="btn sm ghost" onClick={() => api(`planner/refs/${r.id}`, { method: 'DELETE' }).then(onChanged)}>Discard</button>
+                <Btn size="sm" kind="primary" onClick={() => save({ status: 'kept' })}><Icon name="check" size={14} /> Keep</Btn>
+                <Btn size="sm" kind="ghost" onClick={() => api(`planner/refs/${r.id}`, { method: 'DELETE' }).then(onChanged)}>Discard</Btn>
               </>
             ) : (
               <>
-                {r.url && r.kind === 'link' && <a class="btn sm ghost icon" href={r.url} target="_blank" rel="noreferrer" aria-label="Open"><Icon name="external" size={14} /></a>}
-                <button class="btn sm ghost" onClick={() => setEdit(true)}>Edit</button>
+                {r.url && r.kind === 'link' && <Btn size="sm" kind="ghost" iconOnly href={r.url} target="_blank" rel="noreferrer" aria-label="Open"><Icon name="external" size={14} /></Btn>}
+                <Btn size="sm" kind="ghost" onClick={() => setEdit(true)}>Edit</Btn>
                 {boards?.length > 0 && (
-                  <select class="select sm-select" value="" onChange={(e) => toBoard(e.currentTarget.value)} aria-label="Pin on board">
+                  <select className="select sm-select" value="" onChange={(e) => toBoard(e.currentTarget.value)} aria-label="Pin on board">
                     <option value="">Pin on…</option>
                     {boards.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                   </select>
                 )}
-                <button class="btn sm ghost icon danger" aria-label="Delete" onClick={() => confirm('Delete this reference?') && api(`planner/refs/${r.id}`, { method: 'DELETE' }).then(onChanged)}><Icon name="trash" size={14} /></button>
+                <Btn size="sm" kind="ghost" iconOnly danger aria-label="Delete" onClick={() => confirm('Delete this reference?') && api(`planner/refs/${r.id}`, { method: 'DELETE' }).then(onChanged)}><Icon name="trash" size={14} /></Btn>
               </>
             )}
           </div>
@@ -118,23 +119,23 @@ function AddRefBar({ brand, onAdded, extra = {} }) {
   };
   const isColor = /^#?[0-9a-f]{6}$/i.test(url.trim());
   return (
-    <div class="card pad col" style={{ gap: 8, marginBottom: 14 }}
+    <Card pad className="col" style={{ gap: 8, marginBottom: 14 }}
       onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload([...e.dataTransfer.files]); }}
       onPaste={(e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); upload(fs); } }}>
-      <div class="row wrap" style={{ gap: 8 }}>
-        <input class="input grow" style={{ minWidth: 220 }} placeholder="Paste an Instagram / YouTube / TikTok / web link, a #colour — or drop or paste images here" value={url} onInput={(e) => setUrl(e.currentTarget.value)}
+      <div className="row wrap" style={{ gap: 8 }}>
+        <TextField className="grow" style={{ minWidth: 220 }} placeholder="Paste an Instagram / YouTube / TikTok / web link, a #colour — or drop or paste images here" value={url} onChange={(e) => setUrl(e.currentTarget.value)}
           onKeyDown={(e) => e.key === 'Enter' && url.trim() && add(isColor ? { kind: 'color', color: url.trim() } : { kind: 'link', url: url.trim() })} />
-        <button class="btn primary" disabled={busy || !url.trim()} onClick={() => add(isColor ? { kind: 'color', color: url.trim() } : { kind: 'link', url: url.trim() })}>{busy ? <Spinner /> : 'Save'}</button>
-        <button class="btn" disabled={busy} onClick={() => fileRef.current.click()}><Icon name="upload" size={15} /> Images</button>
-        <button class="btn ghost" disabled={busy || !note.trim()} onClick={() => add({ kind: 'note', note })} title="Save the note on its own">Note only</button>
-        <input ref={fileRef} type="file" multiple accept="image/*" class="hidden" onChange={(e) => { upload([...e.currentTarget.files]); e.currentTarget.value = ''; }} />
+        <Btn kind="primary" disabled={busy || !url.trim()} onClick={() => add(isColor ? { kind: 'color', color: url.trim() } : { kind: 'link', url: url.trim() })}>{busy ? <Spinner /> : 'Save'}</Btn>
+        <Btn disabled={busy} onClick={() => fileRef.current.click()}><Icon name="upload" size={15} /> Images</Btn>
+        <Btn kind="ghost" disabled={busy || !note.trim()} onClick={() => add({ kind: 'note', note })} title="Save the note on its own">Note only</Btn>
+        <input ref={fileRef} type="file" multiple accept="image/*" className="hidden" onChange={(e) => { upload([...e.currentTarget.files]); e.currentTarget.value = ''; }} />
       </div>
-      <div class="row wrap" style={{ gap: 8 }}>
-        <input class="input" style={{ flex: '1 1 200px' }} placeholder="Tags: hook, lighting, thumbnail…" value={tags} onInput={(e) => setTags(e.currentTarget.value)} list="ref-tags" />
-        <input class="input" style={{ flex: '2 1 260px' }} placeholder="Why it's a good reference (optional)" value={note} onInput={(e) => setNote(e.currentTarget.value)} />
+      <div className="row wrap" style={{ gap: 8 }}>
+        <TextField style={{ flex: '1 1 200px' }} placeholder="Tags: hook, lighting, thumbnail…" value={tags} onChange={(e) => setTags(e.currentTarget.value)} list="ref-tags" />
+        <TextField style={{ flex: '2 1 260px' }} placeholder="Why it's a good reference (optional)" value={note} onChange={(e) => setNote(e.currentTarget.value)} />
         <datalist id="ref-tags">{TAG_SUGGEST.map((t) => <option key={t} value={t} />)}</datalist>
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -151,21 +152,21 @@ function RefsTab({ brand, picking, onPick, ideaId }) {
     <>
       {!picking && <AddRefBar brand={brand} onAdded={reload} extra={ideaId ? { idea_id: ideaId } : {}} />}
       {sugg.data?.length > 0 && (
-        <section class="card pad" style={{ marginBottom: 14 }}>
-          <h2 class="row"><Icon name="sparkle" size={15} /> Suggested by Claude <span class="pill info">{sugg.data.length}</span></h2>
-          <div class="ref-grid">{sugg.data.map((r) => <RefCard key={r.id} r={r} onChanged={reload} />)}</div>
-        </section>
+        <Card pad style={{ marginBottom: 14 }}>
+          <h2 className="row"><Icon name="sparkle" size={15} /> Suggested by Claude <Pill tone="info">{sugg.data.length}</Pill></h2>
+          <div className="ref-grid">{sugg.data.map((r) => <RefCard key={r.id} r={r} onChanged={reload} />)}</div>
+        </Card>
       )}
-      <div class="row wrap" style={{ gap: 8, marginBottom: 12 }}>
-        <input class="input" style={{ maxWidth: 260 }} placeholder="Search references" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
-        <div class="row wrap" style={{ gap: 4 }}>
-          <button class={`tag-btn ${!tag ? 'on' : ''}`} onClick={() => setTag('')}>All</button>
-          {(tags.data || []).slice(0, 18).map((t) => <button key={t.tag} class={`tag-btn ${tag === t.tag ? 'on' : ''}`} onClick={() => setTag(tag === t.tag ? '' : t.tag)}>{t.tag} <span class="faint">{t.n}</span></button>)}
+      <div className="row wrap" style={{ gap: 8, marginBottom: 12 }}>
+        <TextField style={{ maxWidth: 260 }} placeholder="Search references" value={q} onChange={(e) => setQ(e.currentTarget.value)} />
+        <div className="row wrap" style={{ gap: 4 }}>
+          <Chip on={!tag} onClick={() => setTag('')}>All</Chip>
+          {(tags.data || []).slice(0, 18).map((t) => <Chip key={t.tag} on={tag === t.tag} onClick={() => setTag(tag === t.tag ? '' : t.tag)}>{t.tag} <span className="faint">{t.n}</span></Chip>)}
         </div>
       </div>
-      {refs.loading && !refs.data ? <div class="empty"><Spinner /></div>
-        : !refs.data?.length ? <div class="card"><Empty icon="image" title="No references yet">Paste a link to a reel, Short or TikTok you like, drop in screenshots, or ask Claude to "save this as a hook reference".</Empty></div>
-        : <div class="ref-grid">{refs.data.map((r) => <RefCard key={r.id} r={r} onChanged={reload} picking={picking} onPick={onPick} boards={boards.data} />)}</div>}
+      {refs.loading && !refs.data ? <div className="empty"><Spinner /></div>
+        : !refs.data?.length ? <Card><Empty icon="image" title="No references yet">Paste a link to a reel, Short or TikTok you like, drop in screenshots, or ask Claude to "save this as a hook reference".</Empty></Card>
+        : <div className="ref-grid">{refs.data.map((r) => <RefCard key={r.id} r={r} onChanged={reload} picking={picking} onPick={onPick} boards={boards.data} />)}</div>}
     </>
   );
 }
@@ -203,65 +204,65 @@ function IdeaDrawer({ id, brands, series, onClose, onChanged }) {
   return (
     <Drawer onClose={onClose} title={<b>{f.title || 'Idea'}</b>}
       foot={<>
-        <button class="btn primary" disabled={busy} onClick={() => save()}>{busy ? <Spinner /> : 'Save'}</button>
-        <a class="btn" href="#/compose"><Icon name="plus" size={15} /> New post</a>
-        <span class="grow" />
-        <button class="btn ghost danger icon" aria-label="Delete idea" onClick={() => confirm('Delete this idea?') && api(`planner/ideas/${id}`, { method: 'DELETE' }).then(() => { onChanged(); onClose(); })}><Icon name="trash" size={16} /></button>
+        <Btn kind="primary" disabled={busy} onClick={() => save()}>{busy ? <Spinner /> : 'Save'}</Btn>
+        <Btn href="#/compose"><Icon name="plus" size={15} /> New post</Btn>
+        <span className="grow" />
+        <Btn kind="ghost" danger iconOnly aria-label="Delete idea" onClick={() => confirm('Delete this idea?') && api(`planner/ideas/${id}`, { method: 'DELETE' }).then(() => { onChanged(); onClose(); })}><Icon name="trash" size={16} /></Btn>
       </>}>
-      <div class="col" style={{ gap: 12 }}>
-        <div class="field"><label>Title</label><input class="input" value={f.title} onInput={(e) => set('title', e.currentTarget.value)} /></div>
-        <div class="field"><label>Stage</label><Seg value={f.stage} onChange={(v) => set('stage', v)} options={[...STAGES, ['dropped', 'Dropped']].map(([v, l]) => ({ value: v, label: l }))} /></div>
-        <div class="grid2">
-          <div class="field"><label>Brand</label><BrandPicker brands={brands} value={f.brand || ''} onChange={(v) => set('brand', v)} all={false} /></div>
-          <div class="field"><label>Series & episode</label>
-            <div class="row"><select class="select" value={f.series_id || ''} onChange={(e) => set('series_id', e.currentTarget.value)}>
+      <div className="col" style={{ gap: 12 }}>
+        <TextField label="Title" value={f.title} onChange={(e) => set('title', e.currentTarget.value)} />
+        <div className="field"><label>Stage</label><Seg value={f.stage} onChange={(v) => set('stage', v)} options={[...STAGES, ['dropped', 'Dropped']].map(([v, l]) => ({ value: v, label: l }))} /></div>
+        <div className="grid2">
+          <div className="field"><label>Brand</label><BrandPicker brands={brands} value={f.brand || ''} onChange={(v) => set('brand', v)} all={false} /></div>
+          <div className="field"><label>Series & episode</label>
+            <div className="row"><select className="select" value={f.series_id || ''} onChange={(e) => set('series_id', e.currentTarget.value)}>
               <option value="">No series</option>{brandSeries.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select><input class="input" style={{ width: 70 }} type="number" min="1" placeholder="Ep" value={f.episode ?? ''} onInput={(e) => set('episode', e.currentTarget.value === '' ? null : Number(e.currentTarget.value))} /></div>
+            </select><input className="input" style={{ width: 70 }} type="number" min="1" placeholder="Ep" value={f.episode ?? ''} onChange={(e) => set('episode', e.currentTarget.value === '' ? null : Number(e.currentTarget.value))} /></div>
           </div>
         </div>
-        <div class="grid2">
-          <div class="field"><label>Formats</label><input class="input" placeholder="reel, short, carousel" value={f.formats} onInput={(e) => set('formats', e.currentTarget.value)} /></div>
-          <div class="field"><label>Due</label><input class="input" type="date" value={f.due_date ? String(f.due_date).slice(0, 10) : ''} onInput={(e) => set('due_date', e.currentTarget.value)} /></div>
+        <div className="grid2">
+          <TextField label="Formats" placeholder="reel, short, carousel" value={f.formats} onChange={(e) => set('formats', e.currentTarget.value)} />
+          <div className="field"><label>Due</label><input className="input" type="date" value={f.due_date ? String(f.due_date).slice(0, 10) : ''} onChange={(e) => set('due_date', e.currentTarget.value)} /></div>
         </div>
-        <div class="field"><label>Hook (first 2 seconds)</label><textarea class="textarea" style={{ minHeight: 60 }} value={f.hook || ''} onInput={(e) => set('hook', e.currentTarget.value)} /></div>
-        <div class="field"><label>Script / beats / shot list</label><textarea class="textarea" style={{ minHeight: 140 }} value={f.notes || ''} onInput={(e) => set('notes', e.currentTarget.value)} /></div>
+        <TextBox label="Hook (first 2 seconds)" style={{ minHeight: 60 }} value={f.hook || ''} onChange={(e) => set('hook', e.currentTarget.value)} />
+        <TextBox label="Script / beats / shot list" style={{ minHeight: 140 }} value={f.notes || ''} onChange={(e) => set('notes', e.currentTarget.value)} />
         {isWwyd && (
-          <div class="card pad col" style={{ gap: 8, background: 'var(--surface-2)' }}>
-            <b class="small">What Would You Do</b>
-            <div class="grid2">
-              <div class="field"><label>Choice A</label><input class="input" value={f.choice_a || ''} onInput={(e) => set('choice_a', e.currentTarget.value)} /></div>
-              <div class="field"><label>Choice B</label><input class="input" value={f.choice_b || ''} onInput={(e) => set('choice_b', e.currentTarget.value)} /></div>
+          <Card pad className="col" style={{ gap: 8, background: 'var(--surface-2)' }}>
+            <b className="small">What Would You Do</b>
+            <div className="grid2">
+              <TextField label="Choice A" value={f.choice_a || ''} onChange={(e) => set('choice_a', e.currentTarget.value)} />
+              <TextField label="Choice B" value={f.choice_b || ''} onChange={(e) => set('choice_b', e.currentTarget.value)} />
             </div>
-            <div class="field"><label>What the comments chose → next episode</label><input class="input" placeholder="e.g. A — 68% of comments" value={f.choice_result || ''} onInput={(e) => set('choice_result', e.currentTarget.value)} /></div>
-          </div>
+            <TextField label="What the comments chose → next episode" placeholder="e.g. A — 68% of comments" value={f.choice_result || ''} onChange={(e) => set('choice_result', e.currentTarget.value)} />
+          </Card>
         )}
-        {!isWwyd && <button class="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={() => set('choice_a', ' ')}>+ Add "What would you do" choices</button>}
+        {!isWwyd && <Btn size="sm" kind="ghost" style={{ alignSelf: 'flex-start' }} onClick={() => set('choice_a', ' ')}>+ Add "What would you do" choices</Btn>}
 
-        <div class="field">
-          <div class="row between"><label>Mood board</label></div>
-          {f.board_id ? <button class="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => go({ tab: 'boards', board: f.board_id })}><Icon name="layers" size={14} /> Open the board</button>
-            : <button class="btn sm" style={{ alignSelf: 'flex-start' }} onClick={makeBoard}><Icon name="plus" size={14} /> Create a board for this idea</button>}
+        <div className="field">
+          <div className="row between"><label>Mood board</label></div>
+          {f.board_id ? <Btn size="sm" style={{ alignSelf: 'flex-start' }} onClick={() => go({ tab: 'boards', board: f.board_id })}><Icon name="layers" size={14} /> Open the board</Btn>
+            : <Btn size="sm" style={{ alignSelf: 'flex-start' }} onClick={makeBoard}><Icon name="plus" size={14} /> Create a board for this idea</Btn>}
         </div>
-        <div class="field">
-          <div class="row between"><label>References ({idea?.refs?.length || 0})</label><button class="btn sm ghost" onClick={() => setPicker(true)}>+ From library</button></div>
-          {idea?.refs?.length > 0 && <div class="mini-refs">{idea.refs.map((r) => (
-            <a key={r.id} href={r.url || r.thumb_url || '#'} target="_blank" rel="noreferrer" class="mini-ref" title={r.title || r.note || ''} style={r.kind === 'color' ? { background: r.color } : undefined}>
-              {r.thumb_url ? <img src={r.thumb_url} alt="" /> : <span class="tiny">{r.kind === 'color' ? r.color : (r.note || r.title || '').slice(0, 40)}</span>}
+        <div className="field">
+          <div className="row between"><label>References ({idea?.refs?.length || 0})</label><Btn size="sm" kind="ghost" onClick={() => setPicker(true)}>+ From library</Btn></div>
+          {idea?.refs?.length > 0 && <div className="mini-refs">{idea.refs.map((r) => (
+            <a key={r.id} href={r.url || r.thumb_url || '#'} target="_blank" rel="noreferrer" className="mini-ref" title={r.title || r.note || ''} style={r.kind === 'color' ? { background: r.color } : undefined}>
+              {r.thumb_url ? <img src={r.thumb_url} alt="" /> : <span className="tiny">{r.kind === 'color' ? r.color : (r.note || r.title || '').slice(0, 40)}</span>}
             </a>
           ))}</div>}
           <AddRefBar brand={f.brand} extra={{ idea_id: id }} onAdded={reload} />
         </div>
         {idea?.posts?.length > 0 && (
-          <div class="field"><label>Posts</label>
-            {idea.posts.map((p) => <div key={p.id} class="row small"><PfMark platform={p.platform} size={16} /> @{p.username} · {p.kind} · <b>{p.status}</b> · {fmtDateTime(p.scheduled_at)}{p.permalink && <a href={p.permalink} target="_blank" rel="noreferrer">open</a>}</div>)}
+          <div className="field"><label>Posts</label>
+            {idea.posts.map((p) => <div key={p.id} className="row small"><PfMark platform={p.platform} size={16} /> @{p.username} · {p.kind} · <b>{p.status}</b> · {fmtDateTime(p.scheduled_at)}{p.permalink && <a href={p.permalink} target="_blank" rel="noreferrer">open</a>}</div>)}
           </div>
         )}
-        {idea && <p class="tiny faint" style={{ margin: 0 }}>Added by {idea.created_by} · updated {relTime(idea.updated_at)}. Postroom moves this to Scheduled and Posted by itself when posts are created from it.</p>}
+        {idea && <p className="tiny faint" style={{ margin: 0 }}>Added by {idea.created_by} · updated {relTime(idea.updated_at)}. Postroom moves this to Scheduled and Posted by itself when posts are created from it.</p>}
         {!accounts.length && null}
       </div>
       {picker && (
         <Modal onClose={() => setPicker(false)}>
-          <div class="modal-head row between"><b>Attach a reference</b><button class="btn ghost icon" onClick={() => setPicker(false)} aria-label="Close"><Icon name="x" /></button></div>
+          <div className="modal-head row between"><b>Attach a reference</b><Btn kind="ghost" iconOnly onClick={() => setPicker(false)} aria-label="Close"><Icon name="x" /></Btn></div>
           <div style={{ maxHeight: '70vh', overflow: 'auto', padding: 4 }}><RefsTab brand={f.brand || ''} picking onPick={attach} /></div>
         </Modal>
       )}
@@ -288,39 +289,39 @@ function IdeasTab({ brand, brands, series, openId, setOpenId }) {
     try { await api(`planner/ideas/${idea.id}`, { method: 'PATCH', body: { stage } }); reload(); } catch (e) { toast(e.message, 'bad'); }
   };
   const cols = showDropped ? [...STAGES, ['dropped', 'Dropped']] : STAGES;
-  if (loading && !data) return <div class="empty"><Spinner /></div>;
+  if (loading && !data) return <div className="empty"><Spinner /></div>;
   return (
     <>
-      <div class="row" style={{ marginBottom: 10 }}><span class="small muted grow">Drag cards between columns (or open one and change its stage). Postroom moves cards to Scheduled and Posted by itself.</span>
-        <label class="row small"><input type="checkbox" checked={showDropped} onChange={(e) => setShowDropped(e.currentTarget.checked)} /> Show dropped</label></div>
-      <div class="kanban">
+      <div className="row wrap" style={{ marginBottom: 10 }}><span className="small muted" style={{ flex: '1 1 260px' }}>Drag cards between columns (or open one and change its stage). Postroom moves cards to Scheduled and Posted by itself.</span>
+        <Check label="Show dropped" checked={showDropped} onChange={setShowDropped} /></div>
+      <div className="kanban">
         {cols.map(([stage, label]) => {
           const list = (data || []).filter((i) => i.stage === stage);
           return (
-            <div key={stage} class={`kcol ${drag ? 'can-drop' : ''}`} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (drag) move(drag, stage); setDrag(null); }}>
-              <div class="kcol-head"><b>{label}</b><span class="faint small">{list.length}</span><span class="grow" />
-                {['idea', 'scripting', 'producing', 'ready'].includes(stage) && <button class="btn ghost sm icon" aria-label={`Add to ${label}`} onClick={() => { setAdding(stage); setTitle(''); }}><Icon name="plus" size={15} /></button>}
+            <div key={stage} className={`kcol ${drag ? 'can-drop' : ''}`} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (drag) move(drag, stage); setDrag(null); }}>
+              <div className="kcol-head"><b>{label}</b><span className="faint small">{list.length}</span><span className="grow" />
+                {['idea', 'scripting', 'producing', 'ready'].includes(stage) && <Btn kind="ghost" size="sm" iconOnly aria-label={`Add to ${label}`} onClick={() => { setAdding(stage); setTitle(''); }}><Icon name="plus" size={15} /></Btn>}
               </div>
               {adding === stage && (
-                <div class="kcard" style={{ cursor: 'default' }}>
-                  <input class="input" autoFocus placeholder="Idea title" value={title} onInput={(e) => setTitle(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') create(stage); if (e.key === 'Escape') setAdding(null); }} />
-                  <div class="row" style={{ marginTop: 6 }}><button class="btn sm primary" onClick={() => create(stage)}>Add</button><button class="btn sm ghost" onClick={() => setAdding(null)}>Cancel</button></div>
+                <div className="kcard" style={{ cursor: 'default' }}>
+                  <TextField autoFocus placeholder="Idea title" value={title} onChange={(e) => setTitle(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') create(stage); if (e.key === 'Escape') setAdding(null); }} />
+                  <div className="row" style={{ marginTop: 6 }}><Btn size="sm" kind="primary" onClick={() => create(stage)}>Add</Btn><Btn size="sm" kind="ghost" onClick={() => setAdding(null)}>Cancel</Btn></div>
                 </div>
               )}
               {list.map((i) => (
-                <div key={i.id} class="kcard" draggable onDragStart={() => setDrag(i)} onDragEnd={() => setDrag(null)} onClick={() => setOpenId(i.id)} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpenId(i.id)}>
-                  {i.thumb && <img class="kthumb" src={i.thumb} alt="" loading="lazy" />}
-                  <div class="small" style={{ fontWeight: 600 }}>{i.title}</div>
-                  <div class="row wrap tiny faint" style={{ gap: 6, marginTop: 4 }}>
+                <div key={i.id} className="kcard" draggable onDragStart={() => setDrag(i)} onDragEnd={() => setDrag(null)} onClick={() => setOpenId(i.id)} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpenId(i.id)}>
+                  {i.thumb && <img className="kthumb" src={i.thumb} alt="" loading="lazy" />}
+                  <div className="small" style={{ fontWeight: 600 }}>{i.title}</div>
+                  <div className="row wrap tiny faint" style={{ gap: 6, marginTop: 4 }}>
                     {!brand && i.brand && <span>{i.brand}</span>}
-                    {i.series_name && <span class="tag">{i.series_name}{i.episode ? ` · Ep ${i.episode}` : ''}</span>}
+                    {i.series_name && <span className="tag">{i.episode ? `Ep ${i.episode} · ` : ''}{i.series_name}</span>}
                     {i.refs > 0 && <span><Icon name="image" size={11} /> {i.refs}</span>}
                     {i.board_id && <span><Icon name="layers" size={11} /> board</span>}
                     {i.due_date && <span><Icon name="clock" size={11} /> {String(i.due_date).slice(5, 10)}</span>}
                     {i.post_at && <span>{fmtDateTime(i.post_at)}</span>}
                     {i.created_by === 'claude' && <Icon name="sparkle" size={11} />}
                   </div>
-                  {i.choice_result && <div class="tiny" style={{ marginTop: 4 }}>Chosen: <b>{i.choice_result}</b></div>}
+                  {i.choice_result && <div className="tiny" style={{ marginTop: 4 }}>Chosen: <b>{i.choice_result}</b></div>}
                 </div>
               ))}
             </div>
@@ -345,18 +346,18 @@ function SeriesForm({ s, brands, onDone, onCancel }) {
   };
   const set = (k, v) => setF({ ...f, [k]: v });
   return (
-    <div class="card pad col" style={{ gap: 10 }}>
-      <div class="grid2">
-        <div class="field"><label>Brand</label><BrandPicker brands={brands} value={f.brand} onChange={(v) => set('brand', v)} all={false} /></div>
-        <div class="field"><label>Name</label><input class="input" value={f.name} onInput={(e) => set('name', e.currentTarget.value)} placeholder="What Would You Do" /></div>
-        <div class="field"><label>Format</label><input class="input" value={f.format || ''} onInput={(e) => set('format', e.currentTarget.value)} placeholder="Reel + YouTube Short" /></div>
-        <div class="field"><label>Cadence</label><input class="input" value={f.cadence || ''} onInput={(e) => set('cadence', e.currentTarget.value)} placeholder="Daily" /></div>
+    <Card pad className="col" style={{ gap: 10 }}>
+      <div className="grid2">
+        <div className="field"><label>Brand</label><BrandPicker brands={brands} value={f.brand} onChange={(v) => set('brand', v)} all={false} /></div>
+        <TextField label="Name" value={f.name} onChange={(e) => set('name', e.currentTarget.value)} placeholder="What Would You Do" />
+        <TextField label="Format" value={f.format || ''} onChange={(e) => set('format', e.currentTarget.value)} placeholder="Reel + YouTube Short" />
+        <TextField label="Cadence" value={f.cadence || ''} onChange={(e) => set('cadence', e.currentTarget.value)} placeholder="Daily" />
       </div>
-      <div class="field"><label>What it is</label><textarea class="textarea" style={{ minHeight: 60 }} value={f.description || ''} onInput={(e) => set('description', e.currentTarget.value)} /></div>
-      <div class="field"><label>Next episode / what the audience chose</label><input class="input" value={f.next_note || ''} onInput={(e) => set('next_note', e.currentTarget.value)} /></div>
-      {s?.id && <div class="field"><label>Status</label><Seg value={f.status} onChange={(v) => set('status', v)} options={[{ value: 'active', label: 'Active' }, { value: 'paused', label: 'Paused' }, { value: 'ended', label: 'Ended' }]} /></div>}
-      <div class="row"><button class="btn primary" onClick={save}>Save series</button><button class="btn ghost" onClick={onCancel}>Cancel</button></div>
-    </div>
+      <TextBox label="What it is" style={{ minHeight: 60 }} value={f.description || ''} onChange={(e) => set('description', e.currentTarget.value)} />
+      <TextField label="Next episode / what the audience chose" value={f.next_note || ''} onChange={(e) => set('next_note', e.currentTarget.value)} />
+      {s?.id && <div className="field"><label>Status</label><Seg value={f.status} onChange={(v) => set('status', v)} options={[{ value: 'active', label: 'Active' }, { value: 'paused', label: 'Paused' }, { value: 'ended', label: 'Ended' }]} /></div>}
+      <div className="row"><Btn kind="primary" onClick={save}>Save series</Btn><Btn kind="ghost" onClick={onCancel}>Cancel</Btn></div>
+    </Card>
   );
 }
 
@@ -374,33 +375,33 @@ function SeriesTab({ brand, brands, series, reloadSeries, openIdea }) {
   const groups = [...new Set(list.map((s) => s.brand))];
   return (
     <>
-      <div class="row" style={{ marginBottom: 12 }}><button class="btn primary" onClick={() => setEditing({})}><Icon name="plus" size={15} /> New series</button></div>
+      <div className="row" style={{ marginBottom: 12 }}><Btn kind="primary" onClick={() => setEditing({})}><Icon name="plus" size={15} /> New series</Btn></div>
       {editing && !editing.id && <div style={{ marginBottom: 14 }}><SeriesForm brands={brands} onDone={() => { setEditing(null); reloadSeries(); }} onCancel={() => setEditing(null)} /></div>}
-      {!list.length && <div class="card"><Empty icon="layers" title="No series yet">Group episodes into series — e.g. What Would You Do, Real Cases, Old vs New.</Empty></div>}
+      {!list.length && <Card><Empty icon="layers" title="No series yet">Group episodes into series — e.g. What Would You Do, Real Cases, Old vs New.</Empty></Card>}
       {groups.map((g) => (
         <section key={g} style={{ marginBottom: 20 }}>
           <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>{g}</h2>
-          <div class="series-grid">
+          <div className="series-grid">
             {list.filter((s) => s.brand === g).map((s) => editing?.id === s.id
               ? <SeriesForm key={s.id} s={s} brands={brands} onDone={() => { setEditing(null); reloadSeries(); }} onCancel={() => setEditing(null)} />
               : (
-                <div key={s.id} class="card pad col" style={{ gap: 8 }}>
-                  <div class="row"><b class="grow">{s.name}</b><span class={`pill ${s.status === 'active' ? 'good' : ''}`}>{s.status}</span><button class="btn ghost sm" onClick={() => setEditing(s)}>Edit</button></div>
-                  <div class="tiny muted">{[s.format, s.cadence, `${s.posted}/${s.episodes} posted`].filter(Boolean).join(' · ')}</div>
-                  {s.description && <div class="small">{s.description}</div>}
-                  {s.next_note && <div class="notice info small" style={{ padding: '7px 10px' }}><b>Next:</b>&nbsp;{s.next_note}</div>}
-                  <div class="col" style={{ gap: 4 }}>
+                <Card key={s.id} pad className="col" style={{ gap: 8 }}>
+                  <div className="row"><b className="grow">{s.name}</b><Pill tone={s.status === 'active' ? 'good' : ''}>{s.status}</Pill><Btn kind="ghost" size="sm" onClick={() => setEditing(s)}>Edit</Btn></div>
+                  <div className="tiny muted">{[s.format, s.cadence, `${s.posted}/${s.episodes} posted`].filter(Boolean).join(' · ')}</div>
+                  {s.description && <div className="small">{s.description}</div>}
+                  {s.next_note && <Notice tone="info" className="small" style={{ padding: '7px 10px' }}><b>Next:</b>&nbsp;{s.next_note}</Notice>}
+                  <div className="col" style={{ gap: 4 }}>
                     {(ideas.data || []).filter((i) => i.series_id === s.id).sort((a, b) => (a.episode || 0) - (b.episode || 0)).map((i) => (
-                      <button key={i.id} class="ep-row" onClick={() => openIdea(i.id)}>
-                        <span class="num faint" style={{ width: 34 }}>{i.episode ? `Ep ${i.episode}` : '—'}</span>
-                        <span class="grow ellipsis">{i.title}</span>
-                        {i.choice_result && <span class="tiny" title="What the comments chose">→ {i.choice_result}</span>}
-                        <span class={`pill ${i.stage === 'posted' ? 'good' : i.stage === 'scheduled' ? 'info' : ''}`}>{STAGE_LABEL[i.stage]}</span>
+                      <button key={i.id} className="ep-row" onClick={() => openIdea(i.id)}>
+                        <span className="num faint" style={{ width: 34 }}>{i.episode ? `Ep ${i.episode}` : '—'}</span>
+                        <span className="grow ellipsis">{i.title}</span>
+                        {i.choice_result && <span className="tiny" title="What the comments chose">→ {i.choice_result}</span>}
+                        <Pill tone={i.stage === 'posted' ? 'good' : i.stage === 'scheduled' ? 'info' : ''}>{STAGE_LABEL[i.stage]}</Pill>
                       </button>
                     ))}
                   </div>
-                  <button class="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => addEpisode(s)}><Icon name="plus" size={14} /> Episode</button>
-                </div>
+                  <Btn size="sm" style={{ alignSelf: 'flex-start' }} onClick={() => addEpisode(s)}><Icon name="plus" size={14} /> Episode</Btn>
+                </Card>
               ))}
           </div>
         </section>
@@ -422,27 +423,27 @@ function BoardsTab({ brand, brands, series }) {
   };
   return (
     <>
-      <div class="row" style={{ marginBottom: 12 }}><button class="btn primary" onClick={() => setForm({ name: '', brand: brand || brands[0]?.name || '', series_id: '' })}><Icon name="plus" size={15} /> New mood board</button></div>
+      <div className="row" style={{ marginBottom: 12 }}><Btn kind="primary" onClick={() => setForm({ name: '', brand: brand || brands[0]?.name || '', series_id: '' })}><Icon name="plus" size={15} /> New mood board</Btn></div>
       {form && (
-        <div class="card pad row wrap" style={{ gap: 8, marginBottom: 14 }}>
-          <input class="input" style={{ flex: '2 1 220px' }} autoFocus placeholder="Board name, e.g. 'WWYD — night look'" value={form.name} onInput={(e) => setForm({ ...form, name: e.currentTarget.value })} onKeyDown={(e) => e.key === 'Enter' && create()} />
+        <Card pad className="row wrap" style={{ gap: 8, marginBottom: 14 }}>
+          <TextField style={{ flex: '2 1 220px' }} autoFocus placeholder="Board name, e.g. 'WWYD — night look'" value={form.name} onChange={(e) => setForm({ ...form, name: e.currentTarget.value })} onKeyDown={(e) => e.key === 'Enter' && create()} />
           <BrandPicker brands={brands} value={form.brand} onChange={(v) => setForm({ ...form, brand: v })} all={false} />
-          <select class="select" style={{ width: 'auto' }} value={form.series_id} onChange={(e) => setForm({ ...form, series_id: e.currentTarget.value })}>
+          <select className="select" style={{ width: 'auto' }} value={form.series_id} onChange={(e) => setForm({ ...form, series_id: e.currentTarget.value })}>
             <option value="">No series</option>{series.filter((s) => !form.brand || s.brand === form.brand).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
-          <button class="btn primary" onClick={create} disabled={!form.name.trim()}>Create</button><button class="btn ghost" onClick={() => setForm(null)}>Cancel</button>
-        </div>
+          <Btn kind="primary" onClick={create} disabled={!form.name.trim()}>Create</Btn><Btn kind="ghost" onClick={() => setForm(null)}>Cancel</Btn>
+        </Card>
       )}
-      {loading && !data ? <div class="empty"><Spinner /></div>
-        : !data?.length ? <div class="card"><Empty icon="layers" title="No mood boards yet">A board collects the look and feel: frames you like, colours, fonts, notes and references.</Empty></div>
+      {loading && !data ? <div className="empty"><Spinner /></div>
+        : !data?.length ? <Card><Empty icon="layers" title="No mood boards yet">A board collects the look and feel: frames you like, colours, fonts, notes and references.</Empty></Card>
         : (
-          <div class="board-grid">
+          <div className="board-grid">
             {data.map((b) => (
-              <button key={b.id} class="board-card" onClick={() => go({ tab: 'boards', board: b.id })}>
-                <div class="board-prev">{(b.previews || []).slice(0, 4).map((p, i) => <img key={i} src={p} alt="" loading="lazy" />)}{!(b.previews || []).length && <Icon name="layers" size={26} />}</div>
+              <button key={b.id} className="board-card" onClick={() => go({ tab: 'boards', board: b.id })}>
+                <div className="board-prev">{(b.previews || []).slice(0, 4).map((p, i) => <img key={i} src={p} alt="" loading="lazy" />)}{!(b.previews || []).length && <Icon name="layers" size={26} />}</div>
                 <div style={{ padding: '10px 12px', textAlign: 'left' }}>
-                  <b class="small">{b.name}</b>
-                  <div class="tiny faint">{[b.brand, b.series_name, `${b.items} item${b.items === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</div>
+                  <b className="small">{b.name}</b>
+                  <div className="tiny faint">{[b.brand, b.series_name, `${b.items} item${b.items === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</div>
                 </div>
               </button>
             ))}
@@ -464,13 +465,13 @@ export default function Planner({ params }) {
   const openIdeaFromSeries = (id) => { go({ tab: 'ideas', idea: id }); setOpenIdea(id); };
   return (
     <>
-      <div class="page-head">
+      <div className="page-head">
         <h1>Planner</h1>
-        <span class="sub">Ideas, series, mood boards and references, all in one place.</span>
-        <span class="grow" />
+        <span className="sub">Ideas, series, mood boards and references, all in one place.</span>
+        <span className="grow" />
         <BrandPicker brands={bs} value={brand} onChange={setBrand} />
       </div>
-      <div class="row" style={{ marginBottom: 16 }}>
+      <div className="row" style={{ marginBottom: 16 }}>
         <Seg value={tab} onChange={(v) => go({ tab: v })} options={[{ value: 'ideas', label: 'Ideas' }, { value: 'series', label: 'Series' }, { value: 'boards', label: 'Mood boards' }, { value: 'refs', label: 'References' }]} />
       </div>
       {tab === 'ideas' && <IdeasTab brand={brand} brands={bs} series={series.data || []} openId={openIdea} setOpenId={setOpenIdea} />}
