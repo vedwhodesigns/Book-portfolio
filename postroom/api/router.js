@@ -30,10 +30,10 @@ function routePath(req) {
   const u = new URL(req.url, 'http://x');
   return u.pathname.replace(/^\/api\/?/, '').replace(/\/+$/, '');
 }
-/** The competitor watch's last run for /api/health, once it has run (counts only). */
+/** The competitor watch's and the video briefs' last run for /api/health, once it has run (counts only). */
 async function competitorStatus() {
-  const last = await kvGet('competitor-watch:last').catch(() => null);
-  return last ? { competitor_watch: last } : {};
+  const [last, briefs] = await Promise.all(['competitor-watch:last', 'briefs:last'].map((k) => kvGet(k).catch(() => null)));
+  return { ...(last ? { competitor_watch: last } : {}), ...(briefs ? { video_briefs: briefs } : {}) };
 }
 
 function query(req) {

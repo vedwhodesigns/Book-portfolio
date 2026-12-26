@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
-import { db, env, HttpError, logEvent } from './core.js';
+import { db, env, HttpError, logEvent, kvSet, hostName } from './core.js';
 import { localFileFor } from './storage.js';
 import { loadVideos } from './videos.js';
 
@@ -132,7 +132,12 @@ export async function watchVideo({ file, caption = '', notes = '', ask = askClau
  * kept that long). Only brands whose comments get suggested replies. One at a time.
  */
 let making = null;
-export function makeBriefs(opts = {}) { making ||= make(opts).finally(() => { making = null; }); return making; }
+export function makeBriefs(opts = {}) {
+  // the last run is kept for /api/health: a job nobody can see is a job nobody notices failing
+  making ||= make(opts).then(status, (e) => status({ error: String(e.message).slice(0, 200) }).then(() => { throw e; })).finally(() => { making = null; });
+  return making;
+}
+const status = async (r) => { await kvSet('briefs:last', { at: new Date().toISOString(), host: hostName(), ...r }).catch(() => {}); return r; };
 async function make({ limit = 1, ask = askClaude, deadline = Date.now() + 170000 } = {}) {
   if (!env('ANTHROPIC_API_KEY') && ask === askClaude) return { skipped: 'no Claude key' };
   await ensureTable();
@@ -144,12 +149,13 @@ async function make({ limit = 1, ask = askClaude, deadline = Date.now() + 170000
       and ((p.status = 'published' and p.published_at > now() - interval '7 days')
         or (p.status in ('scheduled', 'processing') and p.approved_at is not null and p.scheduled_at < now() + interval '3 hours'))
     order by (p.status <> 'published') desc, p.platform, coalesce(p.published_at, p.scheduled_at) desc limit 60`;
-  if (!posts.length) return { made: 0 };
+  if (!posts.length) return { made: 0, failed: 0, waiting: 0 };
   const videos = await loadVideos();
   const seen = new Set();
-  const out = { made: 0, failed: 0 };
+  const out = { made: 0, failed: 0, waiting: 0 };
+  let full = false;
   for (const p of posts) {
-    if (out.made + out.failed >= limit || Date.now() > deadline - 60000) break;
+    full ||= out.made + out.failed >= limit || Date.now() > deadline - 60000;
     const ids = [...new Set([p.id, ...posts.filter((q) => q.group_id && q.group_id === p.group_id).map((q) => q.id), ...(videos.find((v) => v.ids.includes(p.id))?.ids || [])])];
     if (ids.some((x) => seen.has(x))) continue;
     ids.forEach((x) => seen.add(x));
@@ -157,16 +163,20 @@ async function make({ limit = 1, ask = askClaude, deadline = Date.now() + 170000
       from postroom.video_briefs where post_id = any(${ids}::uuid[])`;
     if (rows.some((r) => r.about || r.wait)) continue;
     const file = localFileFor(p.url);
-    if (!file) continue;
+    if (!file) { out.no_file = (out.no_file || 0) + 1; continue; }
+    if (full) { out.waiting++; continue; }
+    const t0 = Date.now();
     try {
       await saveBrief([p.id], await watchVideo({ file, caption: p.caption || '', notes: [p.idea, p.hook, p.notes].filter(Boolean).join('\n'), ask }), 'watched');
       out.made++;
     } catch (e) {
       out.failed++;
+      out.error = String(e.message).slice(0, 200);
       await db()`insert into postroom.video_briefs (post_id, source, tries, error) values (${p.id}, 'watched', 1, ${String(e.message).slice(0, 300)})
         on conflict (post_id, source) do update set tries = postroom.video_briefs.tries + 1, error = excluded.error, updated_at = now()`;
       await logEvent({ postId: p.id, level: 'warn', message: `Video brief for replies not written: ${String(e.message).slice(0, 160)}` });
     }
+    out.seconds = Math.round((Date.now() - t0) / 1000);
   }
   return out;
 }
@@ -183,7 +193,7 @@ export async function videoContext(comments) {
     if (!out.has(v.key)) out.set(v.key, { ref: `V${out.size + 1}`, title: v.title, published_at: v.published_at, ids: v.ids });
   }
   for (const v of out.values()) {
-    const b = await briefOf(v.ids);
+    const b = await briefOf(v.ids).catch(() => null); // the caption is enough to go on
     const caps = await db()`select platform, caption from postroom.posts where id = any(${v.ids}::uuid[]) and caption is not null order by (platform = 'instagram') desc, length(caption) desc`;
     v.caption = String(caps[0]?.caption || '').replace(/(^|\s)#[\p{L}\p{N}\p{M}_]+/gu, '').trim().slice(0, 2200);
     v.about = b?.about || null;

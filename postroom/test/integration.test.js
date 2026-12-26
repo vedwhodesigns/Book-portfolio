@@ -2481,7 +2481,7 @@ test('video briefs: Claude goes through the frames once per video, before it goe
     const ask = async ({ prompt, sheets }) => { seen.push({ prompt, sheets }); return { summary: 'A test clip', says: 'hello', facts: ['3 seconds'], quiz: '', careful: '' }; };
     let failed = 0;
     assert.equal((await br.makeBriefs({ limit: 5, ask: async () => { failed++; throw new Error('Claude is busy'); } })).failed, 1);
-    assert.deepEqual(await br.makeBriefs({ limit: 5, ask }), { made: 0, failed: 0 }, 'after a failure it waits before trying again');
+    assert.deepEqual(await br.makeBriefs({ limit: 5, ask }), { made: 0, failed: 0, waiting: 0 }, 'after a failure it waits before trying again');
     await sql`update postroom.video_briefs set updated_at = now() - interval '11 minutes' where post_id = ${soon}`;
     assert.equal((await br.makeBriefs({ limit: 5, ask })).made, 1);
     assert.equal(failed, 1);
@@ -2492,6 +2492,8 @@ test('video briefs: Claude goes through the frames once per video, before it goe
     assert.equal((await br.briefOf([planned])).source, 'plan');
     assert.equal(await br.briefOf([later, notOk]), null);
     assert.equal((await br.makeBriefs({ limit: 5, ask })).made, 0, 'once per video');
+    const health = await call('GET', 'health');
+    assert.ok(health.body.video_briefs?.at && health.body.video_briefs.made === 0, 'the last run shows in the health check');
   } finally {
     await sql`delete from postroom.posts where account_id = ${a.id}`;
     await sql`delete from postroom.media where id = ${m.id}`;
