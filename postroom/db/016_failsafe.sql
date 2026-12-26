@@ -5,6 +5,11 @@ alter table postroom.media add column if not exists backup_path text;
 alter table postroom.media add column if not exists backup_at timestamptz;
 alter table postroom.media add column if not exists backup_bytes bigint;
 alter table postroom.media add column if not exists backup_error text;
-insert into storage.buckets (id, name, public, file_size_limit)
-  values ('postroom-backup', 'postroom-backup', true, 52428800)
-  on conflict (id) do nothing;
+-- (a plain Postgres has no Supabase "storage" schema: no bucket there)
+do $$ begin
+  if to_regclass('storage.buckets') is not null then
+    insert into storage.buckets (id, name, public, file_size_limit)
+      values ('postroom-backup', 'postroom-backup', true, 52428800)
+      on conflict (id) do nothing;
+  end if;
+end $$;

@@ -201,7 +201,7 @@ before(async () => {
   if (skip) return;
   sql = postgres(URL_, { onnotice: () => {}, transform: { undefined: null } });
   await sql.unsafe('drop schema if exists postroom cascade');
-  for (const f of ['001_base.sql', '002_multiplatform.sql', '003_research.sql', '004_inbox.sql', '005_alerts_brand.sql', '006_planning.sql', '007_insights.sql', '008_reports.sql', '009_videolab.sql', '010_comment_replies.sql', '011_report_share.sql', '012_archived.sql', '013_videolab_brand.sql', '014_lab_jobs.sql', '015_follow_gate.sql', '016_failsafe_test.sql', '017_final_yes.sql', '018_facebook_pages.sql', '019_lock_owner.sql', '020_reply_check.sql']) await sql.unsafe(fs.readFileSync(new URL(`../db/${f}`, import.meta.url), 'utf8'));
+  for (const f of ['001_base.sql', '002_multiplatform.sql', '003_research.sql', '004_inbox.sql', '005_alerts_brand.sql', '006_planning.sql', '007_insights.sql', '008_reports.sql', '009_videolab.sql', '010_comment_replies.sql', '011_report_share.sql', '012_archived.sql', '013_videolab_brand.sql', '014_lab_jobs.sql', '015_follow_gate.sql', '016_failsafe_test.sql', '017_final_yes.sql', '018_facebook_pages.sql', '019_lock_owner.sql', '020_reply_check.sql', '022_review.sql']) await sql.unsafe(fs.readFileSync(new URL(`../db/${f}`, import.meta.url), 'utf8'));
   globalThis.fetch = fakeFetch;
   core = await import('../api/_lib/core.js');
   posts = await import('../api/_lib/posts.js');
@@ -2527,5 +2527,79 @@ test('create_plan keeps `about` for the comment replies, and asks for it when a 
     await sql`delete from postroom.posts where account_id = ${a.id}`;
     await sql`delete from postroom.media where id = ${m.id}`;
     await sql`delete from postroom.accounts where id = ${a.id}`;
+  }
+});
+
+test('Review tables (db/022): a cut, shots, a panel and notes are saved and read back; running the file again changes nothing', { skip }, async () => {
+  const dir = fs.mkdtempSync('/var/tmp/pr-review-');
+  const was = Object.fromEntries(['REVIEW_ROOTS', 'REVIEW_PUSH', 'REVIEW_PREMAKE', 'REVIEW_PROXY'].map((k) => [k, process.env[k]]));
+  Object.assign(process.env, { REVIEW_ROOTS: dir, REVIEW_PUSH: 'off', REVIEW_PREMAKE: 'off', REVIEW_PROXY: 'off' });
+  const rv = await import('../api/_lib/review.js');
+  const [idea] = await sql`insert into postroom.plan_ideas (title, brand) values ('Review idea', 'Review Brand') returning id`;
+  try {
+    for (const f of ['v1.mp4', 'v2.mp4', 'after.jpg']) fs.writeFileSync(`${dir}/${f}`, 'x');
+    const shots = [{ key: 'S1', name: 'Hook', start: 0, end: 2.704, vo: 'Red signal' }, { key: 'S2', start: 2.704, end: 59.133333 }];
+    const words = [{ w: 'Red', s: 0.5, e: 1.144 }, { w: 'signal', s: 1.144, e: 1.829 }];
+    const v1 = await rv.addVersion({ film: 'rv-film', title: 'Review film', brand: 'Review Brand', idea_id: idea.id, folder: dir, file: 'v1.mp4', label: 'rough', shots, words });
+    assert.deepEqual([v1.film, v1.version.n, v1.shots.saved], ['rv-film', 1, 2], 'a new film is made with its first cut');
+
+    let f = await rv.filmDetail('rv-film');
+    assert.equal(f.status, 'active'); assert.equal(f.idea.id, idea.id); assert.deepEqual(f.words, words); assert.deepEqual(f.versions[0].words, words);
+    assert.deepEqual(f.shots.map((s) => [s.key, s.start_s, s.end_s, s.status, s.locked]), [['S1', 0, 2.704, 'review', false], ['S2', 2.704, 59.133333, 'review', false]], 'times come back as exact numbers');
+
+    // a locked shot keeps its timing when the next cut moves it
+    assert.ok((await rv.updateShot(f.shots[0].id, { locked: true, status: 'approved' })).locked_at);
+    const v2 = await rv.addVersion({ film: 'rv-film', file: 'v2.mp4', shots: [{ ...shots[0], end: 3 }, { ...shots[1], start: 3 }] });
+    assert.equal(v2.version.n, 2); assert.deepEqual(v2.shots.held_locked.map((h) => h.key), ['S1']);
+
+    const panel = await rv.savePanel('rv-film', { shot_key: 'S1', vo: 'Lamp', start_s: 0.5, end_s: 2.5 });
+    assert.deepEqual([panel.idx, panel.start_s, panel.end_s, panel.created_by], [1, 0.5, 2.5, 'owner']);
+    assert.equal((await rv.savePanel('rv-film', { idx: 1.5 })).idx, 1.5, 'a panel fits between two others');
+    const note = await rv.addNote('rv-film', { t: 1.2, text: 'Too late here', attachments: [{ url: 'https://example.test/ref' }] });
+    assert.deepEqual([note.status, note.target, note.shot_key, note.t, note.transcript_status, note.version_id], ['new', 'frame', 'S1', 1.2, 'none', v2.version.id]);
+    const onPanel = await rv.addNote('rv-film', { target: 'panel', panel_id: panel.id, text: 'Bigger lamp' });
+    await rv.replyNote({ id: note.id, reply: 'Moved earlier', status: 'fixed', media: { kind: 'after', file: 'after.jpg', t: 1 }, notify: false });
+    assert.equal((await rv.ownerNote(note.id, { status: 'rejected', why: 'Still late' })).log.length, 3);
+    const open = await rv.listNotes({ film: 'rv-film' });
+    assert.deepEqual(open.map((n) => [n.id, n.version, n.panel?.vo]), [[note.id, 'v2', undefined], [onPanel.id, 'v2', 'Lamp']]);
+    assert.equal(open[0].reply_media[0].file, `${dir}/after.jpg`); assert.equal(open[0].shot.locked, true);
+    assert.equal((await rv.listFilms()).find((x) => x.slug === 'rv-film').open, 2);
+
+    // every other value the app writes is allowed too: the owner's tick, work in progress, voice notes being written out
+    for (const target of ['shot', 'word', 'film']) assert.equal((await rv.addNote('rv-film', { target, text: 'x' })).target, target);
+    assert.equal((await rv.replyNote({ id: onPanel.id, reply: 'On it', status: 'fixing' })).status, 'fixing');
+    assert.ok((await rv.ownerNote(note.id, { status: 'approved' })).decided_at);
+    assert.equal((await rv.updateShot(f.shots[1].id, { status: 'changes' })).status, 'changes');
+    for (const st of ['pending', 'done', 'failed']) await sql`update postroom.review_notes set transcript = 'x', transcript_status = ${st} where id = ${note.id}`;
+    await sql`update postroom.review_versions set duration_s = 59.133333 where id = ${v1.version.id}`;
+    assert.equal((await rv.filmDetail('rv-film')).versions.find((v) => v.n === 1).duration_s, 59.133333);
+
+    // the caption look is empty until the owner saves one, and saving it leaves the word clock alone
+    await rv.saveFilm({ slug: 'rv-film', captions: { preset: 'bold', y: 0.5 } });
+    f = await rv.filmDetail('rv-film');
+    assert.equal(f.captions.preset, 'bold'); assert.deepEqual(f.words, words);
+
+    const tables = ['review_films', 'review_versions', 'review_shots', 'review_panels', 'review_notes'];
+    const all = async () => JSON.stringify([
+      await sql`select table_name, column_name, data_type, is_nullable, column_default from information_schema.columns where table_schema = 'postroom' and table_name = any(${tables}) order by 1, ordinal_position`,
+      await sql`select indexdef from pg_indexes where schemaname = 'postroom' and tablename = any(${tables}) order by 1`,
+      await sql`select conrelid::regclass::text as t, conname, pg_get_constraintdef(oid) as d from pg_constraint where conrelid::regclass::text = any(${tables.map((t) => `postroom.${t}`)}) order by 1, 2`,
+      ...await Promise.all(tables.map((t) => sql.unsafe(`select * from postroom.${t} order by id`)))]);
+    const before = await all();
+    await sql.unsafe(fs.readFileSync(new URL('../db/022_review.sql', import.meta.url), 'utf8'));
+    assert.equal(await all(), before, 'the second run changes nothing');
+
+    // deleting a Planner idea keeps its film, deleting a panel keeps the note about it; deleting a film takes everything along
+    await sql`delete from postroom.plan_ideas where id = ${idea.id}`;
+    assert.equal((await rv.filmDetail('rv-film')).idea_id, null);
+    await rv.deletePanel(panel.id);
+    assert.equal((await rv.filmDetail('rv-film')).notes.find((n) => n.id === onPanel.id).panel_id, null);
+    await sql`delete from postroom.review_films where slug = 'rv-film'`;
+    for (const t of tables.slice(1)) assert.equal((await sql.unsafe(`select count(*)::int as n from postroom.${t}`))[0].n, 0, t);
+  } finally {
+    await sql`delete from postroom.review_films where slug = 'rv-film'`;
+    await sql`delete from postroom.plan_ideas where id = ${idea.id}`;
+    for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

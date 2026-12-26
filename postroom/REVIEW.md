@@ -22,7 +22,7 @@ Postroom → **Review** (bottom tab, film icon) is where the owner watches cuts 
 
 ## Caption look (Captions mode)
 
-The owner sets how this film's captions look, and the pipeline uses it on the next render. It is saved on the film as `review_films.captions` (`db/022_review_captions.sql`):
+The owner sets how this film's captions look, and the pipeline uses it on the next render. It is saved on the film as `review_films.captions`:
 
 ```json
 { "preset": "house|bold|clean", "y": 0.72, "size": 52, "per_line": 3, "upper": true, "fixes": { "12": "Pakistan" }, "updated_at": "…" }
@@ -46,11 +46,11 @@ The owner sets how this film's captions look, and the pipeline uses it on the ne
 
 Note status: `new → fixing → fixed → approved`, or `rejected`, which counts as open again. Claude can set `new`, `fixing` and `fixed`. Only the owner can approve or reject.
 
-## Data model (`db/021_review.sql`, schema `postroom`)
+## Data model (`db/022_review.sql`, schema `postroom`)
 
 | table | what |
 |---|---|
-| `review_films` | `slug` (unique), `title`, `brand`, `idea_id` → `plan_ideas`, `folder`, `words` jsonb (word clock), `status` active/approved/archived, `captions` jsonb (caption look, migration 022) |
+| `review_films` | `slug` (unique), `title`, `brand`, `idea_id` → `plan_ideas`, `folder`, `words` jsonb (word clock), `status` active/approved/archived, `captions` jsonb (caption look) |
 | `review_versions` | `film_id`, `n` (v1, v2…; unique per film), `label`, `file` (mp4 path on the PC), `note`, `duration_s`, `shots` jsonb (a snapshot of the shot timings for that version), `words` jsonb |
 | `review_shots` | `film_id`, `key` (e.g. T07; unique per film), `idx`, `name`, `start_s`, `end_s`, `vo`, `still`, `status` review/changes/approved, `locked`, `locked_at` |
 | `review_panels` | storyboard panels: `idx`, `shot_key`, `image` (photo of a paper sketch), `sketch` (finger sketch png), `vo`, `start_s`, `end_s`, `note`, `created_by` |
