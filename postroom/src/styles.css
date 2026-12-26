@@ -591,8 +591,6 @@ ul.tight li { margin: 2px 0; }
 .cm-list { display: flex; flex-direction: column; gap: 10px; }
 .cm-card { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; transition: opacity .2s, transform .2s; }
 .cm-card.leaving { opacity: 0; transform: translateX(40px); }
-.cm-post { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.cm-post img, .cm-post .ph { width: 24px; height: 30px; border-radius: 5px; object-fit: cover; background: var(--surface-3); flex: none; }
 .cm-who { display: flex; align-items: baseline; gap: 8px; }
 .cm-who a { text-decoration: none; }
 .cm-text { margin: 0; font-size: 16px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
@@ -700,7 +698,6 @@ ul.tight li { margin: 2px 0; }
 .h-empty { border-color: transparent; }
 
 .cm-card { padding: 14px; gap: 10px; border-color: transparent; }
-.cm-post { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .cm-msg { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
 .cm-bubble { background: var(--surface-2); border-radius: 4px 18px 18px 18px; padding: 8px 13px 9px; min-width: 0; max-width: 100%; }
 .cm-who { font-size: 13.5px; gap: 6px; }
@@ -912,6 +909,33 @@ td.up { color: var(--good); }
 
 .cm-check { width: 20px; height: 20px; flex: none; accent-color: var(--text); cursor: pointer; }
 .cm-card.picked { outline: 2px solid var(--text); outline-offset: -2px; }
+.cm-videos { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; margin-bottom: 10px; scrollbar-width: none; scroll-snap-type: x proximity; }
+.cm-videos::-webkit-scrollbar { display: none; }
+.cm-video { flex: none; width: 214px; display: flex; align-items: center; gap: 9px; padding: 8px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; scroll-snap-align: start; }
+.cm-video.all { width: auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding: 8px 14px; font-size: 13px; white-space: nowrap; }
+.cm-video.on { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+.cm-video img, .cm-video .ph { width: 36px; height: 50px; border-radius: 7px; object-fit: cover; background: var(--surface-3); flex: none; }
+.cm-video-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cm-video-text b { font-size: 13px; font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.cm-count { flex: none; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 650; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+.cm-group + .cm-group { margin-top: 22px; }
+.cm-group-head { width: 100%; display: flex; align-items: center; gap: 11px; padding: 4px 4px 10px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.cm-group-head img, .cm-group-head .ph { width: 42px; height: 58px; border-radius: 8px; object-fit: cover; background: var(--surface-3); flex: none; }
+.cm-group-head .cm-video-text b { font-size: 15.5px; }
+.cm-only { flex: none; color: var(--text-2); text-decoration: underline; text-underline-offset: 3px; }
+.cm-about { padding: 0 14px; margin-bottom: 10px; }
+.cm-about-head { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 8px; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.cm-about p { margin: 0 0 8px; }
+.cm-about .cm-input { resize: vertical; font-size: 14.5px; border-radius: 12px; }
+.cm-about .row { padding: 10px 0 14px; }
+.cm-who { align-items: center; }
+@media (max-width: 620px) {
+  .cm-bar { flex-wrap: wrap; }
+  .cm-bar .seg { flex: 1 0 100%; }
+  .cm-bar .seg button { flex: 1; }
+  .cm-bar > .grow { display: none; }
+  .cm-bar .select { margin-left: auto; }
+}
 .cm-select-bar { position: sticky; top: 8px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 10px; }
 .btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
 

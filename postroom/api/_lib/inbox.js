@@ -4,6 +4,7 @@
 //  • Claude can only *draft* replies; a person sends them.
 import crypto from 'node:crypto';
 import { db, env, HttpError, PlatformError, logEvent, safeEqual, isNetBlip, metaDmLive, META_HIDDEN } from './core.js';
+import { loadVideos, videoMedia, looseKey } from './videos.js';
 import { igGet, igPost } from './platforms/instagram.js';
 import { accessToken } from './accounts.js';
 import { notify } from './notify.js';
@@ -595,9 +596,40 @@ export async function saveDraft(threadId, text, by = 'claude') {
   return { ok: true };
 }
 
-export async function listComments({ account_id = null, review = false, status = null, brand = null, platform = null, limit = 100, sort = 'new' } = {}) {
+/** Which comments a screen shows (the same rules for the list and for the counts per video). Needs c = comment, a = account. */
+function commentFilter({ account_id = null, review = false, status = null, brand = null, platform = null }) {
   const sql = db();
-  return sql`select c.*, a.username as account_username, a.platform as account_platform, a.profile_picture_url as account_avatar,
+  return sql`not c.is_reply ${account_id ? sql`and c.account_id = ${account_id}` : sql``}
+      ${brand ? sql`and a.brand->>'name' = ${brand}` : sql``}
+      ${platform ? sql`and coalesce(c.platform, 'instagram') = ${platform}` : sql``}
+      ${review === true || review === 'true' ? sql`and (c.reply_status in ('draft', 'needs_you') or (c.reply_status is null and c.rule_id is null and c.created_at > now() - interval '14 days' and a.brand->'defaults'->>'comment_replies' = 'review'))` : sql``}
+      ${status ? sql`and c.reply_status = ${status}` : sql``}`;
+}
+
+/** The videos that have comments for these filters, newest video first, each with how many. */
+export async function commentVideos(filters = {}) {
+  const [videos, rows] = await Promise.all([loadVideos(), db()`select c.account_id, c.media_external_id, count(*)::int as n,
+      count(*) filter (where c.reply_status = 'needs_you')::int as needs_you, max(c.created_at) as last_at, min(c.created_at) as first_at, max(a.brand->>'name') as brand
+    from postroom.ig_comments c join postroom.accounts a on a.id = c.account_id where ${commentFilter(filters)} group by 1, 2`]);
+  const byMedia = new Map(videos.flatMap((v) => v.media.map((m) => [m, v])));
+  const out = new Map();
+  for (const r of rows) {
+    const v = byMedia.get(`${r.account_id}:${r.media_external_id || ''}`);
+    const key = v ? v.key : looseKey(r.account_id, r.media_external_id);
+    if (!out.has(key)) out.set(key, { key, title: v?.title || 'Another post', thumb: v?.thumb || null, published_at: v?.published_at || r.first_at, brand: v?.brand || r.brand || null, count: 0, needs_you: 0, last_at: r.last_at });
+    const o = out.get(key);
+    o.count += r.n; o.needs_you += r.needs_you;
+    if (new Date(r.last_at) > new Date(o.last_at)) o.last_at = r.last_at;
+  }
+  return [...out.values()].sort((a, b) => new Date(b.published_at) - new Date(a.published_at));
+}
+
+export async function listComments({ account_id = null, review = false, status = null, brand = null, platform = null, video = null, limit = 100, sort = 'new' } = {}) {
+  const sql = db();
+  const videos = await loadVideos();
+  const only = video ? await videoMedia(video, videos) : null;
+  const byMedia = new Map(videos.flatMap((v) => v.media.map((m) => [m, v])));
+  const rows = await sql`select c.*, a.username as account_username, a.platform as account_platform, a.profile_picture_url as account_avatar,
       a.brand->>'name' as brand, r.name as rule_name,
       coalesce(p.title, split_part(p.caption, E'\n', 1)) as post_title, p.permalink as post_url, p.id as post_id, p.thumb as post_thumb
     from postroom.ig_comments c join postroom.accounts a on a.id = c.account_id
@@ -606,15 +638,17 @@ export async function listComments({ account_id = null, review = false, status =
         coalesce((select x.url from postroom.media x where x.id = q.cover_media_id), m.poster_url, case when m.kind = 'image' then m.url end) as thumb
       from postroom.posts q left join postroom.media m on m.id = q.media_ids[1]
       where q.account_id = c.account_id and q.external_id = c.media_external_id limit 1) p on true
-    where not c.is_reply ${account_id ? sql`and c.account_id = ${account_id}` : sql``}
-      ${brand ? sql`and a.brand->>'name' = ${brand}` : sql``}
-      ${platform ? sql`and coalesce(c.platform, 'instagram') = ${platform}` : sql``}
-      ${review === true || review === 'true' ? sql`and (c.reply_status in ('draft', 'needs_you') or (c.reply_status is null and c.rule_id is null and c.created_at > now() - interval '14 days' and a.brand->'defaults'->>'comment_replies' = 'review'))` : sql``}
-      ${status ? sql`and c.reply_status = ${status}` : sql``}
+    where ${commentFilter({ account_id, review, status, brand, platform })}
+      ${only ? sql`and (c.account_id::text || ':' || coalesce(c.media_external_id, '')) = any(${only}::text[])` : sql``}
     order by ${sort === 'old' ? sql`c.created_at asc`
       : sort === 'needs_you' ? sql`(c.reply_status is not distinct from 'needs_you') desc, c.created_at desc`
       : sql`c.created_at desc`}
     limit ${Math.min(Number(limit) || 100, 300)}`;
+  // which video each comment is on, the same one whichever app it was written in
+  return rows.map((c) => {
+    const v = byMedia.get(`${c.account_id}:${c.media_external_id || ''}`);
+    return { ...c, video_key: v?.key || looseKey(c.account_id, c.media_external_id), video_title: v?.title || c.post_title || 'Another post', video_thumb: v?.thumb || c.post_thumb || null, video_published_at: v?.published_at || null };
+  });
 }
 
 // ---------- rules ----------

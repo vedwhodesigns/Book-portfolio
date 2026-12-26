@@ -48,7 +48,7 @@ export const onOtherMachine = (file) => process.platform === 'win32' && !fsSync.
 
 /** Read bytes [start, end] (inclusive) of a stored file. */
 /** A file this PC stores itself (…/dev-media/<name>, whatever address it was saved under): read it from disk. */
-function localFileFor(url) {
+export function localFileFor(url) {
   if (storageMode() !== 'local') return null;
   const m = /\/dev-media\/([^/?#]+)$/.exec(String(url || ''));
   if (!m) return null;

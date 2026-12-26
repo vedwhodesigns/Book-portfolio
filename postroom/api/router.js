@@ -472,6 +472,12 @@ export default async function handler(req, res) {
       if (seg[1] === 'comments' && seg[2]) {
         const cr = await import('./_lib/commentreplies.js');
         if (seg[2] === 'counts' && m === 'GET') return send(res, 200, await cr.replyCounts());
+        if (seg[2] === 'video-brief') { // what the reply writer knows about one video; the owner can correct it
+          const br = await import('./_lib/briefs.js');
+          if (m === 'GET') return send(res, 200, await br.videoBrief(query(req).video));
+          if (m === 'POST') { const b = await body(req); return send(res, 200, await br.setVideoBrief(b.video, b.about)); }
+        }
+        if (seg[2] === 'videos' && m === 'GET') return send(res, 200, await inbox.commentVideos(query(req)));
         if (seg[2] === 'clear' && m === 'POST') return send(res, 200, await cr.clearComments(await body(req)));
         if (seg[2] === 'draft-all' && m === 'POST') return send(res, 200, await cr.draftAllWaiting(await body(req)));
         if (seg[2] === 'check' && m === 'POST') {

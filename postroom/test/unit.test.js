@@ -169,3 +169,21 @@ test('comment replies: no hearts, no "bro"-style words, never long (owner, 22 De
   assert.match(p, /Never use a heart emoji/);
   assert.doesNotMatch(p, /Nahi bro/);
 });
+
+test('videos: the same reel is matched across apps by its first line, never two posts of one account', async () => {
+  const { titleKey, videoTitle: shown, groupVideos } = await import('../api/_lib/videos.js');
+  assert.equal(titleKey('Red signal par bhi train kyun? 🚦🇮🇳 | (3D Animation)\n\nmore'), titleKey('Red signal par bhi train kyun?  | 3D Explained #shorts'));
+  assert.equal(shown('भारत का मिसाइल क्यों? 🚀 | (3D Explained) #india'), 'भारत का मिसाइल क्यों? 🚀');
+  const P = (id, platform, caption, at, x = {}) => ({ id, platform, account_id: platform, external_id: `e${id}`, brand: 'B', caption, published_at: at, ...x });
+  const line = 'Indian trains itne colours mein kyun?';
+  const g = groupVideos([
+    P('1', 'instagram', line, '2026-12-22T04:41Z'), P('2', 'facebook', `${line} 🚆`, '2026-12-22T04:46Z'), P('7', 'youtube', 'Other words', '2026-12-22T04:41Z', { title: `${line} #shorts` }),
+    P('3', 'instagram', line, '2026-12-22T09:00Z'), // posted twice on one account: two posts
+    P('4', 'youtube', line, '2027-01-20T04:41Z'), // a month later: a new post
+    P('5', 'instagram', 'Brownies.', '2026-12-22T04:41Z'), P('6', 'youtube', 'Brownies.', '2026-12-22T04:41Z'), // says nothing
+  ]);
+  const of = (id) => g.find((v) => v.ids.includes(id)).ids.join('+');
+  assert.equal(of('4'), '4'); assert.equal(of('5'), '5'); assert.equal(of('6'), '6');
+  assert.deepEqual(of('2').split('+').sort(), ['1', '2', '7'], 'the Facebook copy joins the closest one');
+  assert.equal(of('3'), '3');
+});

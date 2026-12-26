@@ -2385,3 +2385,145 @@ test('posted videos are cleaned from the server: only when every post using them
     await sql`delete from postroom.media where id = any(${Object.values(ids)}::uuid[])`;
   }
 });
+
+test('comments by video: the same reel on every app is one video; list, counts, drafts and clearing can be limited to it', { skip }, async () => {
+  const cr = await import('../api/_lib/commentreplies.js');
+  const { listComments, commentVideos } = await import('../api/_lib/inbox.js');
+  const br = await import('../api/_lib/briefs.js');
+  const kit = { name: 'Vid Brand', defaults: { comment_replies: 'review' } };
+  const acct = {};
+  for (const pf of ['instagram', 'youtube', 'facebook']) {
+    [acct[pf]] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status, brand)
+      values (${pf}, ${`VID-${pf}`}, ${`vid.${pf}`}, ${core.encrypt('t')}, 'active', ${sql.json(kit)}) returning *`;
+  }
+  const group = '00000000-0000-4000-8000-0000000000aa';
+  const mk = async (pf, ext, caption, hoursAgo, extra = {}) => (await sql`insert into postroom.posts (account_id, platform, kind, caption, title, status, external_id, group_id, published_at, scheduled_at)
+    values (${acct[pf].id}, ${pf}, ${pf === 'youtube' ? 'short' : 'reel'}, ${caption}, ${extra.title || null}, 'published', ${ext}, ${extra.group || null}, now() - ${hoursAgo} * interval '1 hour', now() - ${hoursAgo} * interval '1 hour') returning id`)[0].id;
+  const long = 'x'.repeat(600);
+  const drone = await mk('instagram', 'VD1', `Yeh drone kya karta hai? 🇮🇳 | (3D Animation)\n${long}\nAap 10 mein se kitne number doge?`, 20, { group });
+  await mk('youtube', 'VD2', 'A different first line for YouTube', 20, { group, title: 'VIKRA drone explained #shorts' });
+  await mk('facebook', 'VD3', 'Yeh drone kya karta hai? 🇮🇳 | (3D Animation)\n\nsame caption', 19.9); // read back from the Page: no group
+  const train = await mk('instagram', 'VT1', 'Red signal par train kyun chali? 🚦', 10);
+  let n = 0;
+  const say = (pf, ext, text, status = null) => sql`insert into postroom.ig_comments (account_id, platform, comment_id, media_external_id, text, reply_status, created_at)
+    values (${acct[pf].id}, ${pf}, ${`vid-c${++n}`}, ${ext}, ${text}, ${status}, now() - interval '1 hour')`;
+  await say('instagram', 'VD1', '10/10'); await say('facebook', 'VD3', '8'); await say('youtube', 'VD2', 'nice');
+  await say('instagram', 'VT1', 'Gate signal'); await say('instagram', 'VT1', 'Green', 'needs_you');
+  await say('instagram', 'GONE', 'on a post Postroom does not have');
+  try {
+    const f = { review: true, brand: 'Vid Brand' };
+    const vids = await commentVideos(f);
+    assert.deepEqual(vids.filter((v) => !v.key.startsWith('m:')).map((v) => [v.key, v.title, v.count, v.needs_you]),
+      [[train, 'Red signal par train kyun chali? 🚦', 2, 1], [drone, 'Yeh drone kya karta hai? 🇮🇳', 3, 0]], 'newest video first; one entry for all three apps');
+    const loose = vids.find((v) => v.key.startsWith('m:'));
+    assert.equal(loose.count, 1, 'a comment on an unknown post still has its own group');
+    const only = async (video) => (await listComments({ ...f, video })).map((c) => c.text).sort();
+    assert.deepEqual(await only(drone), ['10/10', '8', 'nice']);
+    assert.deepEqual(await only(loose.key), ['on a post Postroom does not have']);
+    assert.deepEqual(await only('00000000-0000-4000-8000-00000000dead'), [], 'an unknown video shows nothing, never everything');
+    assert.ok((await listComments(f)).filter((c) => ['10/10', '8', 'nice'].includes(c.text)).every((c) => c.video_key === drone && c.video_title === 'Yeh drone kya karta hai? 🇮🇳'));
+    // through the app's own address
+    const cookie = (await call('POST', 'login', { body: { password: 'pw' } })).headers['set-cookie'].split(';')[0];
+    const viaApp = await call('GET', 'inbox/comments/videos?review=true&brand=Vid%20Brand', { headers: { cookie } });
+    assert.equal(viaApp.body.length, vids.length);
+
+    // what the reply writer reads: only this video's comments, its brief, and the caption to its very end
+    await br.saveBrief([drone], 'WATCHED: VIKRA rams the enemy drone', 'watched');
+    let prompt = '';
+    const ask = async (p) => { prompt = p; return { replies: [...p.matchAll(/^- (C\d+) \[/gm)].map((m) => ({ ref: m[1], action: 'reply', reply: `Reply ${m[1]}`, note: '' })) }; };
+    assert.deepEqual(await cr.draftAllWaiting({ video: drone, ask }), { drafted: 3, waiting: 3 });
+    assert.match(prompt, /WATCHED: VIKRA rams the enemy drone/);
+    assert.match(prompt, /10 mein se kitne number doge\?/, 'the question at the end of a long caption is there (it was cut at 500 characters)');
+    assert.match(prompt, /C1 \[\w+\] on V1 /);
+    assert.doesNotMatch(prompt, /Gate signal/);
+    assert.equal((await sql`select count(*)::int as n from postroom.ig_comments where account_id = ${acct.instagram.id} and media_external_id = 'VT1' and reply_status = 'draft'`)[0].n, 0, 'the other video is untouched');
+
+    // the owner's words beat the plan's, the plan's beat what Claude saw; empty puts the earlier one back
+    await br.saveBrief([drone], 'PLAN: script', 'plan');
+    assert.equal((await br.videoBrief(drone)).about, 'PLAN: script');
+    const saved = await call('POST', 'inbox/comments/video-brief', { headers: { cookie }, body: { video: drone, about: 'OWNER: 4 km range' } });
+    assert.equal(saved.body.source, 'owner');
+    assert.equal((await cr.draftAllWaiting({ video: drone, redo: true, ask })).drafted, 3, 'waiting suggestions are written again');
+    assert.match(prompt, /OWNER: 4 km range/);
+    assert.doesNotMatch(prompt, /PLAN: script/);
+    assert.equal((await br.setVideoBrief(drone, '')).about, 'PLAN: script');
+
+    assert.equal((await cr.clearComments({ all: true, video: drone })).cleared, 3);
+    assert.equal((await commentVideos(f)).find((v) => v.key === train).count, 2, 'clearing one video leaves the others');
+    assert.equal((await cr.clearComments({ all: true, video: '00000000-0000-4000-8000-00000000dead' })).cleared, 0, 'an unknown video clears nothing');
+  } finally {
+    const ids = Object.values(acct).map((a) => a.id);
+    await sql`delete from postroom.ig_comments where account_id = any(${ids}::uuid[])`;
+    await sql`delete from postroom.posts where account_id = any(${ids}::uuid[])`;
+    await sql`delete from postroom.accounts where id = any(${ids}::uuid[])`;
+  }
+});
+
+test('video briefs: Claude goes through the frames once per video, before it goes out; a planned one is left alone', { skip }, async () => {
+  const fs = await import('node:fs');
+  const { execFileSync } = await import('node:child_process');
+  const { LOCAL_DIR } = await import('../api/_lib/storage.js');
+  const br = await import('../api/_lib/briefs.js');
+  const wasStorage = process.env.STORAGE;
+  process.env.STORAGE = 'local';
+  const dir = LOCAL_DIR();
+  fs.mkdirSync(dir, { recursive: true });
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=108x192:rate=10:duration=3', `${dir}/brief-test.mp4`]);
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status, brand)
+    values ('instagram', 'BRIEF1', 'brieftest', ${core.encrypt('t')}, 'active', ${sql.json({ name: 'Brief Brand', defaults: { comment_replies: 'review' } })}) returning id`;
+  const [m] = await sql`insert into postroom.media (url, pathname, kind, content_type, size_bytes) values ('http://x/dev-media/brief-test.mp4', 'brief-test.mp4', 'video', 'video/mp4', 1000) returning id`;
+  const mk = async (caption, mins, approved = true) => (await sql`insert into postroom.posts (account_id, platform, kind, caption, status, scheduled_at, approved_at, media_ids)
+    values (${a.id}, 'instagram', 'reel', ${caption}, 'scheduled', now() + ${mins} * interval '1 minute', ${approved ? new Date() : null}, array[${m.id}]::uuid[]) returning id`)[0].id;
+  const soon = await mk('Brief soon', 60), planned = await mk('Brief planned', 50), later = await mk('Brief later', 600), notOk = await mk('Brief not approved', 40, false);
+  try {
+    await br.saveBrief([planned], 'the script', 'plan');
+    const seen = [];
+    const ask = async ({ prompt, sheets }) => { seen.push({ prompt, sheets }); return { summary: 'A test clip', says: 'hello', facts: ['3 seconds'], quiz: '', careful: '' }; };
+    let failed = 0;
+    assert.equal((await br.makeBriefs({ limit: 5, ask: async () => { failed++; throw new Error('Claude is busy'); } })).failed, 1);
+    assert.deepEqual(await br.makeBriefs({ limit: 5, ask }), { made: 0, failed: 0 }, 'after a failure it waits before trying again');
+    await sql`update postroom.video_briefs set updated_at = now() - interval '11 minutes' where post_id = ${soon}`;
+    assert.equal((await br.makeBriefs({ limit: 5, ask })).made, 1);
+    assert.equal(failed, 1);
+    assert.equal(seen.length, 1, 'only the approved video going out soon that had no brief');
+    assert.match(seen[0].prompt, /Brief soon/);
+    assert.ok(seen[0].sheets.length >= 1 && Buffer.from(seen[0].sheets[0], 'base64').subarray(0, 2).toString('hex') === 'ffd8', 'real JPEG frames');
+    assert.match((await br.briefOf([soon])).about, /In short: A test clip[\s\S]*- 3 seconds/);
+    assert.equal((await br.briefOf([planned])).source, 'plan');
+    assert.equal(await br.briefOf([later, notOk]), null);
+    assert.equal((await br.makeBriefs({ limit: 5, ask })).made, 0, 'once per video');
+  } finally {
+    await sql`delete from postroom.posts where account_id = ${a.id}`;
+    await sql`delete from postroom.media where id = ${m.id}`;
+    await sql`delete from postroom.accounts where id = ${a.id}`;
+    fs.rmSync(`${dir}/brief-test.mp4`, { force: true });
+    if (wasStorage === undefined) delete process.env.STORAGE; else process.env.STORAGE = wasStorage;
+  }
+});
+
+test('create_plan keeps `about` for the comment replies, and asks for it when a video comes without one', { skip }, async () => {
+  const br = await import('../api/_lib/briefs.js');
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status, brand)
+    values ('instagram', 'ABOUT1', 'abouttest', ${core.encrypt('t')}, 'active', ${sql.json({ name: 'About Brand' })}) returning id`;
+  const [m] = await sql`insert into postroom.media (url, pathname, kind, content_type, size_bytes, width, height, duration_s) values ('http://x/dev-media/about.mp4', 'about.mp4', 'video', 'video/mp4', 1000, 1080, 1920, 30) returning id`;
+  const tool = async (name, args) => {
+    const r = await call('POST', 'mcp/mcpkey', { body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } });
+    assert.ok(!r.body.result?.isError, JSON.stringify(r.body));
+    return JSON.parse(r.body.result.content[0].text);
+  };
+  const plan = (caption, about) => tool('create_plan', { title: 'About test', posts: [{ media_ids: [m.id], caption, scheduled_at: new Date(Date.now() + 86400e3).toISOString(), targets: [{ account: a.id }], ...(about ? { about } : {}) }] });
+  try {
+    const withIt = await plan('With', 'Script: G means gate');
+    assert.doesNotMatch(withIt.next, /without/);
+    const [p1] = await sql`select id from postroom.posts where account_id = ${a.id} and caption = 'With'`;
+    assert.deepEqual(await br.briefOf([p1.id]).then((b) => [b.about, b.source]), ['Script: G means gate', 'plan']);
+    assert.match((await plan('Without')).next, /1 video\(s\) came without `about`: call video_brief/);
+    const [p2] = await sql`select id from postroom.posts where account_id = ${a.id} and caption = 'Without'`;
+    assert.equal((await tool('video_brief', { post_id: p2.id })).about, null);
+    assert.equal((await tool('video_brief', { post_id: p2.id, about: 'Added later' })).about, 'Added later');
+  } finally {
+    await sql`delete from postroom.posts where account_id = ${a.id}`;
+    await sql`delete from postroom.media where id = ${m.id}`;
+    await sql`delete from postroom.accounts where id = ${a.id}`;
+  }
+});

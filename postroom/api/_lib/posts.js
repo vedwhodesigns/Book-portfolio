@@ -247,6 +247,7 @@ export async function getPost(id) {
     events,
     metrics_history: history,
     siblings,
+    video_brief: await (await import('./briefs.js')).briefOf([id, ...siblings.map((s) => s.id)]).catch(() => null),
   });
 }
 

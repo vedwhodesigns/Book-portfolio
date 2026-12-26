@@ -35,6 +35,7 @@ const postInput = {
   media_ids: { type: 'array', items: { type: 'string' }, description: 'Media library ids, in order (carousel order).' },
   cover_media_id: { type: 'string', description: 'Optional image used as reel cover / YouTube thumbnail.' },
   idea_id: { type: 'string', description: 'Optional planner idea this post comes from; the idea moves to Scheduled, then Posted.' },
+  about: { type: 'string', description: 'What the video says and shows, for the Claude that answers its comments and has not seen it. Always give this for a video: the full spoken script, the key facts with numbers, the quiz question with the right answer(s) and accepted spellings, and what a reply must not claim. Never shown in public.' },
   caption: { type: 'string', description: 'Shared caption used for every account unless overridden.' },
   title: { type: 'string', description: 'Shared YouTube title.' },
   scheduled_at: { type: 'string', description: `When to post: ISO time with offset, wall-clock "YYYY-MM-DDTHH:mm" in ${TZ()}, or "next_slot" for each account's next free posting slot.` },
@@ -89,6 +90,7 @@ export const TOOLS = [
     description: 'Schedule a DRAFT post. It still only publishes once the user taps Approve in Postroom (their final yes; Claude cannot approve). Tell the user to approve it. By default every draft in the same cross-post (e.g. its Instagram and YouTube versions) is scheduled together. Use this instead of re-creating a post. To only change the time of an already-scheduled post, use update_post.',
     inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Any one post id of the draft' }, scheduled_at: { type: 'string', description: 'Optional new time (ISO with offset, wall-clock "YYYY-MM-DDTHH:mm" in the app time zone, or "next_slot"); omit to keep the draft\'s time.' }, group: { type: 'boolean', description: 'Also schedule the other drafts of the same cross-post (default true).' } }, required: ['id'] },
   },
+  { name: 'video_brief', description: 'What the comment-reply writer knows about one video (its script, facts, quiz answer). Pass about to set or replace it, also for a post that is already live; leave it out to read it. Use it whenever you planned a video without `about`, or a quiz answer or fact changes.', inputSchema: { type: 'object', properties: { post_id: { type: 'string' }, about: { type: 'string' } }, required: ['post_id'] } },
   { name: 'archive_post', description: 'Archive a published YouTube video (it becomes Private). Making it public again is only possible for the user, in the app. Instagram does not let apps archive posts: tell the user to archive those in the Instagram app (post → ⋯ → Archive). Only do this when the user asks.', inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Postroom post id' }, undo: { type: 'boolean' } }, required: ['id'] } },
   { name: 'cancel_post', description: 'Cancel a draft, scheduled or failed post.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
   {
@@ -379,6 +381,14 @@ async function callTool(name, a = {}) {
       if (!row) throw new HttpError(404, 'Comment not found or already replied.');
       return row;
     }
+    case 'video_brief': {
+      const br = await import('./briefs.js');
+      const [p] = await db()`select id, group_id from postroom.posts where id = ${a.post_id}`;
+      if (!p) throw new HttpError(404, 'Post not found.');
+      const ids = p.group_id ? (await db()`select id from postroom.posts where group_id = ${p.group_id}`).map((x) => x.id) : [p.id];
+      if (a.about !== undefined) await br.saveBrief(ids, a.about, 'plan');
+      return (await br.briefOf(ids)) || { about: null, source: null };
+    }
     case 'archive_post': {
       const { archivePost } = await import('./posts.js');
       return archivePost(a.id, { undo: !!a.undo, by: 'claude' });
@@ -422,17 +432,20 @@ async function callTool(name, a = {}) {
     case 'check_posts': return summariseCheck(await checkTargets(a));
     case 'create_plan': {
       const auto = env('MCP_AUTO_APPROVE') === 'true';
+      let noAbout = 0;
       let batchId = null;
       const created = [];
       for (const p of a.posts || []) {
         const r = await createPosts({ ...p, mode: auto ? 'schedule' : 'plan', batch_id: batchId, plan_title: a.title, plan_note: a.note }, { createdBy: 'claude' });
         batchId = r.batch_id;
         created.push(...r.posts);
+        if (p.about) await (await import('./briefs.js')).saveBrief(r.posts.map((x) => x.id), p.about, 'plan');
+        else if (r.posts.some((x) => ['reel', 'short', 'video'].includes(x.kind))) noAbout++;
       }
       return {
         plan_id: batchId,
         posts: created.length,
-        next: auto ? 'Scheduled (auto-approve is on).' : 'Saved as a plan. Ask the user to review and approve it in Postroom → Plans.',
+        next: `${auto ? 'Scheduled (auto-approve is on).' : 'Saved as a plan. Ask the user to review and approve it in Postroom → Plans.'}${noAbout ? ` ${noAbout} video(s) came without \`about\`: call video_brief with the script, facts and quiz answer now, so replies to comments have context.` : ''}`,
       };
     }
     case 'list_plans': return (await listPlans()).map((b) => ({ id: b.id, title: b.title, note: b.note, posts: b.posts.map(short) }));
@@ -481,7 +494,7 @@ async function handleOne(msg) {
       protocolVersion: params?.protocolVersion || PROTOCOL,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: 'postroom', version: '2.0.0' },
-      instructions: `Postroom schedules posts to the user's Instagram, YouTube and X accounts (Facebook Pages are stats only; TikTok is switched off for now). X posts are one image or one video under 280 characters, never carousels. X rules for Bharat in 8bit (owner, 14 Dec 2026): news (defence, India, politics, geopolitics, entertainment) goes to X as ONE static made for X, 1080x1440 (3:4 portrait), on the same day it trends; check what is trending in India first. At most 2 news statics a day (Postroom refuses a 3rd; reels don't count): only the biggest stories that fit the channel, ideally ones a Bharat in 8bit reel already explains. Write like a person, not a wire: line 1 says why it matters to Indians, then 1-2 facts and a question. Keep the image clean: no source lines on it; name the sources in the caption instead (no links). Caption: a hook line of 70 characters or fewer, 1-2 facts, a specific question only sometimes (not on every post, never 'follow/like/repost' asks), 'Sources: ...', then one lowercase hashtag naming the subject. Never @mention anyone in X posts (X bans automated mentions; Postroom removes the @). X RULE (owner, 18 Dec 2026, after X labelled the account as possible spam): only videos (reels go automatically) and at most 2 news statics a day; nothing else. Schedule it in the same create_plan as the Instagram post (target x:bharatin8bit) so no automatic copy is made. Reels go to X automatically, unchanged (no end card), 2-4 hours after Instagram at an uneven minute; an X target in a plan is moved there too (owner, 22 Dec 2026, after the spam label was lifted). Times are in ${TZ()} unless an offset is given. Always call check_posts before create_plan, and never invent facts in captions. Nothing publishes without the user's final yes: scheduled posts wait for the user to tap Approve in Postroom, and any edit (time, caption, media) needs their OK again. You cannot approve posts. Use the research_* tools to study competitors and niches; when drafting posts inspired by research, make original content — borrow structure and hooks, never copy someone else's words or media.`,
+      instructions: `Postroom schedules posts to the user's Instagram, YouTube and X accounts (Facebook Pages are stats only; TikTok is switched off for now). X posts are one image or one video under 280 characters, never carousels. X rules for Bharat in 8bit (owner, 14 Dec 2026): news (defence, India, politics, geopolitics, entertainment) goes to X as ONE static made for X, 1080x1440 (3:4 portrait), on the same day it trends; check what is trending in India first. At most 2 news statics a day (Postroom refuses a 3rd; reels don't count): only the biggest stories that fit the channel, ideally ones a Bharat in 8bit reel already explains. Write like a person, not a wire: line 1 says why it matters to Indians, then 1-2 facts and a question. Keep the image clean: no source lines on it; name the sources in the caption instead (no links). Caption: a hook line of 70 characters or fewer, 1-2 facts, a specific question only sometimes (not on every post, never 'follow/like/repost' asks), 'Sources: ...', then one lowercase hashtag naming the subject. Never @mention anyone in X posts (X bans automated mentions; Postroom removes the @). X RULE (owner, 18 Dec 2026, after X labelled the account as possible spam): only videos (reels go automatically) and at most 2 news statics a day; nothing else. Schedule it in the same create_plan as the Instagram post (target x:bharatin8bit) so no automatic copy is made. Reels go to X automatically, unchanged (no end card), 2-4 hours after Instagram at an uneven minute; an X target in a plan is moved there too (owner, 22 Dec 2026, after the spam label was lifted). Times are in ${TZ()} unless an offset is given. Always call check_posts before create_plan, and never invent facts in captions. For every video give "about" in create_plan (full script, facts, quiz answer): the Claude that answers its comments knows only that. Nothing publishes without the user's final yes: scheduled posts wait for the user to tap Approve in Postroom, and any edit (time, caption, media) needs their OK again. You cannot approve posts. Use the research_* tools to study competitors and niches; when drafting posts inspired by research, make original content — borrow structure and hooks, never copy someone else's words or media.`,
     });
   }
   if (method === 'ping') return reply({});

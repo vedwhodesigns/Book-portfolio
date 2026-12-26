@@ -262,6 +262,11 @@ export async function longJobs(deadline = Date.now() + 240000) {
       return runWeeklyReports({ deadline });
     }).catch((e) => ({ error: e.message }));
   }
+
+  // what each new video says, for the Claude that answers its comments (briefs.js): one video per run, ahead of its post
+  if (Date.now() < deadline - 120000) {
+    out.briefs = await throttle('video-briefs', 120, async () => (await import('./briefs.js')).makeBriefs({ deadline })).catch((e) => ({ error: e.message }));
+  }
   return out;
 }
 
