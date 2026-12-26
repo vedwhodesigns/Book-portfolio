@@ -76,7 +76,7 @@ function CommentCard({ c, onDone, focus, selecting = false, selected = false, on
   useEffect(() => setText(c.reply_draft || ''), [c.id, c.reply_draft]);
   useEffect(() => { // grow the box to its text (newer browsers do it themselves: .cm-input in styles.css)
     const el = ta.current; if (!el || SELF_SIZING) return;
-    el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight + 2, 160)}px`;
+    el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight + 2, 280)}px`;
   }, [text]);
   const open = c.reply_status === 'draft' || c.reply_status === 'needs_you' || c.reply_status == null;
   const run = async (kind, fn, msg) => {
