@@ -28,6 +28,9 @@ const PC_MAP = () => [
 export function localPath(file) {
   if (!file || process.platform === 'win32' || /^https?:\/\//.test(file)) return file;
   const s = String(file).replace(/\\/g, '/');
+  // STABLE_LINKS: a link saved on the phone may name an older release folder; its .data/review is this one's (shared)
+  const old = /^\/opt\/postroom\/releases\/[0-9a-f]{7,40}\/\.data\/review\/(.+)$/.exec(s);
+  if (old && !old[1].split('/').includes('..')) return path.join(REVIEW_DIR, old[1]);
   for (const [from, to] of PC_MAP()) {
     const pre = String(from).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
     if (s.toLowerCase() === pre || s.toLowerCase().startsWith(pre + '/')) return path.join(to, ...s.slice(pre.length).split('/').filter(Boolean));
@@ -64,7 +67,10 @@ export function fileUrl(file) {
   if (/^https?:\/\//.test(file)) return file;
   let v = '';
   try { v = `?m=${Math.round(fs.statSync(localPath(file)).mtimeMs).toString(36)}`; } catch { /* missing file: still give a link */ }
-  return `/review-file/${Buffer.from(file, 'utf8').toString('base64url')}/${encodeURIComponent(path.basename(file))}${v}`;
+  // STABLE_LINKS: never put this release's folder in a link: the next app update would kill links the phone has saved
+  let ref = String(file);
+  if (process.platform !== 'win32' && ref.startsWith(REVIEW_DIR + '/')) ref = `${String(PC_MAP()[1][0]).replace(/\\/g, '/')}/${ref.slice(REVIEW_DIR.length + 1)}`;
+  return `/review-file/${Buffer.from(ref, 'utf8').toString('base64url')}/${encodeURIComponent(path.basename(file))}${v}`;
 }
 
 /** Stream a file under the review roots with byte ranges (video seeking). Called by scripts/serve.mjs; auth checked there. */
