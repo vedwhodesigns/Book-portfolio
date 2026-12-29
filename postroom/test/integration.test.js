@@ -1188,6 +1188,13 @@ test('Video Lab: grabbed video is stored with 12 fps frames; read per block; lea
   assert.equal(L.videos, 1);
   assert.match(L.markdown, /Open on a question/);
   assert.equal((await vl.brandLearnings({ brand: 'How It Clicks' })).videos, 0);
+  // the tested rules: saved once, read by every chat, never mixed between channels
+  assert.equal(L.proven, null);
+  await vl.brandLearnings({ brand: 'C8', save: '- Question last' });
+  const P = await vl.brandLearnings({ brand: 'Bharat in 8bit' });
+  assert.equal(P.proven.text, '- Question last');
+  assert.match(P.markdown, /^# Proven on Bharat in 8bit[\s\S]*Question last[\s\S]*Open on a question/);
+  assert.equal((await vl.brandLearnings({ brand: 'How It Clicks' })).proven, null);
   // a post without frames can't be broken down
   const noFrames = await research.ingest({ project: { name: 'Video Lab', source: 'video-lab' }, posts: [{ postId: 'plain1', caption: 'x' }] });
   await assert.rejects(vl.analyzeVideo(noFrames.ids.plain1, { brand: 'C8', ask: fakeVideo }), /grab/);
@@ -2537,6 +2544,31 @@ test('create_plan keeps `about` for the comment replies, and asks for it when a 
   } finally {
     await sql`delete from postroom.posts where account_id = ${a.id}`;
     await sql`delete from postroom.media where id = ${m.id}`;
+    await sql`delete from postroom.accounts where id = ${a.id}`;
+  }
+});
+
+test('MCP: list_posts shows followers per post; post_insights leaves out the brand kit and raw repeats but keeps the curve', { skip }, async () => {
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status, brand)
+    values ('facebook', 'SLIM1', 'slimtest', ${core.encrypt('t')}, 'active', ${sql.json({ name: 'Slim Brand', notes: 'LONG KIT' })}) returning id`;
+  const graph = Object.fromEntries(Array.from({ length: 41 }, (_, i) => [i, 1 - i / 50]));
+  const [p] = await sql`insert into postroom.posts ${sql({ account_id: a.id, platform: 'facebook', kind: 'reel', caption: 'Slim', status: 'published', scheduled_at: new Date(), published_at: new Date(),
+    metrics: sql.json({ views: 1000 }), insights: sql.json({ follows: 7, avg_watch_s: 20, total_watch_s: 20000, fb_detail: { post_video_retention_graph: graph } }) })} returning id`;
+  const tool = async (name, args) => {
+    const r = await call('POST', 'mcp/mcpkey', { body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } });
+    assert.ok(!r.body.result?.isError, JSON.stringify(r.body));
+    return JSON.parse(r.body.result.content[0].text);
+  };
+  try {
+    const row = (await tool('list_posts', { platform: 'facebook' })).find((x) => x.id === p.id);
+    assert.deepEqual([row.follows, row.avg_watch_s, row.metrics.views], [7, 20, 1000]);
+    const out = await tool('post_insights', { id: p.id });
+    assert.equal(out.post.insights.follows, 7);
+    assert.equal(out.post.account.username, 'slimtest');
+    assert.doesNotMatch(JSON.stringify(out), /LONG KIT|post_video_retention_graph|metrics_history/);
+    assert.ok(out.growth.watch?.curves?.length || out.growth.watch?.avg_s === 20, 'the watch numbers stay');
+  } finally {
+    await sql`delete from postroom.posts where account_id = ${a.id}`;
     await sql`delete from postroom.accounts where id = ${a.id}`;
   }
 });

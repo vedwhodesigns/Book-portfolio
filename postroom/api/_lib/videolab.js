@@ -3,7 +3,7 @@
 // block downloads from cloud servers. This file only reads what that command uploaded.
 import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
-import { db, env, HttpError } from './core.js';
+import { db, env, HttpError, kvGet, kvSet } from './core.js';
 import { brandSummary } from './brand.js';
 
 const MODEL = () => env('CLAUDE_MODEL', 'claude-opus-5-5');
@@ -273,16 +273,25 @@ export function handoffMarkdown(r) {
 }
 
 /** Everything Video Lab has learned for one channel, newest first, as Markdown (for that channel's Claude chat). */
-export async function brandLearnings({ brand, limit = 10, days = 60 } = {}) {
+export async function brandLearnings({ brand, limit = 10, days = 60, save = null } = {}) {
   const channel = await resolveBrand(brand);
+  // The tested rules from the channel's own numbers: one list per channel, shared by every chat (the last version is kept).
+  const key = `learnings:${channel}`;
+  let proven = await kvGet(key);
+  if (save != null && String(save).trim()) {
+    if (String(save).length > 8000) throw new HttpError(400, 'Keep the proven learnings under 8,000 characters.');
+    proven = { text: String(save).trim(), updated_at: new Date().toISOString(), previous: proven?.text || null };
+    await kvSet(key, proven);
+  }
   const rows = await db()`select id, url, author, caption, views, likes, duration_s, measure, teardown, brand, updated_at from postroom.research_posts
     where brand = ${channel} and teardown is not null and updated_at > now() - make_interval(days => ${Math.max(1, Math.min(365, Number(days) || 60))})
     order by updated_at desc limit ${Math.max(1, Math.min(30, Number(limit) || 10))}`;
   return {
     brand: channel,
+    proven: proven ? { text: proven.text, updated_at: proven.updated_at } : null,
     videos: rows.length,
     items: rows.map((r) => ({ id: r.id, url: r.url, author: r.author, topic: r.teardown?.idea?.topic || null, analysed_at: r.updated_at })),
-    markdown: rows.length ? rows.map(handoffMarkdown).join('\n\n---\n\n') : `No videos analysed for ${channel} yet.`,
+    markdown: (proven ? `# Proven on ${channel} (our own numbers)\n\n${proven.text}\n\n---\n\n` : '') + (rows.length ? rows.map(handoffMarkdown).join('\n\n---\n\n') : `No videos analysed for ${channel} yet.`),
   };
 }
 
