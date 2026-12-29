@@ -217,3 +217,60 @@ test('videos: the same reel is matched across apps by its first line, never two 
   assert.deepEqual(of('2').split('+').sort(), ['1', '2', '7'], 'the Facebook copy joins the closest one');
   assert.equal(of('3'), '3');
 });
+
+test('watch curves: Facebook steps are shares of the length, points land on whole seconds, the read-out finds the half and the middle drop', async () => {
+  const { facebookCurve, curvePoints, readCurve } = await import('../api/_lib/watch.js');
+  assert.deepEqual(facebookCurve({ 0: 1, 1: 0.9, 2: 0.8, 3: 0.7, 20: 0.5 }).at(-1), [0.5, 0.5], 'a curve that stops early does not stretch to the end');
+  assert.equal(facebookCurve({}), null); assert.equal(facebookCurve(null), null); assert.equal(facebookCurve({ 0: 1 }), null);
+  const line = [[0, 1], [0.5, 1], [0.55, 0.6], [1, 0.4]];
+  const p = curvePoints(line, 40);
+  assert.deepEqual([p.length, p[0], p[20], p[22], p.at(-1)], [41, [0, 100], [20, 100], [22, 60], [40, 40]]);
+  assert.deepEqual(readCurve(p), { half_at: 31, drop: { from: 20, to: 21, points: 20 } });
+  assert.equal(curvePoints(line, null).length, 101, 'no length: 0 to 100%');
+  assert.ok(curvePoints(line, 900).length <= 181, 'a long video stays small');
+  assert.equal(curvePoints([], 40), null); assert.equal(curvePoints(null, 40), null);
+  assert.deepEqual(readCurve([[0, 100], [10, 99], [20, 98]]), { half_at: null, drop: null });
+});
+
+test('the saved caption leaves out the "Previous video" line Postroom adds', async () => {
+  const { savedCaption } = await import('../api/_lib/livepost.js');
+  assert.equal(savedCaption('Hello\r\n\r\n▶ Previous video: One https://youtu.be/1\r\n\r\n#shorts'), 'Hello\n\n#shorts');
+  assert.equal(savedCaption(null), '');
+});
+
+test('follower hours: Meta counts them in US Pacific time; India reads them 13.5 h later in winter, 12.5 h in summer', async () => {
+  const { hoursHere } = await import('../api/_lib/insights.js');
+  const real = [1264, 1217, 1173, 1200, 1233, 1261, 1239, 1301, 1263, 1206, 941, 640, 400, 260, 204, 213, 313, 552, 855, 1021, 1071, 1099, 1133, 1147];
+  const h = hoursHere(real, new Date('2026-12-29T12:00:00Z'), 'Asia/Kolkata');
+  assert.ok([20, 21].includes(h.indexOf(Math.max(...h))), 'busiest around 9 pm');
+  assert.ok([3, 4].includes(h.indexOf(Math.min(...h))), 'quietest around 4 am');
+  assert.equal(h[18], Math.round((1233 + 1261) / 2));
+  const one = Array(24).fill(0); one[0] = 100;
+  const at = (d) => hoursHere(one, new Date(d), 'Asia/Kolkata').map((v, i) => [i, v]).filter((x) => x[1]);
+  assert.deepEqual(at('2026-12-29T12:00:00Z'), [[13, 50], [14, 50]]);
+  assert.deepEqual(at('2026-07-01T12:00:00Z'), [[12, 50], [13, 50]]);
+});
+
+test('text read back from a live post: dropped @ put back, our own #Shorts left out, nothing else touched', async () => {
+  const { keepText } = await import('../api/_lib/livepost.js');
+  assert.equal(keepText('Footage by nasa. Trains explained', 'Footage by @nasa. Trians explained'), 'Footage by @nasa. Trains explained');
+  assert.equal(keepText('Hi bharat.in and nasafan', 'Hi @bharat.in'), 'Hi @bharat.in and nasafan');
+  assert.equal(keepText('Hi @nasa', 'Hi @nasa'), 'Hi @nasa');
+  assert.equal(keepText('No names now', 'Footage by @nasa'), 'No names now');
+  assert.equal(keepText('New words\n\n#Shorts', 'My caption'), 'New words');
+  assert.equal(keepText('New words\n\n#shorts', 'My caption\n\n#shorts'), 'New words\n\n#shorts');
+});
+
+test('one video stays one video after its first line is corrected on one app', async () => {
+  const { groupVideos } = await import('../api/_lib/videos.js');
+  const at = '2026-12-22T05:00:00Z';
+  const fb = { id: 'f', account_id: 'F', platform: 'facebook', external_id: '1', caption: 'Why Indian trians have colours', published_at: at, brand: 'B' };
+  const ig = { ...fb, id: 'i', account_id: 'I', platform: 'instagram', external_id: '2', caption: 'Why Indian trains have colours' };
+  assert.equal(groupVideos([ig, fb]).length, 2);
+  assert.equal(groupVideos([{ ...ig, first_text: { caption: fb.caption, title: null } }, fb]).length, 1);
+});
+
+test('lengths never read 0:60', async () => {
+  const { fmtDur } = await import('../src/api.js');
+  assert.deepEqual([59.7, 119.8, 59.13, 0, 21.4].map(fmtDur), ['1:00', '2:00', '0:59', '0:00', '0:21']);
+});

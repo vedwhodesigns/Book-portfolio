@@ -346,7 +346,10 @@ export default {
         const resets = Number(upload.container_resets || 0);
         // a video Instagram can't process: post an Instagram-safe copy instead (made once, in the background)
         if (media[0]?.kind === 'video' && post.kind !== 'carousel' && !post.options?.ig_safe) {
-          await (await import('../core.js')).db()`update postroom.posts set options = options || ${JSON.stringify({ ig_safe: 'pending' })}::jsonb where id = ${post.id}`;
+          // db().json, never JSON.stringify(…)::jsonb: that saves a text, and object || text turns the options into a list
+          // (29 Dec 2026: a reel lost its trial setting and first comment that way)
+          const { db } = await import('../core.js');
+          await db()`update postroom.posts set options = options || ${db().json({ ig_safe: 'pending' })} where id = ${post.id}`;
           post.options = { ...(post.options || {}), ig_safe: 'pending' };
           (await import('../igsafe.js')).ensureIgSafe(post).catch(() => {});
           await save({ stage: null, container_id: null, children: [], container_resets: resets + 1 });
@@ -474,8 +477,9 @@ export default {
       const vals = r.data?.[0]?.values || [];
       const hours = Array(24).fill(0);
       let days = 0;
-      for (const v of vals) { if (v.value && typeof v.value === 'object') { days++; for (const [h, n] of Object.entries(v.value)) hours[Number(h)] += Number(n); } }
-      if (days) out.online_hours_utc = hours.map((n) => Math.round(n / days));
+      for (const v of vals) { if (v.value && typeof v.value === 'object' && Object.keys(v.value).length) { days++; for (const [h, n] of Object.entries(v.value)) hours[Number(h)] += Number(n); } }
+      // Meta counts these hours in US Pacific time (not in its docs; our followers, 95% in India, would otherwise be asleep at 7:30 pm)
+      if (days) out.online_hours_pt = hours.map((n) => Math.round(n / days));
     } catch (e) { if (e.tokenInvalid) throw e; out.notes.push(`online_followers: ${e.message}`); }
     out.locked = !Object.values(out.followers).some((x) => x?.length);
     return out;

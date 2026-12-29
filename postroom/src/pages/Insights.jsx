@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, fmtNum, relTime, fmtDate } from '../api.js';
+import { api, fmtNum, fmtDur, relTime, fmtDate } from '../api.js';
 import { useApp, useAsync, Icon, Spinner, Empty, PfMark, Avatar, PF, Btn, Card, Notice, Pill } from '../ui.jsx';
 import { LineChart, HBars, HourStrip } from '../charts.jsx';
 
@@ -156,7 +156,7 @@ export function AccountAudience({ acct, items, bare = false }) {
             <div><div className="label">Top countries</div><HBars rows={(f.country || []).slice(0, 8).map((c) => ({ ...c, label: countryName(c.key) }))} fmt={fmtNum} /></div>
             <div><div className="label">Top cities</div><HBars rows={(f.city || []).slice(0, 8)} fmt={fmtNum} /></div>
           </div>
-          {d.online_hours_utc && <div style={{ marginTop: 12 }}><div className="label">When your followers are online</div><HourStrip hoursUtc={d.online_hours_utc} /></div>}
+          {d.online_hours && <div style={{ marginTop: 12 }}><div className="label">When your followers are online</div><HourStrip hours={d.online_hours} /></div>}
         </>
       )}
     </section>
@@ -178,37 +178,73 @@ export function AudienceTab() {
 }
 
 // ======================= Post growth & retention (used in the post drawer) =======================
+const spent = (s) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 36e4 ? `${(s / 3600).toFixed(s < 36e3 ? 1 : 0)} hours` : `${fmtNum(Math.round(s / 3600))} hours`);
+const Chips = ({ items }) => items.length > 0 && <div className="kv-chips">{items.map(([k, v]) => <div key={k} className="kv-chip"><span className="tiny faint">{k}</span><b>{v}</b></div>)}</div>;
+
+/** How long people watched: average, total and the curve, or in plain words why a platform hasn't sent it. */
+function WatchTime({ watch: w, ins, platform }) {
+  const at = (x) => (w.unit === 's' ? fmtDur(x) : `${x}%`);
+  const chips = [
+    w.avg_s != null && ['Average watch time', w.length_s ? `${fmtDur(w.avg_s)} of ${fmtDur(w.length_s)}` : fmtDur(w.avg_s)],
+    w.avg_pct != null && ['Watched on average', `${Math.round(w.avg_pct)}%`],
+    w.total_s != null && ['Total watch time', spent(w.total_s)],
+    ins.skip_rate != null && ['Skip rate (first 3 s)', `${ins.skip_rate}%`],
+    ins.hold_3s != null && ['Still watching at 3 s', ins.hold_3s > 100 ? '100%+' : `${ins.hold_3s}%`],
+    w.replays != null && ['Replays', fmtNum(w.replays)],
+  ].filter(Boolean);
+  const main = w.curves[0];
+  const borrowed = main && !main.own;
+  const names = w.curves.map((c) => PF[c.platform].label).join(' and ');
+  const notes = [
+    borrowed && `${PF[platform].label} doesn't give other apps its curve, so this is the same video on ${names}.`,
+    w.curves.some((c) => c.platform === 'facebook') && 'Facebook leaves out people who skipped in the first 3 seconds.',
+    w.curves.some((c) => c.platform === 'youtube' && c.points.some((p) => p[1] > 100)) && 'Above 100% means parts were watched again.',
+    w.note,
+  ].filter(Boolean);
+  return (
+    <div className="col watch" style={{ gap: 10 }}>
+      <div className="label">How long people watched</div>
+      <Chips items={chips} />
+      {main && (
+        <div>
+          <LineChart series={w.curves.map((c) => ({ key: c.platform, label: PF[c.platform].label, color: w.curves.length > 1 ? PF[c.platform].color : 'var(--series-total)', points: c.points.map(([x, y]) => ({ x, y })) }))}
+            area width={440} height={180} yMax={Math.max(100, Math.ceil(Math.max(...w.curves.flatMap((c) => c.points.map((p) => p[1]))) / 20) * 20)}
+            xFmt={(x) => at(x)} yFmt={(y) => `${Math.round(y)}%`} ariaLabel="Share of viewers still watching, second by second" />
+          {(main.half_at != null || main.drop) && (
+            <p className="small" style={{ margin: '6px 0 0' }}>
+              {[main.half_at != null && `Half have left by ${at(main.half_at)}`, main.drop && `Biggest drop in the middle: ${at(main.drop.from)} to ${at(main.drop.to)} (−${Math.round(main.drop.points)}%)`].filter(Boolean).join(' · ')}
+              {w.curves.length > 1 ? ` (${PF[main.platform].label})` : ''}
+            </p>
+          )}
+        </div>
+      )}
+      {notes.length > 0 && <p className="tiny muted" style={{ margin: 0 }}>{notes.join(' ')}</p>}
+    </div>
+  );
+}
+
 export function PostGrowth({ id, platform }) {
-  const { data } = useAsync(() => api(`analytics/posts/${id}`), [id]);
-  if (!data) return null;
+  const { data, error, reload } = useAsync(() => api(`analytics/posts/${id}`), [id]);
+  if (error) return <Notice tone="warn" action={<Btn size="sm" onClick={reload}>Try again</Btn>}>Couldn't load the watch time.</Notice>;
+  if (!data) return <span className="tiny faint">Loading watch time…</span>;
   const pts = (data.points || []).filter((p) => p.views != null && p.hours != null).map((p) => ({ x: Math.round(p.hours * 10) / 10, y: p.views }));
-  const ret = (data.retention || []).map(([x, y]) => ({ x: Math.round(x * 100), y: Math.round(y * 1000) / 10 }));
   const ins = data.insights || {};
   const chips = [
     ins.fb_views != null && ['Facebook views', fmtNum(ins.fb_views)],
     ins.ig_fb_views != null && ['Instagram + Facebook views', fmtNum(ins.ig_fb_views)],
     ins.all_views != null && ['Views everywhere', fmtNum(ins.all_views)],
-    ins.skip_rate != null && ['Skip rate (first 3 s)', `${ins.skip_rate}%`],
-    ins.hold_3s != null && ['Still watching at 3 s', `${ins.hold_3s}%`],
-    ins.avg_watch_s != null && ['Avg watch time', `${ins.avg_watch_s}s`],
-    ins.avg_view_pct != null && ['Avg % watched', `${ins.avg_view_pct}%`],
     ins.subs_gained != null && ['Subscribers gained', fmtNum(ins.subs_gained)],
     ins.interactions != null && ['Interactions', fmtNum(ins.interactions)],
   ].filter(Boolean);
-  if (!pts.length && !ret.length && !chips.length) return null;
+  if (!pts.length && !chips.length && !data.watch) return null;
   return (
-    <div className="col" style={{ gap: 12 }}>
-      {chips.length > 0 && <div className="kv-chips">{chips.map(([k, v]) => <div key={k} className="kv-chip"><span className="tiny faint">{k}</span><b>{v}</b></div>)}</div>}
+    <div className="col" style={{ gap: 14 }}>
+      {data.watch && <WatchTime watch={data.watch} ins={ins} platform={platform} />}
       {pts.length > 1 && (
         <div><div className="label">Views since publishing</div>
           <LineChart series={[{ key: 'v', label: 'Views', color: 'var(--series-total)', points: pts }]} area width={440} height={170} xFmt={(x) => (x < 48 ? `${Math.round(x)}h` : `${Math.round(x / 24)}d`)} ariaLabel="Views since publishing" /></div>
       )}
-      {ret.length > 1 && (
-        <div><div className="label">Audience retention{platform === 'youtube' ? ' (YouTube)' : ''}</div>
-          <LineChart series={[{ key: 'r', label: 'Still watching', color: 'var(--series-total)', points: ret }]} area width={440} height={170} yMax={Math.max(100, ...ret.map((p) => p.y))}
-            xFmt={(x) => `${x}%`} yFmt={(y) => `${Math.round(y)}%`} ariaLabel="Share of viewers still watching through the video" />
-          <p className="tiny faint" style={{ margin: '4px 0 0' }}>Across the video's length (0–100%). Above 100% means people rewatched.</p></div>
-      )}
+      <Chips items={chips} />
     </div>
   );
 }

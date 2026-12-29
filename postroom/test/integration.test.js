@@ -124,6 +124,10 @@ async function fakeFetch(input, init = {}) {
     return json({ items: [{}] });
   }
   if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/playlistItems' && method === 'POST') { state.ytPlaylist = JSON.parse(init.body).snippet; return json({ id: 'pli1' }); }
+  if (state.ytText && url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/videos' && url.searchParams.get('part') === 'snippet') {
+    if (method === 'GET') return json({ items: url.searchParams.get('id') === state.ytText.id ? [{ id: state.ytText.id, snippet: { ...state.ytText.snippet, localized: { title: 'x' }, channelId: 'UC1' } }] : [] });
+    const b = JSON.parse(init.body); state.ytTextPut = b; state.ytText.snippet = b.snippet; return json(b);
+  }
   if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/videos' && url.searchParams.get('part') === 'status' && method === 'GET') return json({ items: [{ id: url.searchParams.get('id'), status: { privacyStatus: state.ytPrivacy || 'public', selfDeclaredMadeForKids: false, embeddable: true, license: 'youtube' } }] });
   if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/videos' && method === 'PUT') { const b = JSON.parse(init.body); state.ytStatusPut = b; state.ytPrivacy = b.status.privacyStatus; return json(b); }
   if (url.host === 'www.googleapis.com' && url.pathname === '/youtube/v3/commentThreads' && method === 'GET') {
@@ -2601,5 +2605,170 @@ test('Review tables (db/022): a cut, shots, a panel and notes are saved and read
     await sql`delete from postroom.plan_ideas where id = ${idea.id}`;
     for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('live posts: YouTube text is changed on YouTube (everything else kept), the other apps say how, Claude can\'t, and the saved copy follows', { skip }, async () => {
+  const live = await import('../api/_lib/livepost.js');
+  const brand = sql.json({ name: 'Live Edit' });
+  const acct = async (platform, ext, scopes) => (await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, refresh_token_enc, token_expires_at, status, brand, scopes, meta)
+    values (${platform}, ${ext}, ${`live-${platform}`}, ${core.encrypt('t')}, ${core.encrypt('r')}, now() + interval '30 days', 'active', ${brand}, ${scopes}, ${sql.json({ login: 'unified' })}) returning *`)[0];
+  const yt = await acct('youtube', 'UCLIVE', 'youtube.upload youtube.readonly youtube.force-ssl');
+  const ig = await acct('instagram', 'IGLIVE', 'instagram_basic');
+  const x = await acct('x', 'XLIVE', 'tweet.read');
+  const post = async (a, o) => (await sql`insert into postroom.posts ${sql({ account_id: a.id, platform: a.platform, kind: 'reel', caption: 'Purana caption', status: 'published', media_ids: [],
+    scheduled_at: new Date(), published_at: new Date(), external_id: `${a.platform}-live`, permalink: 'https://example.test/p', options: sql.json({ privacy: 'public', tags: ['a', 'b'] }), ...o })} returning *`)[0];
+  try {
+    const desc = 'Line one\n\n#train\n\n▶ Previous video: Old one https://youtu.be/old';
+    state.ytText = { id: 'youtube-live', snippet: { title: 'Train colours', description: desc, tags: ['a', 'b'], categoryId: '27', defaultLanguage: 'hi', defaultAudioLanguage: 'hi' } };
+    const p = await post(yt, { kind: 'short', title: 'Train colours', caption: 'Line one\n\n#train' });
+
+    const t = await live.liveText(p.id);
+    assert.deepEqual([t.editable, t.title, t.caption, t.tags], [true, 'Train colours', desc, ['a', 'b']]);
+    assert.equal((await posts.getPost(p.id)).caption, 'Line one\n\n#train', 'our own "Previous video" line is not a change');
+    const base = { title: t.title, caption: t.caption, tags: t.tags };
+
+    // nothing touched: YouTube isn't written to
+    state.ytTextPut = null;
+    assert.deepEqual((await live.editLive(p.id, { title: t.title, caption: t.caption, tags: ['a', ' b '], base })).changed, []);
+    assert.equal(state.ytTextPut, null);
+
+    // through the app's own address: only the title changes, the rest goes back exactly as it was
+    const r = await call('PATCH', `posts/${p.id}/live`, { headers: { cookie: core.sessionCookie().split(';')[0] }, body: { title: ' Train colours 2 ', caption: t.caption, tags: ['a', 'b'], base } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.changed, ['title']);
+    assert.deepEqual(state.ytTextPut, { id: 'youtube-live', snippet: { title: 'Train colours 2', description: desc, tags: ['a', 'b'], categoryId: '27', defaultLanguage: 'hi', defaultAudioLanguage: 'hi' } });
+    let row = await posts.getPost(p.id);
+    assert.deepEqual([row.title, row.caption, row.status, row.options.privacy, row.options.tags], ['Train colours 2', 'Line one\n\n#train', 'published', 'public', ['a', 'b']]);
+    assert.ok(row.events.some((e) => /Changed on YouTube \(title\) by app/.test(e.message)));
+
+    // someone changed the description in YouTube Studio meanwhile: that field is refused, another field still saves and keeps it
+    state.ytText.snippet = { ...state.ytText.snippet, description: 'Studio text' };
+    await assert.rejects(live.editLive(p.id, { title: 'Train colours 2', caption: 'mine', tags: ['a', 'b'], base: { ...base, title: 'Train colours 2' } }), /description was changed on YouTube/);
+    await live.editLive(p.id, { title: 'Train colours 2', caption: t.caption, tags: '#rail, trains, rail', base: { ...base, title: 'Train colours 2' } });
+    assert.deepEqual([state.ytText.snippet.description, state.ytText.snippet.tags], ['Studio text', ['rail', 'trains']]);
+
+    // tags nobody touched stay as they are, even with a #; a title-only save leaves the saved caption alone
+    state.ytText.snippet = { ...state.ytText.snippet, tags: ['#shorts', 'india'], description: `${desc}\n\n#Shorts` };
+    const kept = (await posts.getPost(p.id)).caption;
+    assert.deepEqual((await live.editLive(p.id, { title: 'Train colours 3', caption: `${desc}\n\n#Shorts`, tags: '#shorts, india', base: { title: 'Train colours 2', caption: `${desc}\n\n#Shorts`, tags: ['#shorts', 'india'] } })).changed, ['title']);
+    assert.deepEqual(state.ytText.snippet.tags, ['#shorts', 'india']);
+    assert.equal((await posts.getPost(p.id)).caption, kept);
+
+    // YouTube's rules, and who may do it
+    await assert.rejects(live.editLive(p.id, { title: '' }), /needs a title/);
+    await assert.rejects(live.editLive(p.id, { title: 'x'.repeat(101) }), /101 characters/);
+    await assert.rejects(live.editLive(p.id, { caption: 'a < b' }), /can't contain/);
+    await assert.rejects(live.editLive(p.id, { title: 'By Claude' }, { by: 'claude' }), /Only the owner/);
+    await assert.rejects(posts.updatePost(p.id, { caption: 'x' }, { by: 'claude' }), /Only the owner can change it/);
+    await sql`update postroom.accounts set scopes = 'youtube.upload youtube.readonly' where id = ${yt.id}`;
+    assert.match((await live.liveText(p.id)).how, /Reconnect/);
+
+    // Instagram: read what is live (its missing @ is not a change), never pretend to save
+    const q = await post(ig, { caption: 'Hello @someone' });
+    state.fb = (path) => (path === 'instagram-live' ? { caption: state.igCaption } : null);
+    state.igCaption = 'Hello someone';
+    let l = await live.liveText(q.id);
+    assert.deepEqual([l.editable, l.caption], [false, 'Hello @someone']);
+    assert.match(l.how, /paste it in Instagram/);
+    state.igCaption = 'Hello, new words';
+    l = await live.liveText(q.id);
+    assert.equal(l.caption, 'Hello, new words');
+    row = await posts.getPost(q.id);
+    assert.equal(row.caption, 'Hello, new words');
+    assert.ok(row.events.some((e) => /caption was changed on Instagram/.test(e.message)));
+    await assert.rejects(live.editLive(q.id, { caption: 'x' }), /paste it in Instagram/);
+
+    // X is never read for this (every read costs money); a post that isn't out yet has nothing live
+    const z = await post(x, { kind: 'video' });
+    assert.match((await live.liveText(z.id)).how, /its own app/);
+    const d = await post(ig, { status: 'draft', external_id: null, permalink: null });
+    await assert.rejects(live.liveText(d.id), /isn't live yet/);
+  } finally {
+    state.fb = null; state.ytText = null; state.igCaption = null;
+    await sql`delete from postroom.posts where account_id in (${yt.id}, ${ig.id}, ${x.id})`;
+    await sql`delete from postroom.accounts where id in (${yt.id}, ${ig.id}, ${x.id})`;
+  }
+});
+
+test('watch time: YouTube and Facebook curves in seconds, an Instagram reel borrows its copies\' curve, and a missing one says why', { skip }, async () => {
+  const { postGrowth } = await import('../api/_lib/insights.js');
+  const brand = sql.json({ name: 'Watch Test' });
+  const ids = {};
+  for (const platform of ['instagram', 'youtube', 'facebook', 'x']) {
+    ids[platform] = (await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status, brand, scopes)
+      values (${platform}, ${`W-${platform}`}, ${`w-${platform}`}, ${core.encrypt('t')}, 'active', ${brand}, 'yt-analytics.readonly') returning id`)[0].id;
+  }
+  const [m] = await sql`insert into postroom.media (url, pathname, kind, duration_s) values ('https://x.test/w.mp4', 'w.mp4', 'video', 60) returning id`;
+  const at = new Date(Date.now() - 6 * 86400e3);
+  const post = async (platform, o) => (await sql`insert into postroom.posts ${sql({ account_id: ids[platform], platform, kind: 'reel', caption: 'Indian trains itne colours mein kyun? | (3D Explained)', status: 'published',
+    media_ids: [], scheduled_at: at, published_at: at, external_id: `w-${platform}-${Math.random()}`, ...o })} returning id`)[0].id;
+  const watch = async (id) => (await postGrowth(id)).watch;
+  try {
+    // flat to 0:03 (2 of 40 steps), then down; it stops at step 38 because nobody got further
+    const graph = Object.fromEntries(Array.from({ length: 39 }, (_, i) => [i, i < 3 ? 1 : Math.round((0.9 - i * 0.02) * 1000) / 1000]));
+    const fb = await post('facebook', { insights: sql.json({ avg_watch_s: 24, total_watch_s: 7200, replays: 5, fb_detail: { post_video_retention_graph: graph } }) });
+    const ig = await post('instagram', { media_ids: [m.id], insights: sql.json({ avg_watch_s: 30, total_watch_s: 31896952, skip_rate: 27.3 }) });
+
+    let w = await watch(fb);
+    assert.deepEqual([w.length_s, w.avg_s, w.avg_pct, w.total_s, w.replays, w.unit, w.note], [60, 24, 40, 7200, 5, 's', null], 'the length comes from the copy we uploaded to Instagram');
+    assert.equal(w.curves.length, 1);
+    assert.deepEqual([w.curves[0].own, w.curves[0].points[0], w.curves[0].points[3], w.curves[0].points.at(-1)], [true, [0, 100], [3, 100], [57, 14]]);
+    assert.equal(w.curves[0].half_at, 30);
+
+    const yt = await post('youtube', { kind: 'short', title: 'Indian trains itne colours mein kyun?', media_ids: [m.id], retention: sql.json([[0.01, 1.14], [0.5, 0.8], [0.52, 0.6], [1, 0.2]]), insights: sql.json({ avg_watch_s: 40, avg_view_pct: 67.3, watch_min: 22054 }) });
+    w = await watch(yt);
+    assert.deepEqual([w.avg_pct, w.total_s, w.curves.length, w.curves[0].points[0], w.curves[0].points.at(-1), w.note], [67.3, 22054 * 60, 1, [0, 114], [60, 20], null]);
+    assert.equal(w.curves[0].drop.from, 30, 'the steep part is found');
+
+    w = await watch(ig);
+    assert.deepEqual([w.avg_pct, w.total_s, w.curves.map((c) => [c.platform, c.own]), w.note], [50, 31896952, [['youtube', false], ['facebook', false]], null]);
+
+    // a longer cut with the same title lends nothing
+    await sql`update postroom.posts set media_ids = '{}', upload = '{"duration_s":480}'::jsonb where id = ${yt}`;
+    assert.deepEqual((await watch(ig)).curves.map((c) => c.platform), ['facebook']);
+
+    // nothing to borrow, nothing yet, not a video
+    const alone = await post('instagram', { caption: 'Kuch bilkul alag video hai yeh', insights: sql.json({ avg_watch_s: 12.5 }) });
+    w = await watch(alone);
+    assert.deepEqual([w.length_s, w.avg_pct, w.curves], [null, null, []]);
+    assert.match(w.note, /View insights/);
+    const fresh = await post('youtube', { caption: 'Naya video abhi abhi aaya hai', published_at: new Date() });
+    assert.match((await watch(fresh)).note, /1 to 2 days/);
+    await sql`update postroom.accounts set scopes = 'youtube.upload' where id = ${ids.youtube}`;
+    assert.match((await watch(fresh)).note, /Reconnect/);
+    assert.match((await watch(await post('x', { kind: 'video' }))).note, /X charges/);
+    assert.equal(await watch(await post('instagram', { kind: 'image' })), null);
+  } finally {
+    await sql`delete from postroom.posts where account_id = any(${Object.values(ids)}::uuid[])`;
+    await sql`delete from postroom.accounts where id = any(${Object.values(ids)}::uuid[])`;
+    await sql`delete from postroom.media where id = ${m.id}`;
+  }
+});
+
+test('a reel Instagram can\'t process keeps its trial setting and first comment; options saved as a list are put back', { skip }, async () => {
+  const { PLATFORMS } = await import('../api/_lib/platforms/index.js');
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status, scopes, meta)
+    values ('instagram', 'IGOPT', 'opts', ${core.encrypt('t')}, 'active', 'instagram_basic', ${sql.json({ login: 'unified' })}) returning *`;
+  const add = async (options, status) => (await sql`insert into postroom.posts ${sql({ account_id: a.id, platform: 'instagram', kind: 'reel', caption: 'x', status, media_ids: [], scheduled_at: new Date(), options: sql.json(options) })} returning *`)[0];
+  try {
+    const post = await add({ trial: 'manual', first_comment: 'Hi' }, 'processing');
+    state.fb = (path) => (path === 'BADC' ? { status_code: 'ERROR', status: 'Error: Media upload has failed with error code 2207077' } : null);
+    await assert.rejects(PLATFORMS.instagram.step({ post, account: a, token: 't', media: [{ kind: 'video', url: 'https://x.test/a.mp4' }], cover: null, upload: { stage: 'processing', container_id: 'BADC' }, save: async () => {} }), /Instagram-safe copy/);
+    await new Promise((r) => setTimeout(r, 200));
+    const [after] = await sql`select options, jsonb_typeof(options) as t from postroom.posts where id = ${post.id}`;
+    assert.equal(after.t, 'object');
+    assert.deepEqual([after.options.trial, after.options.first_comment], ['manual', 'Hi']);
+
+    // the reel of 29 Dec 2026, as it was saved
+    const broken = await add([{ trial: 'manual', first_comment: 'Welcome' }, '{"ig_safe":"pending"}', { ig_safe: 'done' }, '{"ig_safe":"pending"}', { ig_safe: 'done' }], 'published');
+    const { ensureSchema } = await import('../api/_lib/schema.js');
+    assert.deepEqual((await ensureSchema()).applied, ['post options: 1 repaired']);
+    assert.deepEqual((await sql`select options from postroom.posts where id = ${broken.id}`)[0].options, { trial: 'manual', first_comment: 'Welcome', ig_safe: 'done' });
+    assert.deepEqual((await ensureSchema()).applied, []);
+  } finally {
+    state.fb = null;
+    await sql`delete from postroom.posts where account_id = ${a.id}`;
+    await sql`delete from postroom.accounts where id = ${a.id}`;
   }
 });

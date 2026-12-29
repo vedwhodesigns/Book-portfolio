@@ -2,6 +2,7 @@
 import { db, logEvent } from './core.js';
 import { platform } from './platforms/index.js';
 import { accessToken } from './accounts.js';
+import { watchOf } from './watch.js';
 
 async function saveAccountInsight(accountId, kind, data, error = null) {
   await db()`insert into postroom.account_insights (account_id, kind, data, error, fetched_at)
@@ -13,7 +14,7 @@ async function saveAccountInsight(accountId, kind, data, error = null) {
 
 /** YouTube per-video analytics + retention for recent posts (the API lags ~1–2 days; refreshed every few hours). */
 export async function collectPostInsights({ deadline = Date.now() + 120000, postIds = null, force = false } = {}) {
-  const posts = await db()`select p.*, m.duration_s from postroom.posts p
+  const posts = await db()`select p.*, coalesce(m.duration_s, (p.upload->>'duration_s')::numeric) as duration_s from postroom.posts p
     left join postroom.media m on m.id = p.media_ids[1]
     where p.status = 'published' and p.archived_at is null and p.platform = 'youtube' and p.external_id is not null
       and p.published_at > now() - interval '45 days'
@@ -71,22 +72,43 @@ export async function collectAccountInsights({ kinds = ['audience', 'daily'], ac
 }
 
 export async function getAccountInsights({ account_id = null } = {}) {
-  return db()`select i.*, a.username, a.platform, a.brand->>'name' as brand, a.followers_count
+  const rows = await db()`select i.*, a.username, a.platform, a.brand->>'name' as brand, a.followers_count
     from postroom.account_insights i join postroom.accounts a on a.id = i.account_id
     where a.status <> 'disconnected' ${account_id ? db()`and i.account_id = ${account_id}` : db()``}
     order by a.platform, a.username, i.kind`;
+  // "online_hours_utc" is how the same US Pacific hours were saved before 29 Dec 2026
+  return rows.map(({ data, ...r }) => {
+    const { online_hours_utc: old, online_hours_pt: hours = old, ...rest } = data || {};
+    return { ...r, data: data && { ...rest, ...(hours?.some(Boolean) ? { online_hours: hoursHere(hours) } : {}) } };
+  });
+}
+
+/** 24 hourly counts in US Pacific time → the same counts per hour of the app's own time zone (India: 13.5 h ahead in winter, 12.5 h in summer). */
+export function hoursHere(hours, at = new Date(), tz = process.env.APP_TIMEZONE || 'Asia/Kolkata') {
+  const wall = (zone) => new Date(at.toLocaleString('en-US', { timeZone: zone })).getTime();
+  const shift = Math.round((wall(tz) - wall('America/Los_Angeles')) / 1800e3) / 2;
+  // a half-hour shift: an hour here covers the end of one Pacific hour and the start of the next
+  return Array.from({ length: 24 }, (_, h) => {
+    const from = ((h - shift) % 24 + 24) % 24;
+    const i = Math.floor(from);
+    return Math.round(hours[i] * (1 - (from - i)) + hours[(i + 1) % 24] * (from - i));
+  });
 }
 
 /** Views over time for one post, from the stats snapshots (for the growth curve). */
 export async function postGrowth(postId) {
   const [p] = await db()`select id, published_at, platform, retention, insights from postroom.posts where id = ${postId}`;
   if (!p) return null;
-  const points = await db()`select at, views, likes, comments, shares, saves, reach from postroom.post_metrics where post_id = ${postId} order by at`;
+  const [points, watch] = await Promise.all([
+    db()`select at, views, likes, comments, shares, saves, reach from postroom.post_metrics where post_id = ${postId} order by at`,
+    watchOf(postId),
+  ]);
   return {
     published_at: p.published_at,
     points: points.map((r) => ({ hours: p.published_at ? Math.max(0, (new Date(r.at) - new Date(p.published_at)) / 3600e3) : null, at: r.at, views: r.views == null ? null : Number(r.views), likes: r.likes == null ? null : Number(r.likes) })),
     retention: p.retention,
     insights: p.insights,
+    watch,
   };
 }
 

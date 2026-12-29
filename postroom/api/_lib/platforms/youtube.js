@@ -91,6 +91,45 @@ export async function setPrivacy({ token, videoId, privacy }) {
   return { from: status.privacyStatus, to: privacy };
 }
 
+/** The title, description and tags a video has on YouTube right now. */
+export async function getText({ token, videoId }) {
+  const r = await call(`${API}/videos?part=snippet&id=${encodeURIComponent(videoId)}`, { headers: authed(token) });
+  const s = r.items?.[0]?.snippet;
+  if (!s) throw new PlatformError('YouTube: that video no longer exists on the channel.');
+  return { title: s.title || '', description: s.description || '', tags: s.tags || [], snippet: s };
+}
+const sameText = (a, b) => String(a ?? '').replace(/\r\n?/g, '\n').trim() === String(b ?? '').replace(/\r\n?/g, '\n').trim();
+const sameTags = (a, b) => (a || []).join('\n') === (b || []).join('\n');
+/**
+ * Change a live video's title, description or tags. YouTube clears every snippet field an update leaves out, so all the
+ * others are sent back as they are. A field someone changed on YouTube since `base` was read is never overwritten.
+ */
+export async function setText({ token, videoId, next, base = {} }) {
+  const live = await getText({ token, videoId });
+  const same = (k, a, b) => (k === 'tags' ? sameTags(a, b) : sameText(a, b));
+  const changed = ['title', 'description', 'tags'].filter((k) => next[k] !== undefined && !same(k, next[k], live[k]) && !(base[k] !== undefined && same(k, next[k], base[k])));
+  const conflict = changed.find((k) => base[k] !== undefined && !same(k, base[k], live[k]));
+  if (conflict) return { conflict };
+  if (!changed.length) return { changed };
+  const snippet = Object.fromEntries(['title', 'description', 'tags', 'categoryId', 'defaultLanguage', 'defaultAudioLanguage']
+    .map((k) => [k, changed.includes(k) ? next[k] : live.snippet[k]]).filter(([, v]) => v !== undefined));
+  const r = await call(`${API}/videos?part=snippet`, { method: 'PUT', headers: authed(token, { 'content-type': 'application/json' }), body: JSON.stringify({ id: videoId, snippet }) });
+  const s = r.snippet || snippet;
+  return { changed, title: s.title, description: s.description || '', tags: s.tags || [] };
+}
+/** YouTube's rules for the words on a video; fields left out are not checked. */
+export function textProblems({ title, description, tags }) {
+  const out = [];
+  if (title !== undefined) {
+    if (!title) out.push('YouTube needs a title.');
+    else if (title.length > 100) out.push(`Title is ${title.length} characters; YouTube allows 100.`);
+  }
+  if (/[<>]/.test(`${title || ''}${description || ''}`)) out.push('YouTube titles and descriptions can\'t contain < or >.');
+  if (byteLen(description || '') > 5000) out.push('Description is over YouTube\'s 5,000-byte limit.');
+  if ((tags || []).join(',').length > 500) out.push('YouTube tags must total 500 characters or fewer.');
+  return out;
+}
+
 async function tokenRequest(params) {
   return call('https://oauth2.googleapis.com/token', {
     method: 'POST',
@@ -185,12 +224,7 @@ export default {
   validate({ kind, caption = '', title, media, options = {}, cover, account }) {
     const r = result();
     const t = (title && title.trim()) || firstLine(caption, 100);
-    if (!t) r.err('YouTube needs a title.');
-    else if (t.length > 100) r.err(`Title is ${t.length} characters; YouTube allows 100.`);
-    if (/[<>]/.test(`${t}${caption}`)) r.err('YouTube titles and descriptions can\'t contain < or >.');
-    if (byteLen(caption) > 5000) r.err('Description is over YouTube\'s 5,000-byte limit.');
-    const tags = options.tags || [];
-    if (tags.join(',').length > 500) r.err('YouTube tags must total 500 characters or fewer.');
+    for (const e of textProblems({ title: t || '', description: caption, tags: options.tags })) r.err(e);
     if (media.length && media.every((m) => m.kind === 'image')) r.err('YouTube only accepts videos — leave this channel out of photo posts.');
     else if (media.length !== 1 || media[0].kind !== 'video') r.err('YouTube needs exactly one video.');
     else {

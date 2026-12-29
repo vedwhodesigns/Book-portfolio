@@ -1,14 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, fmtDateTime, wallTime, relTime, fmtNum, fmtDur } from '../api.js';
 import { useApp, useAsync, Icon, Avatar, StatusPill, PF, KIND, Spinner, PfMark, Btn, Notice, Pill, TextBox, TextField } from '../ui.jsx';
 import { Drawer } from '../overlays.jsx';
 import { PostGrowth } from './Insights.jsx';
+import LiveEdit from './LiveEdit.jsx';
 
 export default function PostDrawer({ id, onClose }) {
   const { toast, refresh, openPost, go, accounts = [] } = useApp();
   const { data: p, loading, error, reload } = useAsync(() => api(`posts/${id}`), [id]);
   const [edit, setEdit] = useState(null);
+  const [liveEdit, setLiveEdit] = useState(false);
   const [busy, setBusy] = useState(false);
+  useEffect(() => { setEdit(null); setLiveEdit(false); }, [id]); // another post opened in the same panel: never carry the old text over
 
   const act = async (fn, msg) => {
     setBusy(true);
@@ -32,6 +35,7 @@ export default function PostDrawer({ id, onClose }) {
   if (error) return <Drawer onClose={onClose} title="Post"><Notice tone="bad">{error.message}</Notice></Drawer>;
 
   const editable = ['draft', 'scheduled', 'failed'].includes(p.status);
+  const canEditLive = p.status === 'published' && p.permalink && p.kind !== 'story';
   const m = p.metrics || {};
   const hasMetrics = Object.keys(m).length > 0;
 
@@ -53,6 +57,7 @@ export default function PostDrawer({ id, onClose }) {
           {p.status === 'failed' && <Btn kind="primary" disabled={busy} onClick={() => act(() => api(`posts/${id}/retry`, { method: 'POST' }).then(() => api('run', { method: 'POST' }).catch(() => {})), 'Retrying…')}><Icon name="refresh" size={16} /> Retry now</Btn>}
           {p.status === 'draft' && <Btn kind="primary" disabled={busy} onClick={() => act(() => api(`posts/${id}/schedule`, { method: 'POST', body: {} }), p.group_id ? 'Scheduled on every platform' : 'Scheduled')}><Icon name="clock" size={16} /> Schedule{p.group_id ? ' all' : ''}</Btn>}
           {editable && !edit && <Btn onClick={() => setEdit({ caption: p.caption, title: p.title || '', at: wallTime(p.scheduled_at) })}>Edit</Btn>}
+          {canEditLive && !liveEdit && <Btn onClick={() => setLiveEdit(true)}>Edit</Btn>}
           {p.status === 'published' && p.platform === 'instagram' && ['reel', 'image'].includes(p.kind)
             && accounts.some((a) => a.platform === 'x' && a.status === 'active' && a.brand?.name && a.brand.name === p.account?.brand?.name)
             && <Btn disabled={busy} onClick={() => act(async () => { const r = await api(`posts/${id}/copy-x`, { method: 'POST' }); toast(r.existed ? 'Already on X: opening it' : 'X copy made: check the caption, then tap Approve'); openPost(r.id); })}><PfMark platform="x" size={14} /> Post on X</Btn>}
@@ -84,6 +89,8 @@ export default function PostDrawer({ id, onClose }) {
             <div className="copy-field"><TextBox readOnly style={{ minHeight: 70 }} value={p.caption} /><Btn iconOnly aria-label="Copy" onClick={() => navigator.clipboard.writeText(p.caption).then(() => toast('Copied'))}><Icon name="copy" size={16} /></Btn></div>
           </div>
         )}
+
+        {liveEdit && canEditLive && <LiveEdit key={p.id} post={p} onClose={() => setLiveEdit(false)} onSaved={() => { setLiveEdit(false); refresh(); reload(); }} />}
 
         {p.status === 'published' && (
           <div className="row tiny faint" style={{ gap: 8 }}>

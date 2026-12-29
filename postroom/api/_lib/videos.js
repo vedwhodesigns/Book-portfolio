@@ -33,7 +33,7 @@ export function groupVideos(posts) {
     if (p.group_id) { if (byGroup.has(p.group_id)) join(p.id, byGroup.get(p.group_id)); else byGroup.set(p.group_id, p.id); }
     const ext = mediaKey(p.account_id, p.external_id);
     if (byExternal.has(ext)) join(p.id, byExternal.get(ext)); else byExternal.set(ext, p.id);
-    for (const k of new Set([titleKey(p.caption), titleKey(p.title)])) {
+    for (const k of new Set([p.caption, p.title, p.first_text?.caption, p.first_text?.title].map(titleKey))) { // first_text: how it went out, so fixing a typo on one app doesn't split the video
       if (k.length < 10) continue; // "Brownies." says nothing about which post it is
       const key = `${p.brand || p.account_id}|${k}`;
       for (const q of byTitle.get(key) || []) {
@@ -63,14 +63,22 @@ export function groupVideos(posts) {
   });
 }
 
-export async function loadVideos() {
+export async function loadVideos({ near = null } = {}) {
   return groupVideos(await db()`select p.id, p.account_id, p.platform, p.external_id, p.group_id, p.title, left(p.caption, 400) as caption, p.published_at,
-      a.brand->>'name' as brand, p.upload->>'thumb_url' as thumb_url,
+      a.brand->>'name' as brand, p.upload->>'thumb_url' as thumb_url, p.upload->'first_text' as first_text,
       coalesce((select x.url from postroom.media x where x.id = p.cover_media_id and x.deleted_at is null), m.poster_url,
         case when m.kind = 'image' and m.deleted_at is null then m.url end) as cover
     from postroom.posts p join postroom.accounts a on a.id = p.account_id left join postroom.media m on m.id = p.media_ids[1]
     where p.status = 'published' and p.external_id is not null and p.published_at is not null and p.platform in ('instagram', 'youtube', 'facebook')
+      ${near ? db()`and p.published_at between ${new Date(near.at - WEEK)} and ${new Date(near.at + WEEK)} and (a.id = ${near.account_id} or a.brand->>'name' = ${near.brand || ''})` : db()``}
     order by p.published_at desc limit 1500`);
+}
+
+/** The ids of the same video on the other apps. */
+export async function sameVideo(p) {
+  if (!p.published_at) return [];
+  const list = await loadVideos({ near: { at: new Date(p.published_at).getTime(), account_id: p.account_id, brand: p.brand } });
+  return (list.find((v) => v.ids.includes(p.id))?.ids || []).filter((id) => id !== p.id);
 }
 
 /** Comments on something Postroom has no post for still get their own group. */

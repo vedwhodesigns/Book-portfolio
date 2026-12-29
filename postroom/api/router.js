@@ -414,6 +414,11 @@ export default async function handler(req, res) {
         if (!xid) throw new HttpError(400, 'Could not make the X copy (the post has no media file left).');
         return send(res, 200, { id: xid, existed: false });
       }
+      if (seg[2] === 'live' && (m === 'GET' || m === 'PATCH')) {
+        // the words on a post that is already out: read them, or (YouTube) change them
+        const live = await import('./_lib/livepost.js');
+        return send(res, 200, m === 'GET' ? await live.liveText(id) : await live.editLive(id, await body(req)));
+      }
       if (seg[2] === 'archive' && m === 'POST') {
         const { archivePost } = await import('./_lib/posts.js');
         return send(res, 200, await archivePost(id, { undo: !!(await body(req)).undo }));

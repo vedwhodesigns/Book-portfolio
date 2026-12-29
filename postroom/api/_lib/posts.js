@@ -269,6 +269,7 @@ function keepProgress(upload) {
 
 export async function updatePost(id, patch, { by = 'app' } = {}) {
   const p = await mustGet(id);
+  if (p.status === 'published') throw new HttpError(409, by === 'claude' ? 'This post is live. Only the owner can change it: open it in Postroom → Edit.' : 'This post is live: use Edit in the post to change its text.');
   if (!EDITABLE.includes(p.status)) throw new HttpError(409, `This post is ${p.status} and can't be edited.`);
   const next = {
     kind: patch.kind ?? p.kind,

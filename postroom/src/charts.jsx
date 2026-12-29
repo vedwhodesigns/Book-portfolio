@@ -34,10 +34,11 @@ export function LineChart({ series, xFmt = String, yFmt = fmtNum, height = 200, 
     for (let i = 1; i < xs.length; i++) if (Math.abs(sx(xs[i]) - px) < Math.abs(sx(xs[best]) - px)) best = i;
     setHover(best);
   };
+  const onTouch = (e) => e.touches[0] && onMove({ clientX: e.touches[0].clientX, currentTarget: e.currentTarget }); // slide a finger along the line to read it
   const hx = hover != null ? xs[hover] : null;
   return (
     <div style={{ position: 'relative' }}>
-      <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={ariaLabel} onMouseMove={onMove} onMouseLeave={() => setHover(null)} onTouchStart={(e) => onMove(e.touches[0] ? { ...e, clientX: e.touches[0].clientX, currentTarget: e.currentTarget } : e)}>
+      <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={ariaLabel} onMouseMove={onMove} onMouseLeave={() => setHover(null)} style={{ touchAction: 'pan-y' }} onTouchStart={onTouch} onTouchMove={onTouch}>
         <g className="grid">{ticks.map((t) => <line key={t} x1={L} x2={W - R} y1={sy(t)} y2={sy(t)} strokeWidth="1" />)}</g>
         <g className="axis">
           {ticks.map((t) => <text key={t} x={L - 8} y={sy(t) + 3.5} textAnchor="end">{yFmt(t)}</text>)}
@@ -101,9 +102,8 @@ export function HBars({ rows, fmt = (v) => `${v}%`, color = 'var(--series-total)
 }
 
 /** 24 hour cells, one hue, darker = more followers online (hours shown in the given offset). */
-export function HourStrip({ hoursUtc, tzOffsetMin = 330, label = 'followers online' }) {
-  if (!hoursUtc?.length) return null;
-  const local = Array.from({ length: 24 }, (_, h) => hoursUtc[((h * 60 - tzOffsetMin) / 60 % 24 + 24) % 24 | 0] || 0);
+export function HourStrip({ hours: local, label = 'followers online' }) {
+  if (!local?.length) return null;
   const max = Math.max(1, ...local);
   const best = local.indexOf(max);
   return (
