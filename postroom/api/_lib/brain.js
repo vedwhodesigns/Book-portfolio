@@ -6,7 +6,6 @@
 // the most similar past reels; asking several times and averaging did not, so it asks once.
 // "Make our skip rate algo better with each reel": once a reel is a day old, the brain compares its real skip rate with its own
 // guess and rewrites a short list of rules it uses for the next one. In tests those rules grow in the order the reels went out.
-// "Based on this train the algorithm": where a friendly page shared its real numbers, its reel on the same subject counts too.
 // Every guess is kept next to what really happened, so the page always shows how often the brain has been right:
 //   test: a past reel, guessed from the reels before it only (its own numbers are never in the question)
 //   live: a new reel, guessed once around the time it goes out
@@ -196,12 +195,11 @@ const N = (description) => ({ type: 'number', description });
 const S = (description) => ({ type: 'string', description });
 const LOOK = ['known', 'odd', 'motion', 'bright', 'clear'];
 const GUESS = {
-  type: 'object', additionalProperties: false, required: ['topic', 'angle', 'same_topic', 'twins', 'look', 'skip', 'watch', 'reach', 'reach_low', 'reach_high', 'why', 'like'],
+  type: 'object', additionalProperties: false, required: ['topic', 'angle', 'same_topic', 'look', 'skip', 'watch', 'reach', 'reach_low', 'reach_high', 'why', 'like'],
   properties: {
     topic: S('The topic in 1 to 3 words, broad enough that past reels can share it, e.g. "railways", "tanks", "old units".'),
     angle: S('The angle inside that topic: the exact thing it asks or shows, in at most 8 words.'),
     same_topic: { type: 'array', items: { type: 'integer' }, description: 'The numbers of every past reel on the same topic, whether it did well or badly. Empty if there is none.' },
-    twins: { type: 'array', items: { type: 'integer' }, description: 'The S numbers (at most 2) of friendly-page reels about the same thing as the new reel: the same machine, or the same kind of thing explained. Empty if there is none or no such list.' },
     look: { type: 'object', additionalProperties: false, description: 'The opening, each 0 to 10. Judge from the pictures; without pictures, from the first line.', required: LOOK, properties: {
       known: N('How well ordinary people here know the main object on sight.'), odd: N('How strange or wrong what happens is, at once.'), motion: N('How much happens in the first second.'),
       bright: N('Bright and open (10) or dark, indoors, cramped (0).'), clear: N('How fast a stranger gets the promise without sound.') } },
@@ -226,33 +224,7 @@ const middle = (list) => { const s = [...list].sort((a, b) => a - b); return s.l
 
 const when = (d) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(d));
 
-/**
- * Reels of a friendly page whose owner shared the real numbers with us (kv brain:shared:<brand>, never in the code: they are
- * private). Tested 29 Dec 2026 on our own reels: pulling the guess half way to their reel on the same subject brought it closer.
- */
-export async function sharedReels(brand, before = Date.now()) {
-  const list = (await kvGet(`brain:shared:${brand}`))?.reels || [];
-  return list.filter((r) => num(r.skip) != null && r.at && +new Date(r.at) + SETTLED_H * 3600e3 <= before);
-}
-/** Keep the numbers a page's owner gave us: one entry per reel, a new one for the same reel replaces the old. */
-export async function saveShared({ brand, reels }) {
-  const key = await resolveBrand(brand);
-  const text = (v, n) => String(v ?? '').trim().slice(0, n);
-  const clean = (Array.isArray(reels) ? reels : []).slice(0, 200).map((r) => ({
-    title: text(r.title, 120), url: /^https:\/\/www\.instagram\.com\/[\w./-]+$/.test(r.url || '') ? r.url : null, opens: text(r.opens, 200),
-    skip: num(r.skip), watch: num(r.watch), length_s: num(r.length_s), viewers: num(r.viewers), share: num(r.share), like: num(r.like), save: num(r.save), at: Number.isNaN(Date.parse(r.at)) ? null : new Date(r.at).toISOString(),
-  })).filter((r) => r.title && r.at && r.skip != null && r.skip >= 0 && r.skip <= 100);
-  if (!clean.length) throw new HttpError(400, 'Each reel needs a title, the date it was posted (at) and its skip rate.');
-  const all = new Map(((await kvGet(`brain:shared:${key}`))?.reels || []).map((r) => [r.url || r.title, r]));
-  for (const r of clean) all.set(r.url || r.title, r);
-  const list = [...all.values()].sort((x, y) => (x.at < y.at ? -1 : 1)).slice(-200);
-  await kvSet(`brain:shared:${key}`, { reels: list });
-  return { brand: key, saved: clean.length, kept: list.length };
-}
-/** Half our own guess, half what the same subject got on the friendly page. */
-export const withTwins = (skip, twins) => (twins.length ? (skip + twins.reduce((t, r) => t + Number(r.skip), 0) / twins.length) / 2 : skip);
-
-export function guessPrompt(brand, past, next, seen = { past: [], next: false }, rules = [], shared = []) {
+export function guessPrompt(brand, past, next, seen = { past: [], next: false }, rules = []) {
   const rows = past.slice(-CONTEXT);
   return [
     `You predict how a new Instagram reel of ${brand} will do. The most important number is how many people skip in the first 3 seconds. Learn only from this channel's own past reels below: what they said and what really happened.`,
@@ -261,7 +233,6 @@ export function guessPrompt(brand, past, next, seen = { past: [], next: false },
     `Past reels, oldest first. "Skipped" is the share of people who left in the first 3 seconds.\n\n${rows.map((r, i) => `#${i + 1} ${r.title}${r.length_s ? ` (${Math.round(r.length_s)} s)` : ''}, posted ${when(r.at)}\n${body(r, 700)}\nRESULT: skipped ${r.skip}%, reached ${r.reach}, watched ${r.watch ?? '?'} s on average, per 100 reached ${r.likes ?? '?'} likes, ${r.shares ?? '?'} shares, ${r.saves ?? '?'} saves`).join('\n\n')}`,
     `Their middle values: skipped ${middle(rows.map((r) => r.skip))}%, reached ${Math.round(middle(rows.map((r) => r.reach)))}. "Our usual reel" means that middle skip.`,
     rules.length > 0 && `What you have learned about the skip rate from your own earlier guesses on this channel:\n${rules.map((r) => `- ${ruleLine(r)}`).join('\n')}\nMiddle skip of the last 10 reels: ${middle(rows.slice(-10).map((r) => r.skip))}%. Work the skip out from there: add or take off the points of each rule that fits, then check it against the most similar reels.`,
-    shared.length > 0 && `Reels of a friendly page that makes the same kind of videos, with their real numbers. Its audience is not ours, so use them only for "twins" and to see which subjects and openings hold people:\n${shared.map((r, i) => `S${i + 1} ${r.title}${r.length_s ? ` (${Math.round(r.length_s)} s)` : ''}. Opens: ${String(r.opens || '').slice(0, 160)} RESULT: skipped ${r.skip}%, watched ${r.watch ?? '?'} s`).join('\n')}`,
     `THE NEW REEL\n${next.title || ''}${next.length_s ? ` (${Math.round(next.length_s)} s)` : ''}, posted ${when(next.at || new Date())}\n${body(next, 5000)}`,
     'Start by naming the topic and the angle, and list every past reel on the same topic with how it did. A topic alone decides little: past reels on one topic often ended far apart, so work out which angle won and which lost, and place this angle among them.',
     `Then the skip, on its own: does the ${seen.next ? 'first frame' : 'first line'} show one large object people here already know, is something moving or visibly wrong at once, can a stranger get the promise within two seconds without sound, is it bright and uncluttered, or dark, indoors, small or paper-like?`,
@@ -327,13 +298,12 @@ export function watchGuess(said, like, length_s) {
 const brief = (r) => ({ id: r.id, title: r.title, permalink: r.permalink, skip: r.skip, reach: r.reach });
 async function guess(brand, past, next, ask, rules = []) {
   const rows = past.slice(-CONTEXT);
-  const shared = await sharedReels(brand, next.at ? +new Date(next.at) : Date.now()).catch(() => []);
   const kept = await openingsOf(rows.map((r) => r.id));
   const seen = rows.map((r, i) => ({ n: i + 1, jpg: kept.get(r.id) })).filter((x) => x.jpg).slice(-STRIPS);
   const content = [
     ...seen.flatMap((x) => [{ type: 'text', text: `First seconds of past reel #${x.n}:` }, image(x.jpg)]),
     ...(next.opening ? [{ type: 'text', text: 'First seconds of the NEW reel:' }, image(next.opening)] : []),
-    { type: 'text', text: guessPrompt(brand, past, next, { past: seen, next: !!next.opening }, rules, shared) },
+    { type: 'text', text: guessPrompt(brand, past, next, { past: seen, next: !!next.opening }, rules) },
   ];
   const { out, model } = ask ? await ask(content, 'guess') : await callClaude({ content, schema: GUESS, maxTokens: 6000, effort: 'medium' });
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number(v) || 0));
@@ -341,8 +311,7 @@ async function guess(brand, past, next, ask, rules = []) {
   // half Claude's guess, half what really happened to the most similar past reels
   const mean = (f) => like.reduce((t, r) => t + f(r), 0) / like.length;
   const said = clamp(out.skip, 0, 100), saidReach = clamp(out.reach, 1, 1e9);
-  const twins = [...new Set(out.twins || [])].map((n) => shared[n - 1]).filter(Boolean).slice(0, 2);
-  const skip = withTwins(like.length ? (said + mean((r) => r.skip)) / 2 : said, twins);
+  const skip = like.length ? (said + mean((r) => r.skip)) / 2 : said;
   const reach = Math.round(like.length ? Math.exp((Math.log(saidReach) + mean((r) => Math.log(r.reach))) / 2) : saidReach);
   return {
     model,
@@ -353,7 +322,6 @@ async function guess(brand, past, next, ask, rules = []) {
       look: Object.fromEntries(LOOK.map((k) => [k, Math.round(clamp(out.look?.[k], 0, 10))])),
       watch: Math.round(watchGuess(clamp(out.watch, 0, 600), like, next.length_s) * 10) / 10,
       usual_watch: middle(rows.map((r) => r.watch).filter((x) => x != null)), usual_skip: middle(rows.map((r) => r.skip)), usual_reach: Math.round(middle(rows.map((r) => r.reach))), learned_from: rows.length,
-      twins: twins.map((r) => ({ title: r.title, permalink: r.url || null, skip: Number(r.skip) })),
       like: like.map(brief), same_topic: [...new Set(out.same_topic || [])].map((n) => rows[n - 1]).filter(Boolean).sort((x, y) => x.skip - y.skip).slice(0, 8).map(brief),
     },
   };
