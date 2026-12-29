@@ -2884,7 +2884,7 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
     asked.push(text);
     const n = Number(/THE NEW REEL\nReel-(\d+)/.exec(text)?.[1] ?? 3);
     if (n === 12 && !ask.failed) { ask.failed = true; throw new Error('busy'); }
-    return { out: { skip: 20 + n, pass_chance: 20, reach: 100000 - n * 1000, reach_low: 200000, reach_high: 5, why: 'w', like: ask.like || [99] }, model: 'fake' };
+    return { out: { skip: 20 + n, pass_chance: 20, reach: 100000 - n * 1000, reach_low: 200000, reach_high: 5, why: 'w', like: ask.like || [99], topic: 'railways', angle: 'why colours', same_topic: [2, 1], watch: 30, look: { known: 9, odd: 3, motion: 4, bright: 50, clear: 6 } }, model: 'fake' };
   };
   try {
     await assert.rejects(br.checkScript({ brand: 'Brain Brand', script: 'too short' }, { ask }), /full script/);
@@ -2927,6 +2927,27 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
     assert.equal(c.guess.skip, 22, 'half the guess (23), half the similar reels (20 and 22)');
     assert.equal(c.guess.saw_video, true);
     assert.equal(pictures, 1, 'the new video; the past reel could not be read here');
+    assert.deepEqual([c.guess.topic, c.guess.angle, c.guess.look.bright, c.guess.watch], ['railways', 'why colours', 10, 27.5]);
+    assert.deepEqual(c.guess.same_topic.map((r) => r.skip), [20, 21], 'every past reel on the topic, lowest skip first');
+    // two openings of one video: each guessed, the lower skip first
+    const [w] = await sql`insert into postroom.media (url, pathname, kind, content_type, size_bytes, duration_s, filename) values ('https://x.example/b.mp4', 'b.mp4', 'video', 'video/mp4', 5, 55, 'a.mp4') returning id`;
+    let turn = 0;
+    const two = async (content, kind) => { const r = await ask(content, kind); return kind === 'guess' ? { ...r, out: { ...r.out, skip: turn++ ? 11 : 31 } } : r; };
+    const cmp = await br.checkScript({ brand: 'brain brand', script: 'Red signal par bhi train kyun chal padi? Yeh galti nahi, rule hai.', media_ids: [v.id, w.id] }, { ask: two, strip: async () => Buffer.from('jpg') });
+    assert.deepEqual(cmp.guess.openings.map((x) => x.skip), [16, 26]);
+    assert.equal(cmp.guess.skip, 16);
+    await br.removeCheck(cmp.id);
+    // another page the owner asked to study: only its big reels, only the opening picture
+    const [pr] = await sql`insert into postroom.research_projects (source, name, niche) values ('instagram-api', '@brainpage', 'x') returning id`;
+    const big = await sql`insert into postroom.research_posts ${sql([['r1', 'reel', 200000], ['r2', 'reel', 90000], ['r3', 'reel', 150000], ['r4', 'image', 900000]].map(([external_id, type, views]) => ({ project_id: pr.id, platform: 'instagram', external_id, type, views, author: 'BrainPage' })))} returning id, external_id`;
+    const lookup = async () => ({ files: { r1: 'https://cdn.example/1.mp4', r2: 'https://cdn.example/2.mp4' } });
+    assert.equal(await br.keepPageOpenings({ lookup }), 0, 'nothing until a page is switched on');
+    await br.studyPage({ handle: '@BrainPage' });
+    assert.equal(await br.keepPageOpenings({ lookup, strip: async () => Buffer.from('jpg') }), 1);
+    assert.equal(await br.keepPageOpenings({ lookup: async () => { throw new Error('asked twice'); } }), 0);
+    assert.match((await br.pageOpenings(big.map((x) => x.id)))[big[0].id], /opening-r1\.jpg$/);
+    await br.studyPage({ handle: 'brainpage', off: true });
+    await sql`delete from postroom.research_projects where id = ${pr.id}`;
     await sql`update postroom.reel_openings set jpg = 'x' where post_id = ${ids[2]}`;
     assert.equal(await br.keepOpenings('Brain Brand', { strip: async () => { throw new Error('asked twice'); } }), 0, 'each reel is looked at once');
     await br.checkScript({ brand: 'brain brand', title: 'Again', script: 'Red signal par bhi train kyun chal padi? Yeh galti nahi, rule hai.' }, { ask: look }).then((x) => br.removeCheck(x.id));

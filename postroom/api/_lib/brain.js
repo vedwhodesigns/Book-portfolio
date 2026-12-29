@@ -13,9 +13,9 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { db, env, HttpError, logEvent, kvGet, kvSet } from './core.js';
-import { callClaude, resolveBrand } from './videolab.js';
+import { callClaude, resolveBrand, brandNames } from './videolab.js';
 import { ensureTable as ensureBriefs } from './briefs.js';
-import { localFileFor, onOtherMachine } from './storage.js';
+import { localFileFor, onOtherMachine, putFile } from './storage.js';
 import { ffmpegBin } from './endcard.js';
 
 const MIN_PAST = 8; // fewer finished reels than this and there is nothing to learn from
@@ -23,6 +23,7 @@ const TEST_REELS = 20;
 const CONTEXT = 40; // past reels shown to Claude
 const SETTLED_H = 24; // a reel younger than this has not had its time
 const TRIES = 3;
+const BIG = 100000; // another page's reel is worth studying above this many views
 const STRIPS = 20; // past reels whose opening pictures are shown too
 
 let ready;
@@ -51,6 +52,12 @@ export function ensureTables() {
       jpg bytea,
       created_at timestamptz not null default now()
     );
+    create table if not exists postroom.page_openings (
+      post_id uuid primary key references postroom.research_posts(id) on delete cascade,
+      url text,
+      created_at timestamptz not null default now()
+    );
+    alter table postroom.page_openings enable row level security;
     alter table postroom.script_checks enable row level security;
     alter table postroom.reel_openings enable row level security;
     do $$ begin
@@ -59,7 +66,9 @@ export function ensureTables() {
         create policy postroom_app_all on postroom.script_checks for all to postroom_app using (true) with check (true);
         drop policy if exists postroom_app_all on postroom.reel_openings;
         create policy postroom_app_all on postroom.reel_openings for all to postroom_app using (true) with check (true);
-        grant select, insert, update, delete on postroom.script_checks, postroom.reel_openings to postroom_app;
+        drop policy if exists postroom_app_all on postroom.page_openings;
+        create policy postroom_app_all on postroom.page_openings for all to postroom_app using (true) with check (true);
+        grant select, insert, update, delete on postroom.script_checks, postroom.reel_openings, postroom.page_openings to postroom_app;
       end if;
     end $$;`).catch((e) => { ready = null; throw e; });
   return ready;
@@ -129,6 +138,47 @@ export async function keepOpenings(brand, { limit = 6, strip = openingStrip } = 
   }));
   return rows.length;
 }
+/**
+ * The openings of the big reels on the pages the owner asked to be studied (owner, 29 Dec 2026: "pick out all the reels … more
+ * than 100K views and predict"). Only the first 3.5 seconds are read, through Instagram's own API, and kept as one picture;
+ * the videos are never saved. Pages are switched on one by one (kv brain:pages).
+ */
+export async function keepPageOpenings({ strip = openingStrip, lookup = null, limit = 12, min = BIG } = {}) {
+  if (process.platform === 'win32') return 0;
+  const pages = (await kvGet('brain:pages'))?.handles || [];
+  if (!pages.length) return 0;
+  const open = await db()`select r.id, r.external_id, r.author from postroom.research_posts r join postroom.research_projects p on p.id = r.project_id
+      left join postroom.page_openings o on o.post_id = r.id
+    where p.source = 'instagram-api' and lower(r.author) = any(${pages}) and r.type = 'reel' and r.views > ${min} and o.post_id is null
+    order by r.author, r.views desc limit ${limit}`;
+  if (!open.length) return 0;
+  const read = lookup || (await import('./research.js')).lookupInstagram;
+  let kept = 0;
+  for (const author of new Set(open.map((r) => r.author))) {
+    const { files } = await read({ username: author, limit: 500, quiet: true });
+    for (const r of open.filter((x) => x.author === author)) {
+      const jpg = files?.[r.external_id] ? await strip(files[r.external_id]).catch(() => null) : null;
+      const url = jpg ? (await putFile(`opening-${r.external_id}.jpg`, jpg, 'image/jpeg')).url : null;
+      await db()`insert into postroom.page_openings (post_id, url) values (${r.id}, ${url}) on conflict do nothing`; // empty = Instagram gives no file for it
+      if (url) kept++;
+    }
+  }
+  return kept;
+}
+/** Switch a page on (or off) for the above. */
+export async function studyPage({ handle, off = false }) {
+  const h = String(handle || '').trim().replace(/^@/, '').toLowerCase();
+  if (!/^[\w.]{1,30}$/.test(h)) throw new HttpError(400, 'Give an Instagram @username.');
+  const now = new Set((await kvGet('brain:pages'))?.handles || []);
+  if (off) now.delete(h); else now.add(h);
+  await kvSet('brain:pages', { handles: [...now] });
+  return { studying: [...now] };
+}
+/** research posts → the link to their opening picture, where one is kept. */
+export async function pageOpenings(ids) {
+  await ensureTables();
+  return ids.length ? Object.fromEntries((await db()`select post_id, url from postroom.page_openings where post_id = any(${ids}::uuid[]) and url is not null`).map((r) => [r.post_id, r.url])) : {};
+}
 async function openingsOf(ids) {
   if (!ids.length) return new Map();
   return new Map((await db()`select post_id, jpg from postroom.reel_openings where post_id = any(${ids}::uuid[]) and jpg is not null`).map((r) => [r.post_id, r.jpg]));
@@ -137,12 +187,20 @@ async function openingsOf(ids) {
 // ---------- the guess ----------
 const N = (description) => ({ type: 'number', description });
 const S = (description) => ({ type: 'string', description });
+const LOOK = ['known', 'odd', 'motion', 'bright', 'clear'];
 const GUESS = {
-  type: 'object', additionalProperties: false, required: ['skip', 'reach', 'reach_low', 'reach_high', 'why', 'like'],
+  type: 'object', additionalProperties: false, required: ['topic', 'angle', 'same_topic', 'look', 'skip', 'watch', 'reach', 'reach_low', 'reach_high', 'why', 'like'],
   properties: {
+    topic: S('The topic in 1 to 3 words, broad enough that past reels can share it, e.g. "railways", "tanks", "old units".'),
+    angle: S('The angle inside that topic: the exact thing it asks or shows, in at most 8 words.'),
+    same_topic: { type: 'array', items: { type: 'integer' }, description: 'The numbers of every past reel on the same topic, whether it did well or badly. Empty if there is none.' },
+    look: { type: 'object', additionalProperties: false, description: 'The opening, each 0 to 10. Judge from the pictures; without pictures, from the first line.', required: LOOK, properties: {
+      known: N('How well ordinary people here know the main object on sight.'), odd: N('How strange or wrong what happens is, at once.'), motion: N('How much happens in the first second.'),
+      bright: N('Bright and open (10) or dark, indoors, cramped (0).'), clear: N('How fast a stranger gets the promise without sound.') } },
     why: S('The main reason, from what happened to our own reels. At most two short, plain sentences.'),
     like: { type: 'array', items: { type: 'integer' }, description: 'The numbers of the 1 to 3 past reels this one is most like.' },
     skip: N('% of people who skip in the first 3 seconds.'),
+    watch: N('Average seconds watched.'),
     reach: N('People reached, the single most likely number.'),
     reach_low: N('Low end: 1 in 10 such reels does worse.'), reach_high: N('High end: 1 in 10 such reels does better.'),
   },
@@ -169,13 +227,16 @@ export function guessPrompt(brand, past, next, seen = { past: [], next: false })
     `Past reels, oldest first. "Skipped" is the share of people who left in the first 3 seconds.\n\n${rows.map((r, i) => `#${i + 1} ${r.title}${r.length_s ? ` (${Math.round(r.length_s)} s)` : ''}, posted ${when(r.at)}\n${body(r, 700)}\nRESULT: skipped ${r.skip}%, reached ${r.reach}, watched ${r.watch ?? '?'} s on average, per 100 reached ${r.likes ?? '?'} likes, ${r.shares ?? '?'} shares, ${r.saves ?? '?'} saves`).join('\n\n')}`,
     `Their middle values: skipped ${middle(rows.map((r) => r.skip))}%, reached ${Math.round(middle(rows.map((r) => r.reach)))}. "Our usual reel" means that middle skip.`,
     `THE NEW REEL\n${next.title || ''}${next.length_s ? ` (${Math.round(next.length_s)} s)` : ''}, posted ${when(next.at || new Date())}\n${body(next, 5000)}`,
-    `First the skip, on its own: does the ${seen.next ? 'first frame' : 'first line'} show one large object people here already know, is something moving or visibly wrong at once, can a stranger get the promise within two seconds without sound, is it bright and uncluttered, or dark, indoors, small or paper-like?`,
-    'Then the reach, on its own: how many people the topic is for, how soon the answer comes, any quiz or test feeling, and what happened to past reels on the same topic, above all when one was posted only hours or a few days before.',
+    'Start by naming the topic and the angle, and list every past reel on the same topic with how it did. A topic alone decides little: past reels on one topic often ended far apart, so work out which angle won and which lost, and place this angle among them.',
+    `Then the skip, on its own: does the ${seen.next ? 'first frame' : 'first line'} show one large object people here already know, is something moving or visibly wrong at once, can a stranger get the promise within two seconds without sound, is it bright and uncluttered, or dark, indoors, small or paper-like?`,
+    'Then the seconds watched: how the length, the pace and the point where the answer comes compare with past reels.',
+    'Then the reach, on its own: how many people the topic is for, how strong this angle is, how soon the answer comes, any quiz or test feeling, and what happened to past reels on the same topic, above all when one was posted only hours or a few days before.',
     'Weigh what really happened over what sounds good. Results vary a lot, so do not be surer than the past reels allow; use the full range when the past reels support it.',
   ].filter(Boolean).join('\n\n');
 }
 
 const image = (jpg) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: Buffer.from(jpg).toString('base64') } });
+const brief = (r) => ({ id: r.id, title: r.title, permalink: r.permalink, skip: r.skip, reach: r.reach });
 async function guess(brand, past, next, ask) {
   const rows = past.slice(-CONTEXT);
   const kept = await openingsOf(rows.map((r) => r.id));
@@ -198,8 +259,11 @@ async function guess(brand, past, next, ask) {
     guess: {
       skip: Math.round(skip * 10) / 10, reach, saw_video: !!next.opening,
       reach_low: Math.min(reach, Math.round(clamp(out.reach_low, 1, 1e9))), reach_high: Math.max(reach, Math.round(clamp(out.reach_high, 1, 1e9))),
-      why: String(out.why || ''), usual_skip: middle(rows.map((r) => r.skip)), usual_reach: Math.round(middle(rows.map((r) => r.reach))), learned_from: rows.length,
-      like: like.map((r) => ({ id: r.id, title: r.title, permalink: r.permalink, skip: r.skip, reach: r.reach })),
+      why: String(out.why || ''), topic: String(out.topic || '').slice(0, 60), angle: String(out.angle || '').slice(0, 120),
+      look: Object.fromEntries(LOOK.map((k) => [k, Math.round(clamp(out.look?.[k], 0, 10))])),
+      watch: Math.round((like.length && like.every((r) => r.watch) ? (clamp(out.watch, 0, 600) + mean((r) => r.watch)) / 2 : clamp(out.watch, 0, 600)) * 10) / 10,
+      usual_watch: middle(rows.map((r) => r.watch).filter((x) => x != null)), usual_skip: middle(rows.map((r) => r.skip)), usual_reach: Math.round(middle(rows.map((r) => r.reach))), learned_from: rows.length,
+      like: like.map(brief), same_topic: [...new Set(out.same_topic || [])].map((n) => rows[n - 1]).filter(Boolean).sort((x, y) => x.skip - y.skip).slice(0, 8).map(brief),
     },
   };
 }
@@ -218,7 +282,7 @@ async function advise(brand, script, title, opening, ask) {
 }
 
 /** Script check: the guess and the advice for one new script. Saved, so it can be opened again. */
-export async function checkScript({ brand, script, title = '', length_s = null, media_id = null }, { ask = null, strip = openingStrip } = {}) {
+export async function checkScript({ brand, script, title = '', length_s = null, media_id = null, media_ids = null }, { ask = null, strip = openingStrip } = {}) {
   const channel = await resolveBrand(brand);
   const text = String(script || '').trim();
   if (text.length < 40) throw new HttpError(400, 'Paste the full script, not only the title.');
@@ -228,17 +292,27 @@ export async function checkScript({ brand, script, title = '', length_s = null, 
   await ensureTables();
   const past = (await ourReels(channel)).filter((r) => finished(r));
   if (past.length < MIN_PAST) throw new HttpError(400, `The brain needs ${MIN_PAST} finished reels with numbers for ${channel}. It has ${past.length}.`);
-  let opening = null, video = null;
-  if (media_id) {
-    if (!/^[0-9a-f-]{36}$/i.test(media_id)) throw new HttpError(400, 'Pick the video again.');
-    [video] = await db()`select url, backup_url, duration_s from postroom.media where id = ${media_id} and kind = 'video' and deleted_at is null`;
-    if (!video) throw new HttpError(404, 'That video is not in the library any more.');
-    const src = source(video);
-    opening = src && await strip(src).catch(() => null);
+  // one finished video, or 2 to 3 with different openings: each gets its own guess, and the lowest skip comes first
+  const picked = [...new Set([...(Array.isArray(media_ids) ? media_ids : []), media_id].filter(Boolean).map(String))];
+  if (picked.length > 3) throw new HttpError(400, 'Compare up to 3 videos at a time.');
+  const videos = await Promise.all(picked.map(async (id) => {
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(400, 'Pick the video again.');
+    const [v] = await db()`select url, backup_url, duration_s, filename from postroom.media where id = ${id} and kind = 'video' and deleted_at is null`;
+    if (!v) throw new HttpError(404, 'That video is not in the library any more.');
+    const src = source(v);
+    const opening = src && await strip(src).catch(() => null);
     if (!opening) throw new HttpError(502, 'The first seconds of that video could not be read. Try again, or check the script alone.');
-  }
+    return { opening, name: v.filename, length_s: num(v.duration_s) };
+  }));
   await keepOpenings(channel).catch(() => 0);
-  const [g, advice] = await Promise.all([guess(channel, past, { title: name, script: text, length_s: sec || num(video?.duration_s), opening }, ask), advise(channel, text, name, opening, ask)]);
+  const one = (v) => guess(channel, past, { title: name, script: text, length_s: sec || v?.length_s || null, opening: v?.opening || null }, ask);
+  const [tried, advice] = await Promise.all([
+    Promise.all(videos.length ? videos.map(async (v) => ({ name: v.name, ...(await one(v)) })) : [one(null)]),
+    advise(channel, text, name, videos[0]?.opening, ask),
+  ]);
+  tried.sort((x, y) => x.guess.skip - y.guess.skip);
+  const g = tried[0];
+  if (tried.length > 1) g.guess.openings = tried.map((t) => ({ name: t.name, skip: t.guess.skip, why: t.guess.why }));
   const [row] = await db()`insert into postroom.script_checks (brand, mode, title, script, length_s, guess, advice, model, guessed_at)
     values (${channel}, 'check', ${name || firstLine(text).slice(0, 120)}, ${text}, ${sec}, ${db().json(g.guess)}, ${db().json(advice)}, ${g.model || null}, now())
     returning id, title, script, length_s, guess, advice, created_at`;
@@ -278,6 +352,7 @@ export function score(rows) {
     skip_miss_usual: Math.round(mean((r) => Math.abs(r.guess.usual_skip - r.skip)) * 10) / 10, // what guessing "our usual" would have missed by
     close: rows.filter((r) => Math.abs(r.guess.skip - r.skip) <= 5).length, // within 5 points
     reach_pairs: Math.round(pairs(rows, (r) => r.guess.reach, (r) => r.reach) ?? 50), saw_video: rows.filter((r) => r.guess.saw_video).length,
+    watch_miss: Math.round(mean((r) => (r.watch != null && r.guess.watch != null ? Math.abs(r.guess.watch - r.watch) : 0)) * 10) / 10,
     in_range: rows.filter((r) => r.reach >= r.guess.reach_low && r.reach <= r.guess.reach_high).length,
   };
 }
@@ -293,7 +368,7 @@ async function scored(brand) {
 }
 // one guess per reel: the live one, made before the result, counts over a later test of the same reel
 const onePerReel = (list) => [...list.reduce((m, c) => (c.guess && finished(c.reel) && (c.mode === 'live' || !m.has(c.post_id)) ? m.set(c.post_id, c) : m), new Map()).values()];
-const scoreList = (list) => score(onePerReel(list).map((c) => ({ guess: c.guess, skip: c.reel.skip, reach: c.reel.reach })));
+const scoreList = (list) => score(onePerReel(list).map((c) => ({ guess: c.guess, skip: c.reel.skip, reach: c.reel.reach, watch: c.reel.watch })));
 const scoreOf = async (brand) => scoreList(await scored(brand));
 
 /** Everything the page shows: the score, each guess next to the real result, and the latest scripts checked. */
@@ -312,7 +387,7 @@ export async function overview({ brand }) {
     testing: waiting, failed: list.filter((c) => !c.guess && c.tries >= TRIES).length, last_error: list.find((c) => !c.guess && c.error)?.error || null,
     guesses: shown.map((c) => ({
       id: c.id, mode: c.mode, title: c.reel.title, permalink: c.reel.permalink, at: c.reel.at, from_caption: !c.reel.script, guess: c.guess,
-      real: finished(c.reel) ? { skip: c.reel.skip, reach: c.reel.reach } : null,
+      real: finished(c.reel) ? { skip: c.reel.skip, reach: c.reel.reach, watch: c.reel.watch } : null,
     })),
     checks,
   };
@@ -337,7 +412,6 @@ export async function startTest({ brand, reels: want = TEST_REELS }) {
 
 /** Scheduler: guess what is waiting, three reels at a time. */
 export async function brainTick({ ask = null, strip = openingStrip, deadline = Date.now() + 90000 } = {}) {
-  if (!env('ANTHROPIC_API_KEY') && !ask) return { skipped: 'no Claude key' };
   await ensureTables();
   // new reels of the channels that use the brain: one guess each, before their numbers can teach it anything
   const on = (await db()`select substr(key, 10) as brand from postroom.kv where key like 'brain:on:%'`).map((r) => r.brand);
@@ -348,7 +422,9 @@ export async function brainTick({ ask = null, strip = openingStrip, deadline = D
         and p.published_at > now() - interval '12 hours' on conflict do nothing`;
   }
   const out = { guessed: 0, failed: 0 };
-  for (const b of on) while (Date.now() < deadline - 60000 && await keepOpenings(b, { strip })) { /* until every reel has been looked at */ }
+  for (const b of await brandNames()) while (Date.now() < deadline - 60000 && await keepOpenings(b, { strip })) { /* until every reel has been looked at */ }
+  if (Date.now() < deadline - 60000) out.pages = await keepPageOpenings({ strip }).catch((e) => ({ error: e.message }));
+  if (!env('ANTHROPIC_API_KEY') && !ask) return { ...out, skipped: 'no Claude key' };
   while (Date.now() < deadline - 60000) {
     const open = await db()`select id, brand, mode, post_id from postroom.script_checks
       where mode in ('test', 'live') and guess is null and tries < ${TRIES} order by (mode = 'live') desc, tries, created_at limit 3`;

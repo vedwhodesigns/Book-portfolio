@@ -23,17 +23,25 @@ function Result({ c, score }) {
         <div className="tiny faint ellipsis">{c.title} · {relTime(c.created_at)}</div>
         <h2 style={{ margin: '4px 0 0' }}>{verdict}</h2>
         <p className="small muted" style={{ margin: '4px 0 0' }}>{g.why}</p>
+        {g.topic && <div className="row wrap" style={{ gap: 6, marginTop: 8 }}><span className="tag">Topic: {g.topic}</span>{g.angle && <span className="tag">Angle: {g.angle}</span>}</div>}
       </div>
       <div className="cw-facts">
         <Fact label="Skip in first 3 s" value={`${Math.round(g.skip)}%`} sub={`your usual ${Math.round(g.usual_skip)}%`} />
+        {g.watch != null && <Fact label="Seconds watched" value={`${Math.round(g.watch)} s`} sub={g.usual_watch != null ? `your usual ${Math.round(g.usual_watch)} s` : null} />}
         <Fact label="Likely reach" value={fmtNum(g.reach)} sub={`${fmtNum(g.reach_low)} to ${fmtNum(g.reach_high)}`} />
       </div>
       <p className="small muted" style={{ margin: 0 }}>{trust(score)}{!g.saw_video && ' It has only read the script. Add the finished video for a better guess.'}</p>
-      {g.like?.length > 0 && (
-        <section><h3>Most like these reels of yours</h3>
-          {g.like.map((r) => <div key={r.id} className="br-row"><a className="ellipsis" href={r.permalink} target="_blank" rel="noreferrer">{r.title}</a><span className="br-n small">{Math.round(r.skip)}% skip</span><span className="br-n small">{fmtNum(r.reach)}</span></div>)}
+      {g.openings?.length > 1 && (
+        <section><h3>Openings, best first</h3>
+          {g.openings.map((o, i) => <div key={i} className="br-row"><div style={{ minWidth: 0 }}><div className="ellipsis" style={{ fontWeight: i ? 400 : 600 }}>{o.name}</div><div className="tiny faint">{o.why}</div></div><span /><span className="br-n">{Math.round(o.skip)}% skip</span></div>)}
+          {g.openings[1].skip - g.openings[0].skip < 5 && <p className="tiny faint" style={{ margin: '6px 0 0' }}>Less than 5 points apart: too close to call.</p>}
         </section>
       )}
+      {[['Same topic before', g.same_topic], ['Most like these reels of yours', g.like]].map(([h, list]) => list?.length > 0 && (
+        <section key={h}><h3>{h}</h3>
+          {list.map((r) => <div key={r.id} className="br-row"><a className="ellipsis" href={r.permalink} target="_blank" rel="noreferrer">{r.title}</a><span className="br-n small">{Math.round(r.skip)}% skip</span><span className="br-n small">{fmtNum(r.reach)}</span></div>)}
+        </section>
+      ))}
       {a.risks?.length > 0 && (
         <section><h3>Where people may leave</h3>
           <div className="col" style={{ gap: 8 }}>{a.risks.map((r, i) => <div key={i} className="br-line"><div style={{ fontWeight: 600 }}>“{r.line}”</div><div className="small muted">{r.problem}</div><div className="small">{r.fix}</div></div>)}</div>
@@ -66,6 +74,7 @@ function Score({ d, onTest, busy }) {
           <p className="small muted" style={{ margin: 0 }}>Always giving the same answer would get {s.hook_same_answer}. {s.reels < 40 ? 'With this few reels, a small difference can be luck. ' : ''}{s.saw_video < s.reels && `It saw the first seconds of ${s.saw_video} of them; the other videos were already deleted.`}</p>
           <div className="cw-facts">
             <Fact label="Skip guess is off by" value={`${s.skip_miss} points`} sub={`guessing your usual: ${s.skip_miss_usual}`} />
+            {s.watch_miss > 0 && <Fact label="Seconds watched off by" value={`${s.watch_miss} s`} />}
             <Fact label="Within 5 points" value={`${s.close} of ${s.reels}`} />
             <Fact label="Picks the lower skip of two" value={`${s.skip_pairs}%`} sub={`coin toss 50%, likely ${s.skip_pairs_low} to ${s.skip_pairs_high}%`} />
             <Fact label="Picks the bigger reach of two" value={`${s.reach_pairs}%`} sub="coin toss 50%" />
@@ -86,6 +95,7 @@ export default function Brain() {
   const [script, setScript] = useState(store.get('brain-draft') || '');
   const [sec, setSec] = useState('');
   const [video, setVideo] = useState('');
+  const [others, setOthers] = useState([]);
   const lib = useAsync(() => api('media', { query: { limit: 60 } }).catch(() => []), []);
   const videos = (lib.data || []).filter((m) => m.kind === 'video').slice(0, 30);
   const [busy, setBusy] = useState('');
@@ -103,7 +113,7 @@ export default function Brain() {
   const check = async () => {
     setBusy('check');
     try {
-      const r = await api('lab/brain/check', { method: 'POST', body: { brand, title, script, length_s: Number(sec) || null, media_id: video || null } });
+      const r = await api('lab/brain/check', { method: 'POST', body: { brand, title, script, length_s: Number(sec) || null, media_ids: [video, ...others].filter(Boolean) } });
       setOpen(r); d.reload({ quiet: true });
     } catch (e) { toast(e.message, 'bad'); } finally { setBusy(''); }
   };
@@ -122,11 +132,19 @@ export default function Brain() {
           <TextField label="Title" placeholder="First line of the caption" value={title} onChange={(e) => setTitle(e.currentTarget.value)} />
           <TextBox label="Script" rows={8} placeholder="Paste the full spoken script" value={script} onChange={(e) => write(e.currentTarget.value)} />
           <label className="field"><span className="small">Finished video, if you have it (better guess)</span>
-            <select className="select" value={video} onChange={(e) => setVideo(e.currentTarget.value)}>
+            <select className="select" value={video} onChange={(e) => { setVideo(e.currentTarget.value); setOthers([]); }}>
               <option value="">Script only</option>
               {videos.map((m) => <option key={m.id} value={m.id}>{m.filename} · {fmtDate(m.created_at, { day: 'numeric', month: 'short' })}</option>)}
             </select>
           </label>
+          {video && [0, 1].slice(0, others.filter(Boolean).length + 1).map((i) => (
+            <label key={i} className="field"><span className="small">{i ? 'And a third opening' : 'Compare with another opening'}</span>
+              <select className="select" value={others[i] || ''} onChange={(e) => { const v = e.currentTarget.value; setOthers((o) => (i ? [o[0], v] : v ? [v, o[1]] : [])); }}>
+                <option value="">None</option>
+                {videos.filter((m) => m.id !== video && m.id !== others[1 - i]).map((m) => <option key={m.id} value={m.id}>{m.filename} · {fmtDate(m.created_at, { day: 'numeric', month: 'short' })}</option>)}
+              </select>
+            </label>
+          ))}
           {!video && <TextField label="Length in seconds" inputMode="numeric" placeholder="55" value={sec} onChange={(e) => setSec(e.currentTarget.value.replace(/[^\d]/g, ''))} style={{ maxWidth: 180 }} />}
           <Btn kind="primary" className="lab-go" disabled={!!busy || !brand || script.trim().length < 40} onClick={check}>{busy === 'check' ? <Spinner /> : <Icon name="sparkle" size={16} />} {busy === 'check' ? 'Reading, up to a minute' : 'Guess the skip rate'}</Btn>
         </Card>
@@ -141,7 +159,7 @@ export default function Brain() {
                   <div key={g.id} className="br-row">
                     <div style={{ minWidth: 0 }}>
                       <a className="ellipsis" style={{ display: 'block' }} href={g.permalink} target="_blank" rel="noreferrer">{g.title}</a>
-                      <div className="tiny faint">{fmtDate(g.at, { day: 'numeric', month: 'short' })} · {g.mode === 'live' ? 'guessed when it went out' : 'test'}{g.from_caption ? ' · from the caption, no script kept' : ''}</div>
+                      <div className="tiny faint">{g.guess.topic ? `${g.guess.topic} · ` : ''}{fmtDate(g.at, { day: 'numeric', month: 'short' })} · {g.mode === 'live' ? 'guessed when it went out' : 'test'}{g.from_caption ? ' · from the caption, no script kept' : ''}</div>
                     </div>
                     <div className="br-n"><div className="tiny faint">Skip</div><div className="small">{Math.round(g.guess.skip)}% → {g.real ? <b>{Math.round(g.real.skip)}%</b> : '…'}</div></div>
                     <div className="br-n"><div className="tiny faint">Reach</div><div className="small">{fmtNum(g.guess.reach)} → {g.real ? <b>{fmtNum(g.real.reach)}</b> : '…'}</div></div>

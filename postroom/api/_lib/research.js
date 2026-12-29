@@ -351,7 +351,8 @@ export async function lookupInstagram({ username, limit = 50, quiet = false }) {
     username: bd.username,
     followers: bd.followers_count ?? null,
     posts_read: media.length,
-    ...(quiet ? { reposts: Object.fromEntries(media.filter((m) => m.reposts_count != null).map((m) => [m.id, Number(m.reposts_count)])) } : {}),
+    ...(quiet ? { reposts: Object.fromEntries(media.filter((m) => m.reposts_count != null).map((m) => [m.id, Number(m.reposts_count)])),
+      files: Object.fromEntries(media.filter((m) => m.media_product_type === 'REELS' && m.media_url).map((m) => [m.id, m.media_url])) } : {}),
     top_hashtags: hashtagStats(media.map((m) => ({ caption: m.caption, likes: m.like_count, comments: m.comments_count }))).slice(0, 40),
   };
 }
