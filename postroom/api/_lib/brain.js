@@ -285,6 +285,16 @@ export async function learn(brand, reels, { now = Date.now(), test = false, ask 
   return state;
 }
 
+/**
+ * Seconds watched: half Claude's guess, half the most similar past reels. When every length is known the past reels count by the
+ * share of the reel people watched, so a 20 s or a 2 minute reel is not given the seconds of a 55 s one.
+ */
+export function watchGuess(said, like, length_s) {
+  if (!like.length || !like.every((r) => r.watch)) return said;
+  const byShare = length_s > 0 && like.every((r) => r.length_s > 0);
+  return (said + like.reduce((t, r) => t + (byShare ? (r.watch / r.length_s) * length_s : r.watch), 0) / like.length) / 2;
+}
+
 const brief = (r) => ({ id: r.id, title: r.title, permalink: r.permalink, skip: r.skip, reach: r.reach });
 async function guess(brand, past, next, ask, rules = []) {
   const rows = past.slice(-CONTEXT);
@@ -310,7 +320,7 @@ async function guess(brand, past, next, ask, rules = []) {
       reach_low: Math.min(reach, Math.round(clamp(out.reach_low, 1, 1e9))), reach_high: Math.max(reach, Math.round(clamp(out.reach_high, 1, 1e9))),
       why: String(out.why || ''), topic: String(out.topic || '').slice(0, 60), angle: String(out.angle || '').slice(0, 120),
       look: Object.fromEntries(LOOK.map((k) => [k, Math.round(clamp(out.look?.[k], 0, 10))])),
-      watch: Math.round((like.length && like.every((r) => r.watch) ? (clamp(out.watch, 0, 600) + mean((r) => r.watch)) / 2 : clamp(out.watch, 0, 600)) * 10) / 10,
+      watch: Math.round(watchGuess(clamp(out.watch, 0, 600), like, next.length_s) * 10) / 10,
       usual_watch: middle(rows.map((r) => r.watch).filter((x) => x != null)), usual_skip: middle(rows.map((r) => r.skip)), usual_reach: Math.round(middle(rows.map((r) => r.reach))), learned_from: rows.length,
       like: like.map(brief), same_topic: [...new Set(out.same_topic || [])].map((n) => rows[n - 1]).filter(Boolean).sort((x, y) => x.skip - y.skip).slice(0, 8).map(brief),
     },

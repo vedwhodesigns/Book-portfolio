@@ -287,3 +287,14 @@ test('algorithm brain: only the spoken words are taken from a brief, and the sco
   assert.deepEqual([wrong.reach_pairs, wrong.hook_right, wrong.skip_miss, wrong.skip_miss_usual], [0, 0, 20, 10]);
   assert.equal(score([1, 2, 3, 4, 5, 6].map((n) => ({ guess: g(5, 20), skip: 40 + n, reach: n }))).skip_pairs, 50, 'the same guess for every reel is a coin toss');
 });
+
+test('algorithm brain: watch time follows the length of the reel when every length is known', async () => {
+  const { watchGuess } = await import('../api/_lib/brain.js');
+  const like = [{ watch: 30, length_s: 60 }, { watch: 20, length_s: 40 }]; // both watched to half
+  assert.equal(watchGuess(50, like, 120), 55);
+  assert.equal(watchGuess(12, like, 20), 11);
+  assert.equal(watchGuess(27, like, null), 26, 'no length: plain seconds');
+  assert.equal(watchGuess(27, [{ watch: 30, length_s: null }], 120), 28.5);
+  assert.equal(watchGuess(27, [], 120), 27);
+  assert.equal(watchGuess(27, [{ watch: null, length_s: 50 }], 120), 27);
+});
