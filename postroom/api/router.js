@@ -537,6 +537,14 @@ export default async function handler(req, res) {
         return send(res, 200, await cw.checkAccount(c.platform, c.handle));
       }
     }
+    // Algorithm brain: a script judged against our own past reels, and how often it was right (brain.js)
+    if (seg[0] === 'lab' && seg[1] === 'brain') {
+      const br = await import('./_lib/brain.js');
+      if (!seg[2] && m === 'GET') return send(res, 200, await br.overview({ brand: query(req).brand }));
+      if (seg[2] === 'check' && m === 'POST') return send(res, 200, await br.checkScript(await body(req)));
+      if (seg[2] === 'test' && m === 'POST') { const b = await body(req); return send(res, 200, await br.startTest({ brand: b.brand })); }
+      if (seg[2] && !seg[3] && m === 'DELETE') return send(res, 200, await br.removeCheck(seg[2]));
+    }
     // Video Lab from a link: Vercel downloads + analyses it (labjobs.js)
     if (seg[0] === 'lab' && seg[1] === 'jobs') {
       const lj = await import('./_lib/labjobs.js');

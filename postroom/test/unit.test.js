@@ -274,3 +274,16 @@ test('lengths never read 0:60', async () => {
   const { fmtDur } = await import('../src/api.js');
   assert.deepEqual([59.7, 119.8, 59.13, 0, 21.4].map(fmtDur), ['1:00', '2:00', '0:59', '0:00', '0:21']);
 });
+
+test('algorithm brain: only the spoken words are taken from a brief, and the score is honest', async () => {
+  const { spokenScript, score } = await import('../api/_lib/brain.js');
+  assert.equal(spokenScript('SCRIPT: Tank ki gun. Do line.\nQUIZ ANSWER (private): 3\nFACTS: x'), 'Tank ki gun. Do line.');
+  assert.equal(spokenScript('In short: x\n\nQUIZ, with the right answer: y\n\nWhat it says: Red signal par bhi.\n\nFacts: z'), 'Red signal par bhi.');
+  assert.equal(spokenScript('Bank reel. FULL SCRIPT: Ek bank se.\n\nFACTS (as of): q'), 'Ek bank se.');
+  assert.equal(spokenScript('only facts'), null);
+  const g = (reach, skip) => ({ reach, skip, usual_skip: 30, usual_reach: 10, reach_low: 1, reach_high: reach * 2 });
+  assert.equal(score([1, 2, 3].map((n) => ({ guess: g(n, 20), skip: 20, reach: n }))).enough, false);
+  const wrong = score([1, 2, 3, 4, 5, 6].map((n) => ({ guess: g(10 - n, 20), skip: 40, reach: n })));
+  assert.deepEqual([wrong.reach_pairs, wrong.hook_right, wrong.skip_miss, wrong.skip_miss_usual], [0, 0, 20, 10]);
+  assert.equal(score([1, 2, 3, 4, 5, 6].map((n) => ({ guess: g(5, 20), skip: 40 + n, reach: n }))).skip_pairs, 50, 'the same guess for every reel is a coin toss');
+});

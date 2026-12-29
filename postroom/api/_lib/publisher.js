@@ -261,6 +261,11 @@ export async function longJobs(deadline = Date.now() + 240000) {
   if (Date.now() < deadline - 100000) {
     out.learn = await throttle('competitor-learn', 600, async () => (await import('./competitors.js')).learnTick()).catch((e) => ({ error: e.message }));
   }
+
+  // the algorithm brain guesses new reels and its test reels (brain.js); nothing waiting = one quick look at the database
+  if (Date.now() < deadline - 90000) {
+    out.brain = await throttle('algorithm-brain', 55, async () => (await import('./brain.js')).brainTick({ deadline: Math.min(deadline, Date.now() + 150000) })).catch((e) => ({ error: e.message }));
+  }
   return out;
 }
 

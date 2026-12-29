@@ -2869,3 +2869,80 @@ test('a reel Instagram can\'t process keeps its trial setting and first comment;
     await sql`delete from postroom.accounts where id = ${a.id}`;
   }
 });
+
+test('algorithm brain: guesses from earlier reels only, scored against the real numbers; script check with advice', { skip }, async () => {
+  const br = await import('../api/_lib/brain.js');
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status, brand)
+    values ('instagram', 'BRAIN1', 'ourbrain', ${core.encrypt('t')}, 'active', ${sql.json({ name: 'Brain Brand' })}) returning id`;
+  const day = (d) => new Date(Date.now() - d * 86400e3);
+  const mk = (i, d, insights = { skip_rate: 20 + i, avg_watch_s: 25 }) => ({ account_id: a.id, platform: 'instagram', kind: 'reel', caption: `Reel-${i}-title\nsecret #tag`, status: 'published', scheduled_at: day(d), published_at: day(d), metrics: sql.json({ reach: 100000 - i * 1000, likes: 50 }), insights: sql.json(insights) });
+  const ids = (await sql`insert into postroom.posts ${sql(Array.from({ length: 16 }, (_, i) => mk(i, 20 - i)))} returning id`).map((r) => r.id);
+  const asked = [];
+  const ask = async (content, kind) => {
+    const text = content.at(-1).text;
+    if (kind === 'advice') return { out: { good: ['g'], risks: [{ line: 'l', problem: 'p', fix: 'f' }], first_lines: ['a', 'b', 'c', 'd'] }, model: 'fake' };
+    asked.push(text);
+    const n = Number(/THE NEW REEL\nReel-(\d+)/.exec(text)?.[1] ?? 3);
+    if (n === 12 && !ask.failed) { ask.failed = true; throw new Error('busy'); }
+    return { out: { skip: 20 + n, pass_chance: 20, reach: 100000 - n * 1000, reach_low: 200000, reach_high: 5, why: 'w', like: ask.like || [99] }, model: 'fake' };
+  };
+  try {
+    await assert.rejects(br.checkScript({ brand: 'Brain Brand', script: 'too short' }, { ask }), /full script/);
+    assert.deepEqual(await br.startTest({ brand: 'Brain Brand' }), { brand: 'Brain Brand', reels: 8 });
+    await assert.rejects(br.startTest({ brand: 'Brain Brand' }), /already running/);
+    const r = await br.brainTick({ ask, deadline: Date.now() + 120000 });
+    assert.deepEqual([r.guessed, r.failed], [8, 1], 'a failed guess is tried again');
+    for (const t of asked) {
+      const n = Number(/THE NEW REEL\nReel-(\d+)/.exec(t)[1]);
+      const seen = [...t.split('THE NEW REEL')[0].matchAll(/^#\d+ Reel-(\d+)-/gm)].map((m) => Number(m[1]));
+      assert.deepEqual(seen, Array.from({ length: n }, (_, i) => i), 'only the reels before it');
+      assert.ok(!t.split('THE NEW REEL')[1].includes(`reached ${100000 - n * 1000}`), 'its own result is never in the question');
+    }
+    let o = await br.overview({ brand: 'Brain Brand' });
+    assert.equal(o.testing, 0);
+    assert.equal(o.score.reels, 8);
+    assert.equal(o.score.skip_pairs, 100);
+    assert.equal(o.score.reach_pairs, 100);
+    assert.equal(o.score.skip_miss, 0);
+    assert.equal(o.score.close, 8);
+    assert.equal(o.score.hook_right, 8);
+    assert.equal(o.score.saw_video, 0);
+    assert.equal(o.guesses[0].real.reach, 85000);
+    assert.ok(o.guesses[0].guess.reach_low <= o.guesses[0].guess.reach && o.guesses[0].guess.reach_high >= o.guesses[0].guess.reach);
+    assert.equal(o.guesses[0].guess.like.length, 0, 'numbers that are not a past reel are dropped');
+    // a reel that just went out is guessed once, and only counts when it is a day old
+    await sql`insert into postroom.posts ${sql(mk(16, 0.1))}`;
+    assert.equal((await br.brainTick({ ask, deadline: Date.now() + 120000 })).guessed, 1);
+    assert.equal((await br.brainTick({ ask, deadline: Date.now() + 120000 })).guessed, 0);
+    o = await br.overview({ brand: 'Brain Brand' });
+    assert.equal(o.score.reels, 8);
+    assert.deepEqual([o.guesses[0].mode, o.guesses[0].real], ['live', null]);
+    // a script check with the finished video: its first seconds and those of past reels are shown; the most similar reels pull the guess
+    const [v] = await sql`insert into postroom.media (url, pathname, kind, content_type, size_bytes, duration_s, filename) values ('https://x.example/a.mp4', 'a.mp4', 'video', 'video/mp4', 5, 55, 'a.mp4') returning id`;
+    await sql`update postroom.posts set media_ids = ${[v.id]} where id = ${ids[2]}`;
+    ask.like = [1, 1, 3];
+    let pictures = 0;
+    const look = async (content, kind) => { if (kind === 'guess') pictures = content.filter((x) => x.type === 'image').length; return ask(content, kind); };
+    const c = await br.checkScript({ brand: 'brain brand', title: 'New one', script: 'Red signal par bhi train kyun chal padi? Yeh galti nahi, rule hai.', media_id: v.id }, { ask: look, strip: async () => Buffer.from('jpg') });
+    assert.equal(c.guess.skip, 22, 'half the guess (23), half the similar reels (20 and 22)');
+    assert.equal(c.guess.saw_video, true);
+    assert.equal(pictures, 1, 'the new video; the past reel could not be read here');
+    await sql`update postroom.reel_openings set jpg = 'x' where post_id = ${ids[2]}`;
+    assert.equal(await br.keepOpenings('Brain Brand', { strip: async () => { throw new Error('asked twice'); } }), 0, 'each reel is looked at once');
+    await br.checkScript({ brand: 'brain brand', title: 'Again', script: 'Red signal par bhi train kyun chal padi? Yeh galti nahi, rule hai.' }, { ask: look }).then((x) => br.removeCheck(x.id));
+    assert.equal(pictures, 1, 'without a video only the past reels are shown');
+    await assert.rejects(br.checkScript({ brand: 'brain brand', script: 'Red signal par bhi train kyun chal padi? Yeh galti nahi.', media_id: v.id }, { ask, strip: async () => { throw new Error('x'); } }), /could not be read/);
+    assert.equal(c.guess.learned_from, 16);
+    assert.equal(c.advice.first_lines.length, 3);
+    assert.equal(c.score.reels, 8);
+    assert.equal((await br.overview({ brand: 'Brain Brand' })).checks[0].title, 'New one');
+    assert.equal((await br.removeCheck(c.id)).removed, 1);
+    assert.equal((await br.removeCheck(o.guesses[0].id)).removed, 0, 'the scoreboard cannot be tidied by hand');
+  } finally {
+    await sql`delete from postroom.script_checks where brand = 'Brain Brand'`;
+    await sql`delete from postroom.media where filename = 'a.mp4' and url like 'https://x.example/%'`;
+    await sql`delete from postroom.kv where key = 'brain:on:Brain Brand'`;
+    await sql`delete from postroom.posts where account_id = ${a.id}`;
+    await sql`delete from postroom.accounts where id = ${a.id}`;
+  }
+});
