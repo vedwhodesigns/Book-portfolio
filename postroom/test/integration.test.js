@@ -2949,6 +2949,22 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
     await br.removeCheck(pat.id);
     assert.equal((await br.savePatterns({ brand: 'Brain Brand', patterns: [] })).patterns, 0);
     assert.equal(await core.kvGet('brain:patterns:Brain Brand'), null);
+    // the checklist: with the video, the skip rate is worked out from plain answers; the older guess is kept next to it
+    await assert.rejects(br.saveWeights({ brand: 'brain brand', weights: { base: 30, step: { nonsense: 5 } } }), /not a question/);
+    await assert.rejects(br.saveWeights({ brand: 'brain brand', weights: 'x' }), /as an object/);
+    assert.deepEqual(await br.saveWeights({ brand: 'brain brand', weights: JSON.stringify({ base: 30, step: { dark: 10, big: -5 }, reels: 40, miss: 4.5 }) }), { brand: 'Brain Brand', weights: 2 });
+    const S0 = 'Red signal par bhi train kyun chal padi? Yeh galti nahi, rule hai.';
+    let lists = 0;
+    const facts = async (content, kind) => { if (kind !== 'checklist') return ask(content, kind); lists++; assert.ok(!/RESULT|skipped/.test(content.at(-1).text), 'no real numbers in the question'); return { out: { dark: 2, big: 1 } }; };
+    const cl = await br.checkScript({ brand: 'brain brand', script: S0, media_id: v.id }, { ask: facts, strip: async () => Buffer.from('jpg') });
+    assert.deepEqual([cl.guess.skip, cl.guess.method, cl.guess.similar_skip, cl.guess.tested.reels], [34.5, 'checklist', 22, 40]);
+    assert.equal(cl.guess.why, 'Keeps people: one big object. Loses people: a dark picture.');
+    const noVideo = await br.checkScript({ brand: 'brain brand', script: S0 }, { ask: facts });
+    assert.deepEqual([noVideo.guess.skip, noVideo.guess.method, lists], [22, undefined, 1], 'the script alone cannot answer the picture questions');
+    const down = await br.checkScript({ brand: 'brain brand', script: S0, media_id: v.id }, { ask: async (content, kind) => { if (kind === 'checklist') throw new Error('busy'); return ask(content, kind); }, strip: async () => Buffer.from('jpg') });
+    assert.equal(down.guess.skip, 22, 'the older way when the checklist fails');
+    for (const x of [cl, noVideo, down]) await br.removeCheck(x.id);
+    assert.equal((await br.saveWeights({ brand: 'brain brand', weights: {} })).weights, 0);
     // two openings of one video: each guessed, the lower skip first
     const [w] = await sql`insert into postroom.media (url, pathname, kind, content_type, size_bytes, duration_s, filename) values ('https://x.example/b.mp4', 'b.mp4', 'video', 'video/mp4', 5, 55, 'a.mp4') returning id`;
     let turn = 0;

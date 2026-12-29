@@ -30,7 +30,7 @@ function Result({ c, score }) {
         {g.watch != null && <Fact label="Seconds watched" value={`${Math.round(g.watch)} s`} sub={g.usual_watch != null ? `your usual ${Math.round(g.usual_watch)} s` : null} />}
         <Fact label="Likely reach" value={fmtNum(g.reach)} sub={`${fmtNum(g.reach_low)} to ${fmtNum(g.reach_high)}`} />
       </div>
-      <p className="small muted" style={{ margin: 0 }}>{trust(score)}{!g.saw_video && ' It has only read the script. Add the finished video for a better guess.'}</p>
+      <p className="small muted" style={{ margin: 0 }}>{g.method === 'checklist' ? `Worked out from 18 checks of the first 3 seconds.${g.tested?.reels ? ` Tested on ${g.tested.reels} reels: off by about ${g.tested.miss} points.` : ''} The older way says ${Math.round(g.similar_skip)}%.` : trust(score)}{!g.saw_video && ' It has only read the script. Add the finished video for a better guess.'}</p>
       {g.openings?.length > 1 && (
         <section><h3>Openings, best first</h3>
           {g.openings.map((o, i) => <div key={i} className="br-row"><div style={{ minWidth: 0 }}><div className="ellipsis" style={{ fontWeight: i ? 400 : 600 }}>{o.name}</div><div className="tiny faint">{o.why}</div></div><span /><span className="br-n">{Math.round(o.skip)}% skip</span></div>)}
