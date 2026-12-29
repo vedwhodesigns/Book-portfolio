@@ -2877,10 +2877,11 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
   const day = (d) => new Date(Date.now() - d * 86400e3);
   const mk = (i, d, insights = { skip_rate: 20 + i, avg_watch_s: 25 }) => ({ account_id: a.id, platform: 'instagram', kind: 'reel', caption: `Reel-${i}-title\nsecret #tag`, status: 'published', scheduled_at: day(d), published_at: day(d), metrics: sql.json({ reach: 100000 - i * 1000, likes: 50 }), insights: sql.json(insights) });
   const ids = (await sql`insert into postroom.posts ${sql(Array.from({ length: 16 }, (_, i) => mk(i, 20 - i)))} returning id`).map((r) => r.id);
-  const asked = [];
+  const asked = [], learned = [];
   const ask = async (content, kind) => {
     const text = content.at(-1).text;
     if (kind === 'advice') return { out: { good: ['g'], risks: [{ line: 'l', problem: 'p', fix: 'f' }], first_lines: ['a', 'b', 'c', 'd'] }, model: 'fake' };
+    if (kind === 'learn') { learned.push(text); return { out: { rules: [{ rule: `Rule ${learned.length}`, points: -4, reels: 3 }], notes: [{ reel: 1, note: 'Because.' }, { reel: 99, note: 'nobody' }] }, model: 'fake' }; }
     asked.push(text);
     const n = Number(/THE NEW REEL\nReel-(\d+)/.exec(text)?.[1] ?? 3);
     if (n === 12 && !ask.failed) { ask.failed = true; throw new Error('busy'); }
@@ -2899,6 +2900,13 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
       assert.ok(!t.split('THE NEW REEL')[1].includes(`reached ${100000 - n * 1000}`), 'its own result is never in the question');
     }
     let o = await br.overview({ brand: 'Brain Brand' });
+    // the rules grow in the order the reels went out: 8 reels first, then one more result before each next guess
+    assert.equal(learned.filter((t) => /no rules yet/.test(t)).length, 2, 'once for the test, once for real');
+    assert.match(learned[1], /Rule 1 \(-4 points, 3 reels\)[\s\S]*#1 Reel-8-title[\s\S]*REAL: skipped 28%[\s\S]*GUESSED: skip 28%/);
+    assert.ok(!/Reel-9-/.test(learned[1]), 'only results that were in');
+    assert.match(asked.at(-1), /learned about the skip rate[\s\S]*Rule \d/);
+    assert.equal(o.rules.length, 1);
+    assert.equal(o.guesses.find((g) => g.title === 'Reel-9-title').note, 'Because.');
     assert.equal(o.testing, 0);
     assert.equal(o.score.reels, 8);
     assert.equal(o.score.skip_pairs, 100);
@@ -2939,13 +2947,13 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
     await br.removeCheck(cmp.id);
     // another page the owner asked to study: only its big reels, only the opening picture
     const [pr] = await sql`insert into postroom.research_projects (source, name, niche) values ('instagram-api', '@brainpage', 'x') returning id`;
-    const big = await sql`insert into postroom.research_posts ${sql([['r1', 'reel', 200000], ['r2', 'reel', 90000], ['r3', 'reel', 150000], ['r4', 'image', 900000]].map(([external_id, type, views]) => ({ project_id: pr.id, platform: 'instagram', external_id, type, views, author: 'BrainPage' })))} returning id, external_id`;
-    const lookup = async () => ({ files: { r1: 'https://cdn.example/1.mp4', r2: 'https://cdn.example/2.mp4' } });
+    const big = await sql`insert into postroom.research_posts ${sql([['r0', 'reel', 900], ['r1', 'reel', 200000], ['r2', 'reel', 90000], ['r3', 'reel', 150000], ['r4', 'image', 900000]].map(([external_id, type, views]) => ({ project_id: pr.id, platform: 'instagram', external_id, type, views, author: 'BrainPage', posted_at: external_id === 'r2' ? new Date() : day(9) })))} returning id, external_id`;
+    const lookup = async () => ({ files: { r0: 'https://cdn.example/0.mp4', r1: 'https://cdn.example/1.mp4', r2: 'https://cdn.example/2.mp4' } });
     assert.equal(await br.keepPageOpenings({ lookup }), 0, 'nothing until a page is switched on');
     await br.studyPage({ handle: '@BrainPage' });
-    assert.equal(await br.keepPageOpenings({ lookup, strip: async () => Buffer.from('jpg') }), 1);
+    assert.equal(await br.keepPageOpenings({ lookup, strip: async () => Buffer.from('jpg') }), 2, 'the big one and the weak one; r3 has no file, r2 is too new to be called weak');
     assert.equal(await br.keepPageOpenings({ lookup: async () => { throw new Error('asked twice'); } }), 0);
-    assert.match((await br.pageOpenings(big.map((x) => x.id)))[big[0].id], /opening-r1\.jpg$/);
+    assert.match((await br.pageOpenings(big.map((x) => x.id)))[big[1].id], /opening-r1\.jpg$/);
     await br.studyPage({ handle: 'brainpage', off: true });
     await sql`delete from postroom.research_projects where id = ${pr.id}`;
     await sql`update postroom.reel_openings set jpg = 'x' where post_id = ${ids[2]}`;
@@ -2962,7 +2970,7 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
   } finally {
     await sql`delete from postroom.script_checks where brand = 'Brain Brand'`;
     await sql`delete from postroom.media where filename = 'a.mp4' and url like 'https://x.example/%'`;
-    await sql`delete from postroom.kv where key = 'brain:on:Brain Brand'`;
+    await sql`delete from postroom.kv where key like 'brain:%Brain Brand'`;
     await sql`delete from postroom.posts where account_id = ${a.id}`;
     await sql`delete from postroom.accounts where id = ${a.id}`;
   }

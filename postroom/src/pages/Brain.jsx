@@ -67,7 +67,7 @@ function Score({ d, onTest, busy }) {
         <Btn size="sm" disabled={busy || d.testing > 0 || !can} onClick={onTest}>{d.testing > 0 ? <Spinner /> : <Icon name="refresh" size={13} />} {d.testing > 0 ? `${d.testing} reels to go` : s.enough ? 'Test again' : 'Test on past reels'}</Btn>
       </div>
       {!can ? <p className="small muted" style={{ margin: 0 }}>The brain needs more than {d.needs} finished Instagram reels with numbers. {d.brand} has {d.finished_reels}.</p> : !s.enough ? (
-        <p className="small muted" style={{ margin: 0 }}>The test hides the numbers of your last 20 reels, guesses each one from the reels before it, then compares with what really happened. It looks at the first 3 seconds too, when the video is still there. It takes a few minutes and uses about 20 Claude calls.</p>
+        <p className="small muted" style={{ margin: 0 }}>The test hides the numbers of your last 20 reels, guesses each one from the reels before it, then compares with what really happened. It looks at the first 3 seconds too, when the video is still there. It takes about 15 minutes and uses up to 40 Claude calls, because it also learns from each result.</p>
       ) : (
         <>
           <div><span className="br-big">{s.hook_right} of {s.reels}</span> <span className="muted">reels right: better or worse than your usual skip rate</span></div>
@@ -152,6 +152,13 @@ export default function Brain() {
         {d.error && !d.data ? <Notice tone="bad" action={<Btn size="sm" onClick={() => d.reload()}>Try again</Btn>}>{d.error.message}</Notice> : !d.data ? <Spinner /> : (
           <>
             <Score d={d.data} onTest={test} busy={!!busy} />
+            {d.data.rules?.length > 0 && (
+              <Card pad>
+                <h2 style={{ margin: '0 0 6px' }}>What it has learned about your skip rate</h2>
+                {d.data.rules.map((r, i) => <div key={i} className="row" style={{ gap: 12, padding: '6px 0', alignItems: 'baseline' }}><b style={{ minWidth: 38, textAlign: 'right' }}>{r.points > 0 ? '+' : r.points < 0 ? '−' : ''}{Math.abs(r.points)}</b><span className="grow">{r.rule} <span className="tiny faint">{r.reels} reel{r.reels === 1 ? ', weak' : 's'}</span></span></div>)}
+                <p className="tiny faint" style={{ margin: '8px 0 0' }}>Points added to or taken off your usual skip rate; minus is better. It rewrites these when a reel is a day old{d.data.learned_at ? `, last ${relTime(d.data.learned_at)}` : ''}.</p>
+              </Card>
+            )}
             {guesses.length > 0 && (
               <Card pad>
                 <h2 style={{ margin: '0 0 6px' }}>Guess next to real</h2>
@@ -159,7 +166,8 @@ export default function Brain() {
                   <div key={g.id} className="br-row">
                     <div style={{ minWidth: 0 }}>
                       <a className="ellipsis" style={{ display: 'block' }} href={g.permalink} target="_blank" rel="noreferrer">{g.title}</a>
-                      <div className="tiny faint">{g.guess.topic ? `${g.guess.topic} · ` : ''}{fmtDate(g.at, { day: 'numeric', month: 'short' })} · {g.mode === 'live' ? 'guessed when it went out' : 'test'}{g.from_caption ? ' · from the caption, no script kept' : ''}</div>
+                      <div className="tiny faint">{g.guess.topic ? `${g.guess.topic} · ` : ''}{fmtDate(g.at, { day: 'numeric', month: 'short' })} · {g.mode === 'live' ? 'guessed when it went out' : 'test'}{g.from_caption ? ' · no script kept' : ''}</div>
+                      {g.note && <div className="tiny">{g.note}</div>}
                     </div>
                     <div className="br-n"><div className="tiny faint">Skip</div><div className="small">{Math.round(g.guess.skip)}% → {g.real ? <b>{Math.round(g.real.skip)}%</b> : '…'}</div></div>
                     <div className="br-n"><div className="tiny faint">Reach</div><div className="small">{fmtNum(g.guess.reach)} → {g.real ? <b>{fmtNum(g.real.reach)}</b> : '…'}</div></div>
