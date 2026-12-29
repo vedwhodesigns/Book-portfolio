@@ -651,6 +651,26 @@ export async function listComments({ account_id = null, review = false, status =
   });
 }
 
+/** What people wrote, grouped per video, for studying what makes them comment: words only, no names, our own replies left out. */
+export async function commentsByVideo({ brand = null, days = 90, per_video = 200 } = {}) {
+  const rows = await db()`select c.text, c.created_at, coalesce(c.platform, a.platform) as platform, coalesce(p.title, split_part(p.caption, E'\n', 1)) as title, p.permalink as url, c.account_id, c.media_external_id
+    from postroom.ig_comments c join postroom.accounts a on a.id = c.account_id
+    left join lateral (select q.title, q.caption, q.permalink from postroom.posts q where q.account_id = c.account_id and q.external_id = c.media_external_id limit 1) p on true
+    where c.created_at > now() - ${Math.min(Math.max(Number(days) || 90, 1), 3650)} * interval '1 day' and not coalesce(c.is_reply, false)
+      and lower(coalesce(c.username, '')) <> lower(coalesce(a.username, '')) and coalesce(c.text, '') <> ''
+      ${brand ? db()`and lower(a.brand->>'name') = lower(${brand})` : db()``}
+    order by c.created_at desc limit 20000`;
+  const cap = Math.min(Math.max(Number(per_video) || 200, 1), 1000), out = new Map();
+  for (const r of rows) {
+    const key = `${r.account_id}:${r.media_external_id || ''}`;
+    if (!out.has(key)) out.set(key, { title: r.title || 'Another post', platform: r.platform, url: r.url || null, count: 0, comments: [] });
+    const v = out.get(key);
+    v.count++;
+    if (v.comments.length < cap) v.comments.push(String(r.text).slice(0, 300));
+  }
+  return [...out.values()].sort((a, b) => b.count - a.count);
+}
+
 // ---------- rules ----------
 const RULE_FIELDS = ['account_id', 'kind', 'name', 'keywords', 'match', 'reply_text', 'public_reply_text', 'media_external_id', 'enabled', 'follow_gate', 'link_text'];
 function cleanRule(input, existing = {}) {

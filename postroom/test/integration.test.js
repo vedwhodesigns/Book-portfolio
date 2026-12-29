@@ -2498,6 +2498,13 @@ test('comments by video: the same reel on every app is one video; list, counts, 
     assert.deepEqual(await only(loose.key), ['on a post Postroom does not have']);
     assert.deepEqual(await only('00000000-0000-4000-8000-00000000dead'), [], 'an unknown video shows nothing, never everything');
     assert.ok((await listComments(f)).filter((c) => ['10/10', '8', 'nice'].includes(c.text)).every((c) => c.video_key === drone && c.video_title === 'Yeh drone kya karta hai? 🇮🇳'));
+    // study view: words per video, no names, and never another brand's or our own comments
+    await sql`insert into postroom.ig_comments (account_id, platform, comment_id, media_external_id, username, text, created_at) values (${acct.instagram.id}, 'instagram', 'vid-own', 'VT1', 'vid.instagram', 'our own line', now())`;
+    const study = await (await import('../api/_lib/inbox.js')).commentsByVideo({ brand: 'Vid Brand' });
+    await sql`delete from postroom.ig_comments where comment_id = 'vid-own'`;
+    const t = study.find((v) => v.title.startsWith('Red signal'));
+    assert.equal(t.count, 2); assert.deepEqual([...t.comments].sort(), ['Gate signal', 'Green']);
+    assert.equal(study.reduce((x, v) => x + v.count, 0), 6); assert.ok(!('username' in t));
     // through the app's own address
     const cookie = (await call('POST', 'login', { body: { password: 'pw' } })).headers['set-cookie'].split(';')[0];
     const viaApp = await call('GET', 'inbox/comments/videos?review=true&brand=Vid%20Brand', { headers: { cookie } });
