@@ -337,6 +337,9 @@ test('the predictor: usual result moved by what is different, and our own new re
   assert.ok(a < b - 2, `${a} should be clearly under ${b}`);
   const old = P.predict(m, { light: 100, cuts10: 3 }, own.map((r) => ({ ...r, fresh: false }))).skip;
   assert.equal(old.value, old.usual, 'reels the start was made from do not count twice');
+  const L = P.checkModel({ features: [['dur', 60, 15]], weights: { watched: {} , skip: { dur: 0.01 } }, usual: { watched: 50, skip: 30 }, length: { watched: -0.33 } });
+  assert.deepEqual([60, 120, 30].map((dur) => Math.round(P.predict(L, { dur }, []).watched.value)), [50, 40, 63], 'a long reel is watched to a smaller share');
+  assert.deepEqual([P.predict(L, { dur: 120 }, []).watched.why[0].say, P.predict(L, { dur: 30 }, []).watched.why[0].say], ['A longer reel', 'A shorter reel']);
   assert.deepEqual(P.lessons(m).skip, { helps: ['A bright reel'], hurts: [] });
   assert.deepEqual(P.record([{ said: 20, real: 22, usual: 30 }, { said: 35, real: 25, usual: 30 }, { said: 40, real: 44, usual: 30 }]), { reels: 3, right: 2, pairs: 100 });
   for (const bad of [null, { features: [] }, { features: [['light', 1, 0]], weights: { skip: {} } }, { features: [['light', 1, 1]], weights: { fame: {} } }, { features: [['light', 1, 1]], weights: { skip: { other: 1 } } }]) assert.throws(() => P.checkModel(bad));

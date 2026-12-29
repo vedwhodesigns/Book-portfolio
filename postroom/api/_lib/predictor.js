@@ -51,6 +51,11 @@ function tune(w0, Z, r, trust) {
   return { w: w0.map((x, j) => x + Z.reduce((t, z, i) => t + z[j] * a[i], 0)), base: scale * 0.2 * a.reduce((t, x) => t + x, 0) };
 }
 
+/** A reel twice as long is watched to a smaller share: a power law, so it also holds for lengths this page never tried. */
+const byLength = (model, stat, signals, usual) => {
+  const slope = model.length?.[stat], mid = usual.dur ?? model.features.find((f) => f[0] === 'dur')?.[1];
+  return slope && mid > 0 && signals?.dur > 0 ? slope * Math.log(signals.dur / mid) : 0;
+};
 /** Learn one stat from our own finished reels. */
 export function learnStat(model, stat, own, usual = usualOf(model, own)) {
   const rows = own.filter((r) => ok(r.real?.[stat]) && r.real[stat] > 0);
@@ -59,7 +64,7 @@ export function learnStat(model, stat, own, usual = usualOf(model, own)) {
   const seen = rows.filter((r) => r.signals && r.fresh !== false); // reels the starting weights were made from don't count twice
   if (mid == null) return null;
   const spread = model.spread?.[stat] || 0.3;
-  const r = seen.map((x) => clamp(Math.log(x.real[stat] / mid), -2.5 * spread, 2.5 * spread));
+  const r = seen.map((x) => clamp(Math.log(x.real[stat] / mid) - byLength(model, stat, x.signals, usual), -2.5 * spread, 2.5 * spread));
   return { mid, spread, ...tune(w0, seen.map((x) => distances(model, x.signals, usual)), r, model.trust ?? 10) };
 }
 const apply = (t, z) => t.base + z.reduce((s, x, j) => s + x * t.w[j], 0);
@@ -70,8 +75,8 @@ export function predict(model, signals, own) {
   for (const [stat, about] of Object.entries(STATS)) {
     const t = learnStat(model, stat, own, usual);
     if (!t) continue;
-    const move = clamp(apply(t, z), -2.5 * t.spread, 2.5 * t.spread);
-    const parts = model.features.map(([k], j) => ({ k, by: z[j] * t.w[j], z: z[j] })).filter((x) => Math.abs(x.by) > 0.004).sort((a, b) => Math.abs(b.by) - Math.abs(a.by));
+    const long = byLength(model, stat, signals, usual), move = clamp(apply(t, z), -2.5 * t.spread, 2.5 * t.spread) + long;
+    const parts = [...model.features.map(([k], j) => ({ k, by: z[j] * t.w[j], z: z[j] })), ...(long ? [{ k: 'dur', by: long, z: long * model.length[stat] }] : [])].filter((x) => Math.abs(x.by) > 0.004).sort((a, b) => Math.abs(b.by) - Math.abs(a.by));
     out[stat] = {
       value: clamp(t.mid * Math.exp(move), 0, about.max), usual: t.mid, better: Math.sign(Math.abs(move) < 0.01 ? 0 : move * about.good),
       push: (move * about.good) / t.spread, why: parts.slice(0, 6).map((x) => ({ k: x.k, points: t.mid * (Math.exp(x.by) - 1), good: x.by * about.good > 0, say: say(x.k, x.z > 0) })),
@@ -105,7 +110,7 @@ export function checkModel(m) {
   }
   if (!Object.keys(weights).length) bad('A model needs weights.');
   const nums = (o) => Object.fromEntries(Object.entries(o || {}).filter(([k, x]) => STATS[k] && ok(x)));
-  return { features: m.features.map((f) => f.slice(0, 3)), weights, spread: nums(m.spread), usual: nums(m.usual), trust: ok(m.trust) ? clamp(m.trust, 0.2, 100) : 10, score: ok(m.score?.sd) && m.score.sd > 0 ? { mid: Number(m.score.mid) || 0, sd: m.score.sd } : null, until: m.until && !Number.isNaN(Date.parse(m.until)) ? m.until : null, tested: Object.fromEntries(Object.entries(m.tested || {}).filter(([k]) => STATS[k])), reels: Number(m.reels) || null, made: new Date().toISOString() };
+  return { features: m.features.map((f) => f.slice(0, 3)), weights, length: Object.fromEntries(Object.entries(nums(m.length)).filter(([, x]) => Math.abs(x) <= 1)), spread: nums(m.spread), usual: nums(m.usual), trust: ok(m.trust) ? clamp(m.trust, 0.2, 100) : 10, score: ok(m.score?.sd) && m.score.sd > 0 ? { mid: Number(m.score.mid) || 0, sd: m.score.sd } : null, until: m.until && !Number.isNaN(Date.parse(m.until)) ? m.until : null, tested: Object.fromEntries(Object.entries(m.tested || {}).filter(([k]) => STATS[k])), reels: Number(m.reels) || null, made: new Date().toISOString() };
 }
 
 // ---------- in plain words ----------

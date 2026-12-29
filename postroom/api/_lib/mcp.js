@@ -280,7 +280,13 @@ async function callTool(name, a = {}) {
     case 'check_script': {
       const br = await import('./brain.js');
       const slim = (c) => { if (!c.guess?.brain) return c; const { brain, ...guess } = c.guess; return { ...c, guess: { ...guess, still_stretches: brain.stills, beats: brain.beats } }; }; // the second-by-second list is for the page
-      if (String(a.script || '').trim() || a.media_id || a.media_ids?.length) return slim(await br.checkScript({ brand: a.brand, script: a.script, title: a.title, caption: a.caption, length_s: a.length_s, media_id: a.media_id, media_ids: a.media_ids }));
+      if (String(a.script || '').trim() || a.media_id || a.media_ids?.length) {
+        const job = br.checkScript({ brand: a.brand, script: a.script, title: a.title, caption: a.caption, length_s: a.length_s, media_id: a.media_id, media_ids: a.media_ids });
+        job.catch(() => null);
+        // chat apps hang up after a minute; the check carries on and is saved
+        const done = await Promise.race([job, new Promise((r) => { setTimeout(r, 50000, null).unref?.(); })]);
+        return done ? slim(done) : { status: 'working', note: 'Still watching and reading the reel. It saves the answer itself: in about 2 minutes call check_script again with only the brand and read the newest entry of last_scripts. Do not send the reel again.' };
+      }
       const { checks, ...o } = await br.overview({ brand: a.brand });
       return { ...o, last_scripts: checks.slice(0, 5).map(({ script, advice, ...c }) => slim(c)) };
     }

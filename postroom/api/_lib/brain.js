@@ -102,7 +102,7 @@ export async function ourReels(brand) {
       and p.archived_at is null and p.published_at is not null
     order by p.published_at desc limit 200`;
   return rows.reverse().map((r) => {
-    const reach = num(r.metrics?.reach), per = (k) => (reach && num(r.metrics?.[k]) != null ? Math.round((Number(r.metrics[k]) / reach) * 1000) / 10 : null);
+    const reach = num(r.metrics?.reach), per = (k) => (reach && num(r.metrics?.[k]) != null ? Math.round((Number(r.metrics[k]) / reach) * 10000) / 100 : null);
     return {
       id: r.id, at: new Date(r.published_at), permalink: r.permalink, title: noTags(firstLine(r.caption)).slice(0, 160),
       script: spokenScript(r.planned) || spokenScript(r.about), caption: noTags(r.caption).slice(0, 900), length_s: num(r.duration_s),
@@ -255,7 +255,7 @@ export function guessPrompt(brand, past, next, seen = { past: [], next: false },
     `Their middle values: skipped ${middle(rows.map((r) => r.skip))}%, reached ${Math.round(middle(rows.map((r) => r.reach)))}. "Our usual reel" means that middle skip.`,
     rules.length > 0 && `What you have learned about the skip rate from your own earlier guesses on this channel:\n${rules.map((r) => `- ${ruleLine(r)}`).join('\n')}\nMiddle skip of the last 10 reels: ${middle(rows.slice(-10).map((r) => r.skip))}%. Work the skip out from there: add or take off the points of each rule that fits, then check it against the most similar reels.`,
     patterns.length > 0 && `Overall patterns from studying many reels of this kind (general, not about this channel; where this channel's own results say otherwise, they win):\n${patterns.map((x) => `- ${x}`).join('\n')}\nGo through them one by one for the new reel and say in "why" which one decided it.`,
-    `THE NEW REEL\n${next.title || ''}${next.length_s ? ` (${Math.round(next.length_s)} s)` : ''}, posted ${when(next.at || new Date())}\n${body(next, 5000)}`,
+    `THE NEW REEL\n${next.title || ''}${next.length_s ? ` (${Math.round(next.length_s)} s)` : ''}${next.at ? `, posted ${when(next.at)}` : ', not posted yet'}\n${body(next, 5000)}`,
     'Start by naming the topic and the angle, and list every past reel on the same topic with how it did. A topic alone decides little: past reels on one topic often ended far apart, so work out which angle won and which lost, and place this angle among them.',
     `Then the skip, on its own: does the ${seen.next ? 'first frame' : 'first line'} show one large object people here already know, is something moving or visibly wrong at once, can a stranger get the promise within two seconds without sound, is it bright and uncluttered, or dark, indoors, small or paper-like?`,
     'Then the seconds watched: how the length, the pace and the point where the answer comes compare with past reels.',
