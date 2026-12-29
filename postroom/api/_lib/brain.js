@@ -296,10 +296,10 @@ const ANSWERS = { type: 'object', additionalProperties: false, required: CHECK_K
 /** The saved weights: base skip rate, how many percent each step of an answer moves it, and how the method did when it was tested. */
 export const weightsOf = (brand) => kvGet(`brain:weights:${brand}`).catch(() => null);
 export async function saveWeights({ brand, weights }) {
-  if (weights && typeof weights === 'object' && 'model' in weights) return sense.saveModel({ brand, model: weights.model });
-  const channel = await resolveBrand(brand);
   let w = weights;
   if (typeof w === 'string') try { w = JSON.parse(w); } catch { w = null; } // some chat tools send an object as text
+  if (w && typeof w === 'object' && 'model' in w) return sense.saveModel({ brand, model: typeof w.model === 'string' ? JSON.parse(w.model) : w.model });
+  const channel = await resolveBrand(brand);
   if (!w || typeof w !== 'object' || Array.isArray(w)) throw new HttpError(400, 'Send the weights as an object.');
   if (!Object.keys(w).length) { await kvDel(`brain:weights:${channel}`); return { brand: channel, weights: 0 }; }
   const base = Number(w.base), step = {};

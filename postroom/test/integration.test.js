@@ -2975,7 +2975,7 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
     // the measured predictor: the video is measured and written down, every number comes with its reasons, and new reels teach it
     const MODEL = { features: [['light', 100, 20], ['q_dark', 0, 1], ['cap_tags', 0, 2]], weights: { skip: { light: -0.1, q_dark: 0.1 }, watched: { light: 0.05 }, reach: { cap_tags: 0.1 } }, spread: { skip: 0.3, watched: 0.3, reach: 1 }, score: { mid: 0, sd: 0.3 }, tested: { skip: { own: 68 } }, reels: 90 };
     await assert.rejects(br.saveWeights({ brand: 'brain brand', weights: { model: { features: [] } } }), /list of signals/);
-    assert.deepEqual(await br.saveWeights({ brand: 'brain brand', weights: { model: MODEL } }), { brand: 'Brain Brand', signals: 3, numbers: ['skip', 'watched', 'reach'] });
+    assert.deepEqual(await br.saveWeights({ brand: 'brain brand', weights: JSON.stringify({ model: MODEL }) }), { brand: 'Brain Brand', signals: 3, numbers: ['skip', 'watched', 'reach'] });
     let measured = 0, wrote = 0;
     const seconds = Array.from({ length: 50 }, () => ({ move: 0.2, colour: 0.5, light: 0.6, turn: 0, sound: 1, cut: false }));
     const eyes = async () => { measured++; return { kind: 'video', signals: { dur: 50, light: 140 }, seconds, cuts: [3], stills: [{ from: 10, to: 22 }] }; };
