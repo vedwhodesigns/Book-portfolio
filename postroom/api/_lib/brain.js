@@ -19,6 +19,8 @@ import { callClaude, resolveBrand, brandNames } from './videolab.js';
 import { ensureTable as ensureBriefs } from './briefs.js';
 import { localFileFor, onOtherMachine, putFile } from './storage.js';
 import { ffmpegBin } from './endcard.js';
+import * as sense from './senses.js';
+import { lessons } from './predictor.js';
 
 const MIN_PAST = 8; // fewer finished reels than this and there is nothing to learn from
 const TEST_REELS = 20;
@@ -89,7 +91,8 @@ const num = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v))
 /** Our published Instagram reels, oldest first, with the script (or the caption when there is none) and the real numbers. */
 export async function ourReels(brand) {
   await ensureBriefs();
-  const rows = await db()`select p.id, p.caption, p.permalink, p.published_at, p.metrics, p.insights, m.duration_s,
+  const rows = await db()`select p.id, p.caption, p.permalink, p.published_at, p.metrics, p.insights, m.duration_s, m.id as media_id, m.url, m.backup_url, m.deleted_at,
+      (select coalesce(c.backup_url, c.url) from postroom.media c where c.id = p.cover_media_id and c.deleted_at is null) as cover,
       (select b.about from postroom.video_briefs b where b.post_id = p.id and b.about is not null
         order by array_position(array['owner', 'plan', 'watched'], b.source) limit 1) as about,
       (select b.about from postroom.video_briefs b where b.post_id = p.id and b.source = 'plan') as planned
@@ -103,7 +106,8 @@ export async function ourReels(brand) {
     return {
       id: r.id, at: new Date(r.published_at), permalink: r.permalink, title: noTags(firstLine(r.caption)).slice(0, 160),
       script: spokenScript(r.planned) || spokenScript(r.about), caption: noTags(r.caption).slice(0, 900), length_s: num(r.duration_s),
-      reach, skip: num(r.insights?.skip_rate), watch: num(r.insights?.avg_watch_s), likes: per('likes'), shares: per('shares'), saves: per('saves'),
+      reach, skip: num(r.insights?.skip_rate), watch: num(r.insights?.avg_watch_s), likes: per('likes'), shares: per('shares'), saves: per('saves'), comments: per('comments'),
+      full_caption: r.caption, media: r.media_id && !r.deleted_at ? { id: r.media_id, url: r.url, backup_url: r.backup_url } : null, cover: r.cover,
     };
   });
 }
@@ -292,6 +296,7 @@ const ANSWERS = { type: 'object', additionalProperties: false, required: CHECK_K
 /** The saved weights: base skip rate, how many percent each step of an answer moves it, and how the method did when it was tested. */
 export const weightsOf = (brand) => kvGet(`brain:weights:${brand}`).catch(() => null);
 export async function saveWeights({ brand, weights }) {
+  if (weights && typeof weights === 'object' && 'model' in weights) return sense.saveModel({ brand, model: weights.model });
   const channel = await resolveBrand(brand);
   let w = weights;
   if (typeof w === 'string') try { w = JSON.parse(w); } catch { w = null; } // some chat tools send an object as text
@@ -428,15 +433,25 @@ async function advise(brand, script, title, opening, ask) {
   return { good: (out.good || []).slice(0, 3), risks: (out.risks || []).slice(0, 4), first_lines: (out.first_lines || []).slice(0, 3) };
 }
 
+/** The measured numbers go first; what Claude made of it from similar reels stays next to them. */
+function withNumbers(g, numbers) {
+  const { stats, watch_s, score, brain, learned_from, media_id, had } = numbers;
+  return { ...g, method: 'measured', similar_skip: g.skip, skip: stats.skip?.value ?? g.skip, watch: watch_s ?? g.watch, reach: stats.reach?.value ?? g.reach, stats, score, brain, measured_on: learned_from, media_id, had };
+}
+
 /** Script check: the guess and the advice for one new script. Saved, so it can be opened again. */
-export async function checkScript({ brand, script, title = '', length_s = null, media_id = null, media_ids = null }, { ask = null, strip = openingStrip } = {}) {
+export async function checkScript({ brand, script, title = '', length_s = null, media_id = null, media_ids = null, caption = '', cover = null, voice = null }, { ask = null, strip = openingStrip, measure, write, sheet = sense.contactSheet } = {}) {
   const channel = await resolveBrand(brand);
-  const text = String(script || '').trim();
+  await ensureTables();
+  const model = await sense.modelOf(channel);
+  const first = [media_id, ...(Array.isArray(media_ids) ? media_ids : [])].filter(Boolean)[0];
+  let text = String(script || '').trim(), heard = null;
+  // no script pasted: the brain listens to the video and writes it down itself
+  if (text.length < 40 && first) { heard = await sense.hearVideo(first, { source, write }); if (heard?.text) text = heard.text.slice(0, 8000); else if (!text) throw new HttpError(400, 'Paste the script too: this computer cannot write down the voice yet.'); }
   if (text.length < 40) throw new HttpError(400, 'Paste the full script, not only the title.');
   if (text.length > 8000) throw new HttpError(400, 'That is too long for one reel. Keep the script under 8,000 characters.');
   const name = String(title || '').trim().slice(0, 200);
   const sec = num(length_s) > 0 ? Math.min(600, num(length_s)) : null;
-  await ensureTables();
   const past = (await ourReels(channel)).filter((r) => finished(r));
   if (past.length < MIN_PAST) throw new HttpError(400, `The brain needs ${MIN_PAST} finished reels with numbers for ${channel}. It has ${past.length}.`);
   // one finished video, or 2 to 3 with different openings: each gets its own guess, and the lowest skip comes first
@@ -449,11 +464,24 @@ export async function checkScript({ brand, script, title = '', length_s = null, 
     const src = source(v);
     const opening = src && await strip(src).catch(() => null);
     if (!opening) throw new HttpError(502, 'The first seconds of that video could not be read. Try again, or check the script alone.');
-    return { opening, name: v.filename, length_s: num(v.duration_s) };
+    return { id, src, opening, name: v.filename, length_s: num(v.duration_s) };
   }));
+  const thumb = cover ? Buffer.from(String(cover).replace(/^data:image\/\w+;base64,/, ''), 'base64') : null;
+  if (thumb && (thumb.length > 3e6 || thumb.length < 200)) throw new HttpError(400, 'That thumbnail could not be read. Use a JPG or PNG.');
+  // the measured part: every signal of the reel, the numbers worked out from them, and what the brain shows second by second
+  const own = model ? await sense.ownRows(past, model) : [];
+  const feel = async (v) => {
+    if (!model) return null;
+    const seen = v ? await sense.seeVideo(v.id, { source, measure }) : null;
+    const g = await sense.gather({ seen, voice, heard: v && v.id === first ? heard : null, script: heard ? '' : text, caption, cover: thumb, length_s: sec || v?.length_s, title: name, opening: v?.opening, sheet: v ? await sheet(v.src, seen.signals.dur).catch(() => null) : null, ask });
+    return { ...sense.numbersFor(model, g.signals, own), brain: g.brain, media_id: v?.id || null, had: { video: !!v, voice: !!v || !!voice, caption: !!String(caption).trim(), cover: !!thumb, script: heard ? 'heard' : 'pasted' } };
+  };
   await keepOpenings(channel).catch(() => 0);
   const { rules } = await learn(channel, past, { ask }).catch(() => ({ rules: [] }));
-  const one = (v) => guess(channel, past, { title: name, script: text, length_s: sec || v?.length_s || null, opening: v?.opening || null }, ask, rules);
+  const one = async (v) => {
+    const [g, numbers] = await Promise.all([guess(channel, past, { title: name, script: text, caption, length_s: sec || v?.length_s || null, opening: v?.opening || null }, ask, rules, { test: !!model }), feel(v)]);
+    return numbers ? { ...g, guess: withNumbers(g.guess, numbers) } : g;
+  };
   const [tried, advice] = await Promise.all([
     Promise.all(videos.length ? videos.map(async (v) => ({ name: v.name, ...(await one(v)) })) : [one(null)]),
     advise(channel, text, name, videos[0]?.opening, ask),
@@ -519,6 +547,10 @@ const onePerReel = (list) => [...list.reduce((m, c) => (c.guess && finished(c.re
 const scoreList = (list) => score(onePerReel(list).map((c) => ({ guess: c.guess, skip: c.reel.skip, reach: c.reel.reach, watch: c.reel.watch })));
 const scoreOf = async (brand) => scoreList(await scored(brand));
 
+/** For the page, before the full check: what the video does second by second, and the script written down from the voice. */
+export const see = async ({ media_id }) => { await ensureTables(); const seen = await sense.seeVideo(media_id, { source }); return { brain: sense.brainOf(seen), can_hear: sense.canHear() }; };
+export const hear = async ({ media_id }) => { await ensureTables(); return { text: (await sense.hearVideo(media_id, { source }))?.text || null }; };
+
 /** Everything the page shows: the score, each guess next to the real result, and the latest scripts checked. */
 export async function overview({ brand }) {
   const channel = await resolveBrand(brand);
@@ -532,14 +564,19 @@ export async function overview({ brand }) {
   const notes = new Map([...(tested?.notes || []), ...(live?.notes || [])].map((x) => [x.post_id, x.note]));
   const waiting = list.filter((c) => c.mode === 'test' && !c.guess && c.tries < TRIES).length;
   const shown = [...list.reduce((m, c) => (c.guess && (c.mode === 'live' || !m.has(c.post_id)) ? m.set(c.post_id, c) : m), new Map()).values()];
+  const model = await sense.modelOf(channel);
+  const own = model ? await sense.ownRows(reels.filter((r) => finished(r)), model) : [];
+  const settled = shown.filter((c) => c.mode === 'live' && finished(c.reel)).map((c) => ({ guess: c.guess, real: sense.realOf(c.reel) }));
   return {
+    // the measured predictor: how good each number is, and what lifts or hurts it
+    numbers: model ? { learned_since: own.filter((r) => r.signals && r.fresh).length, study: model.reels, good: sense.howGood(model, settled), lessons: lessons(model, own) } : null, can_hear: sense.canHear(),
     brand: channel, finished_reels: reels.filter((r) => finished(r)).length, needs: MIN_PAST, score: scoreList(list),
     testing: waiting, failed: list.filter((c) => !c.guess && c.tries >= TRIES).length, last_error: list.find((c) => !c.guess && c.error)?.error || null,
     rules: learned?.rules || [], learned_at: learned?.at || null, patterns: await patternsOf(channel),
     guesses: shown.map((c) => ({
       note: notes.get(c.post_id) || null,
       id: c.id, mode: c.mode, title: c.reel.title, permalink: c.reel.permalink, at: c.reel.at, from_caption: !c.reel.script, guess: c.guess,
-      real: finished(c.reel) ? { skip: c.reel.skip, reach: c.reel.reach, watch: c.reel.watch } : null,
+      real: finished(c.reel) ? { ...sense.realOf(c.reel), watch: c.reel.watch } : null,
     })),
     checks,
   };
@@ -564,6 +601,33 @@ export async function startTest({ brand, reels: want = TEST_REELS }) {
   return { brand: channel, reels: pick.length };
 }
 
+/** The numbers for a reel of ours whose signals are kept. */
+async function measured(model, reel, past) {
+  const [r] = await sense.ownRows([reel], model);
+  return r.signals ? sense.numbersFor(model, r.signals, await sense.ownRows(past, model)) : null;
+}
+/** See, hear and read our own new reels while their videos are still on the server: every one of them teaches the predictor. */
+export async function keepSenses(brand, { ask = null, strip = openingStrip, measure, write, sheet = sense.contactSheet, limit = 2 } = {}) {
+  const model = process.platform === 'win32' ? null : await sense.modelOf(brand);
+  if (!model) return 0;
+  await sense.ensureSenses();
+  const reels = (await ourReels(brand)).filter((r) => r.media && (!model.until || +r.at > Date.parse(model.until))).reverse();
+  const had = new Set(reels.length ? (await db()`select post_id from postroom.reel_senses where post_id = any(${reels.map((r) => r.id)}::uuid[])`).map((r) => r.post_id) : []);
+  let kept = 0;
+  for (const r of reels.filter((x) => !had.has(x.id)).slice(0, limit)) {
+    let signals = null;
+    try {
+      const seen = await sense.seeVideo(r.media.id, { source, measure }), src = source(r.media);
+      const heard = r.script ? null : await sense.hearVideo(r.media.id, { source, write }).catch(() => null);
+      const cover = r.cover ? await fetch(r.cover, { signal: AbortSignal.timeout(20000) }).then(async (x) => (x.ok ? Buffer.from(await x.arrayBuffer()) : null)).catch(() => null) : null;
+      signals = (await sense.gather({ seen, heard, script: r.script || '', caption: r.full_caption, cover, title: r.title, opening: await strip(src).catch(() => null), sheet: await sheet(src, seen.signals.dur).catch(() => null), ask })).signals;
+    } catch (e) { console.error(`brain could not learn from ${r.id}: ${e.message}`); if (/Claude|overloaded|rate|429|529/i.test(e.message)) continue; }
+    await db()`insert into postroom.reel_senses (post_id, signals) values (${r.id}, ${signals ? db().json(signals) : null}) on conflict do nothing`; // empty = the video is gone, don't try again
+    if (signals) kept++;
+  }
+  return kept;
+}
+
 /** Scheduler: guess what is waiting, one reel at a time, because each result teaches the next guess. */
 export async function brainTick({ ask = null, strip = openingStrip, deadline = Date.now() + 90000 } = {}) {
   await ensureTables();
@@ -579,6 +643,7 @@ export async function brainTick({ ask = null, strip = openingStrip, deadline = D
   for (const b of await brandNames()) while (Date.now() < deadline - 60000 && await keepOpenings(b, { strip })) { /* until every reel has been looked at */ }
   if (Date.now() < deadline - 60000) out.pages = await keepPageOpenings({ strip }).catch((e) => ({ error: e.message }));
   if (!env('ANTHROPIC_API_KEY') && !ask) return { ...out, skipped: 'no Claude key' };
+  for (const b of on) if (Date.now() < deadline - 60000) out.learned = (out.learned || 0) + await keepSenses(b, { ask, strip }).catch((e) => { out.senses_error = e.message; return 0; });
   for (let misses = 0; Date.now() < deadline - 60000 && misses < 2;) {
     const [c] = await db()`select c.id, c.brand, c.mode, c.post_id from postroom.script_checks c join postroom.posts p on p.id = c.post_id
       where c.mode in ('test', 'live') and c.guess is null and c.tries < ${TRIES} order by (c.mode = 'live') desc, p.published_at limit 1`;
@@ -588,9 +653,12 @@ export async function brainTick({ ask = null, strip = openingStrip, deadline = D
       if (!next) throw new Error('That reel is no longer in Postroom.');
       const past = all.filter((r) => r.at < next.at && finished(r, +next.at)); // only results that were in when it went out
       if (past.length < MIN_PAST) throw new Error('Not enough earlier reels to learn from.');
+      const model = await sense.modelOf(c.brand);
       const { rules } = await learn(c.brand, past, { now: +next.at, test: c.mode === 'test', ask }).catch(() => ({ rules: [] }));
       const opening = (await openingsOf([next.id])).get(next.id);
-      const g = await guess(c.brand, past, { at: next.at, title: next.title, script: next.script, caption: next.caption, length_s: next.length_s, opening }, ask, rules, { test: c.mode === 'test' });
+      const g = await guess(c.brand, past, { at: next.at, title: next.title, script: next.script, caption: next.caption, length_s: next.length_s, opening }, ask, rules, { test: c.mode === 'test' || !!model });
+      const numbers = model && c.mode === 'live' ? await measured(model, next, past) : null;
+      if (numbers) { const { brain, ...rest } = numbers; g.guess = withNumbers(g.guess, rest); }
       await db()`update postroom.script_checks set guess = ${db().json(g.guess)}, model = ${g.model || null}, guessed_at = now(), error = null where id = ${c.id}`;
       out.guessed++; misses = 0;
     } catch (e) {

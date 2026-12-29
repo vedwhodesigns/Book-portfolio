@@ -23,6 +23,11 @@ if [ "$NOW" != "--now" ] && [ -f "$SHARED/.data/busy.json" ]; then
   fi
 fi
 
+# the server's ears (Whisper) are installed once, on their own and at the lowest priority; Postroom works without them
+if [ "$NOW" != "--now" ] && [ ! -f "$SHARED/.data/whisper/ready" ] && [ -x "$BASE/current/scripts/whisper-setup.sh" ] && command -v systemd-run >/dev/null; then
+  systemd-run --quiet --collect --unit=postroom-whisper --nice=19 -p CPUQuota=60% -p MemoryMax=2G "$BASE/current/scripts/whisper-setup.sh" 2>/dev/null || true
+fi
+
 sha=$(curl -fsS --max-time 30 -H 'User-Agent: postroom-updater' "https://api.github.com/repos/$REPO/commits/$BRANCH" |
   node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{try{console.log(JSON.parse(s).sha||"")}catch{console.log("")}})') || true
 if [ -z "$sha" ]; then log "GitHub didn't answer; trying again later"; exit 0; fi

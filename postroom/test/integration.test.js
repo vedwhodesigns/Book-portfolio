@@ -2972,6 +2972,32 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
     assert.equal(down.guess.skip, 22, 'the older way when the checklist fails');
     for (const x of [cl, noVideo, down]) await br.removeCheck(x.id);
     assert.equal((await br.saveWeights({ brand: 'brain brand', weights: {} })).weights, 0);
+    // the measured predictor: the video is measured and written down, every number comes with its reasons, and new reels teach it
+    const MODEL = { features: [['light', 100, 20], ['q_dark', 0, 1], ['cap_tags', 0, 2]], weights: { skip: { light: -0.1, q_dark: 0.1 }, watched: { light: 0.05 }, reach: { cap_tags: 0.1 } }, spread: { skip: 0.3, watched: 0.3, reach: 1 }, score: { mid: 0, sd: 0.3 }, tested: { skip: { own: 68 } }, reels: 90 };
+    await assert.rejects(br.saveWeights({ brand: 'brain brand', weights: { model: { features: [] } } }), /list of signals/);
+    assert.deepEqual(await br.saveWeights({ brand: 'brain brand', weights: { model: MODEL } }), { brand: 'Brain Brand', signals: 3, numbers: ['skip', 'watched', 'reach'] });
+    let measured = 0, wrote = 0;
+    const seconds = Array.from({ length: 50 }, () => ({ move: 0.2, colour: 0.5, light: 0.6, turn: 0, sound: 1, cut: false }));
+    const eyes = async () => { measured++; return { kind: 'video', signals: { dur: 50, light: 140 }, seconds, cuts: [3], stills: [{ from: 10, to: 22 }] }; };
+    const pen = async () => { wrote++; return { text: S0, words: [[0.2, 'Red'], [0.6, 'signal']] }; };
+    const claude = async (content, kind) => { if (kind !== 'read') return ask(content, kind); assert.ok(!/RESULT|skipped/.test(content.at(-1).text), 'no real numbers in the question'); return { out: { beats: [{ s: 0, what: 'x' }], hook_type: 'question', hook_pull: 'none', topic: 'railway', names_object_s: 1, first_answer_s: 9, asks_viewer: false, call: false, loops: false, feel: { gap: 8 }, first: { dark: 0 } } }; };
+    const tools = { ask: claude, strip: async () => Buffer.from('jpg'), measure: eyes, write: pen, sheet: async () => null };
+    const full = await br.checkScript({ brand: 'brain brand', media_id: v.id, caption: 'Kya? #a #b' }, tools);
+    assert.equal(full.script, S0, 'written down from the voice');
+    assert.deepEqual([full.guess.method, full.guess.had.script, full.guess.had.caption, full.guess.brain.seconds.length, full.guess.brain.stills.length, full.guess.stats.skip.better], ['measured', 'heard', true, 50, 1, 1]);
+    assert.ok(full.guess.skip < full.guess.stats.skip.usual && full.guess.skip === full.guess.stats.skip.value && full.guess.score > 50);
+    assert.ok(full.guess.stats.reach.why.some((x) => x.k === 'cap_tags' && x.good));
+    const pasted = await br.checkScript({ brand: 'brain brand', script: S0, media_id: v.id }, tools);
+    assert.deepEqual([measured, wrote, pasted.guess.had.script], [1, 1, 'pasted'], 'a video is measured and written down once');
+    const voiceOnly = await br.checkScript({ brand: 'brain brand', script: S0, voice: Array(100).fill(-18) }, tools);
+    assert.deepEqual([voiceOnly.guess.brain.kind, voiceOnly.guess.length_s ?? 50, voiceOnly.guess.had.video], ['voice', 50, false]);
+    await assert.rejects(br.checkScript({ brand: 'brain brand', script: S0, cover: 'data:image/png;base64,aGk=' }, tools), /thumbnail/);
+    assert.equal(await br.keepSenses('Brain Brand', tools), 1, 'our reel whose video is still there');
+    assert.equal(await br.keepSenses('Brain Brand', tools), 0);
+    const seen2 = await br.overview({ brand: 'Brain Brand' });
+    assert.deepEqual([seen2.numbers.learned_since, seen2.numbers.study, seen2.numbers.good.skip.study.own, seen2.numbers.lessons.skip.helps], [1, 90, 68, ['A bright reel']]);
+    for (const x of [full, pasted, voiceOnly]) await br.removeCheck(x.id);
+    assert.equal((await br.saveWeights({ brand: 'brain brand', weights: { model: null } })).model, null);
     // two openings of one video: each guessed, the lower skip first
     const [w] = await sql`insert into postroom.media (url, pathname, kind, content_type, size_bytes, duration_s, filename) values ('https://x.example/b.mp4', 'b.mp4', 'video', 'video/mp4', 5, 55, 'a.mp4') returning id`;
     let turn = 0;

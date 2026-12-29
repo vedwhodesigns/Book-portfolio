@@ -298,3 +298,58 @@ test('algorithm brain: watch time follows the length of the reel when every leng
   assert.equal(watchGuess(27, [], 120), 27);
   assert.equal(watchGuess(27, [{ watch: null, length_s: 50 }], 120), 27);
 });
+
+test('the predictor: colours, light, cuts and pauses are measured from the pictures and the sound', async () => {
+  const s = await import('../api/_lib/signals.js');
+  const plain = (r, g, b) => { const p = Buffer.alloc(54 * 96 * 3); for (let i = 0; i < p.length; i += 3) { p[i] = r; p[i + 1] = g; p[i + 2] = b; } return s.look(p); };
+  const red = plain(220, 20, 20), blue = plain(20, 20, 220), dark = plain(5, 5, 5);
+  assert.ok(red.colour > 30 && dark.colour < 1 && dark.light < 6 && red.warm > 0 && blue.warm < 0);
+  assert.equal(Math.round(s.colourChange(red, blue) * 1e6), 1e6);
+  assert.equal(s.colourChange(red, red), 0);
+  // 20 seconds: red, then blue from second 8 on
+  const frames = Array.from({ length: 160 }, (_, i) => (i < 64 ? red : blue)), diff = Array.from({ length: 159 }, (_, i) => (i === 63 ? 130 : 0.5));
+  const m = s.summary(frames, diff, [-20, -20, -60, -60, -60, -20, -20, -20]);
+  assert.deepEqual([m.cuts, m.signals.cuts10, m.signals.pause, m.seconds.length, m.seconds[8].cut], [[8], 0.5, 1.5, 20, true]);
+  assert.deepEqual(m.stills, [{ from: 8, to: 20 }, { from: 0, to: 8 }]);
+  const v = s.readVoice(Array(40).fill(-20));
+  assert.deepEqual([v.kind, v.signals.dur, v.seconds.length], ['voice', 20, 20]);
+  assert.throws(() => s.readVoice([]), /No sound/);
+  const t = s.readScript('Kya 5 rupaye ka ticket 26 lakh ka hai? Haan. Chaliye samajhte hain kaise.', 6);
+  assert.deepEqual([t.words, t.wpm, t.numbers, t.number_open, t.asks_open], [14, 140, 2, 1, 1]);
+  assert.deepEqual(s.readScript('hi'), {});
+  const c = s.readCaption('Kaise?\nComment karo 👇 #a #b');
+  assert.deepEqual([c.cap_first, c.cap_asks, c.cap_tags, c.cap_emoji, c.cap_comment], [6, 1, 2, 1, 1]);
+});
+
+test('the predictor: usual result moved by what is different, and our own new reels change the weights', async () => {
+  const P = await import('../api/_lib/predictor.js');
+  assert.deepEqual(P.solve([[4, 2], [2, 3]], [8, 7]).map((x) => Math.round(x * 1000) / 1000), [1.25, 1.5]);
+  const m = P.checkModel({ features: [['light', 100, 10], ['cuts10', 2, 1]], weights: { skip: { light: -0.1 }, likes: { light: 0.05, cuts10: 0 } }, usual: { skip: 30, likes: 4 }, spread: { skip: 0.3, likes: 0.4 }, score: { mid: 0, sd: 0.2 }, trust: 5 });
+  const usual = P.predict(m, { light: 100 }, []), bright = P.predict(m, { light: 120 }, []), dark = P.predict(m, { light: 60 }, []);
+  assert.deepEqual([usual.skip.value, usual.skip.better, P.scoreOf(m, usual)], [30, 0, 50]);
+  assert.ok(Math.abs(bright.skip.value - 30 * Math.exp(-0.2)) < 1e-9 && bright.skip.better === 1 && P.scoreOf(m, bright) > 60);
+  assert.ok(dark.skip.value > 30 && dark.skip.better === -1 && P.scoreOf(m, dark) < 40);
+  assert.deepEqual([bright.skip.why[0].say, bright.skip.why[0].good, dark.skip.why[0].say], ['A bright reel', true, 'A dark reel']);
+  assert.deepEqual(P.predict(m, {}, []).skip.value, 30, 'nothing measured = the usual');
+  // on this page more cuts mean fewer skips: 12 reels teach it, although the start knew nothing about cuts
+  const own = Array.from({ length: 12 }, (_, i) => ({ signals: { light: 100, cuts10: i % 2 ? 3 : 1 }, real: { skip: i % 2 ? 22 : 38 } }));
+  const a = P.predict(m, { light: 100, cuts10: 3 }, own).skip.value, b = P.predict(m, { light: 100, cuts10: 1 }, own).skip.value;
+  assert.ok(a < b - 2, `${a} should be clearly under ${b}`);
+  const old = P.predict(m, { light: 100, cuts10: 3 }, own.map((r) => ({ ...r, fresh: false }))).skip;
+  assert.equal(old.value, old.usual, 'reels the start was made from do not count twice');
+  assert.deepEqual(P.lessons(m).skip, { helps: ['A bright reel'], hurts: [] });
+  assert.deepEqual(P.record([{ said: 20, real: 22, usual: 30 }, { said: 35, real: 25, usual: 30 }, { said: 40, real: 44, usual: 30 }]), { reels: 3, right: 2, pairs: 100 });
+  for (const bad of [null, { features: [] }, { features: [['light', 1, 0]], weights: { skip: {} } }, { features: [['light', 1, 1]], weights: { fame: {} } }, { features: [['light', 1, 1]], weights: { skip: { other: 1 } } }]) assert.throws(() => P.checkModel(bad));
+  const { WORDS } = P, { readSignals, brainSeconds, PLACES } = await import('../api/_lib/senses.js');
+  const read = { beats: [{ s: 0, what: 'a' }, { s: 9, what: 'b' }], hook_type: 'question', hook_pull: 'danger or loss', topic: 'railway', first_answer_s: 5, asks_viewer: true, call: false, loops: true, feel: { known: 11, gap: 8, payoff: 9, first_frame: 4 }, first: { dark: 3, quiz: 1 } };
+  const r = readSignals(read, 20);
+  assert.deepEqual([r.r_known, r.q_dark, r.h_question, r.m_danger, r.t_rail, r.t_arms, r.r_beats, r.r_beat_gap, r.r_loop], [10, 3, 1, 1, 1, 0, 2, 10, 1]);
+  assert.deepEqual([readSignals(read, 20, false).q_dark, readSignals(read, 20, false).r_first_frame, readSignals(read, 20, false).q_quiz], [undefined, undefined, 1], 'no picture questions without a picture');
+  for (const k of Object.keys(r)) assert.ok(WORDS[k], `${k} has words for the page`);
+  const quiet = { move: 0, colour: 0, light: 0, turn: 0, sound: 0, cut: false };
+  const rows = brainSeconds({ seconds: Array.from({ length: 20 }, (_, i) => ({ ...quiet, sound: i < 10 ? 1 : 0, cut: i === 4 })), read, script: 'ek do teen char '.repeat(10), dur: 20 });
+  assert.equal(rows.length, 20);
+  const at = (i, k) => rows[i][PLACES.indexOf(k)];
+  assert.ok(at(3, 'words') > 90 && at(15, 'words') === 0, 'words only where there is a voice');
+  assert.ok(at(4, 'move') > at(3, 'move') && at(5, 'reward') > at(2, 'reward') && at(9, 'want') > at(8, 'want'));
+});

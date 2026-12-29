@@ -542,6 +542,8 @@ export default async function handler(req, res) {
       const br = await import('./_lib/brain.js');
       if (!seg[2] && m === 'GET') return send(res, 200, await br.overview({ brand: query(req).brand }));
       if (seg[2] === 'check' && m === 'POST') return send(res, 200, await br.checkScript(await body(req)));
+      if (seg[2] === 'see' && m === 'POST') return send(res, 200, await br.see(await body(req)));
+      if (seg[2] === 'hear' && m === 'POST') return send(res, 200, await br.hear(await body(req)));
       if (seg[2] === 'test' && m === 'POST') { const b = await body(req); return send(res, 200, await br.startTest({ brand: b.brand })); }
       if (seg[2] && !seg[3] && m === 'DELETE') return send(res, 200, await br.removeCheck(seg[2]));
     }

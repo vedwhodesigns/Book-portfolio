@@ -1,8 +1,10 @@
-// Algorithm brain: paste a script before recording. Postroom compares it with our own past reels and their real numbers, and
-// shows next to every guess how often such guesses were right (api/_lib/brain.js).
-import { useEffect, useState } from 'react';
-import { api, fmtNum, fmtDate, relTime } from '../api.js';
+// Algorithm brain: a reel goes here before it is posted. Postroom watches it, listens to it, reads the script, caption and
+// thumbnail, and works out how it will do (api/_lib/senses.js, predictor.js, brain.js). Next to every number stands how often such
+// numbers were right.
+import { useEffect, useRef, useState } from 'react';
+import { api, uploadFile, fmtNum, fmtDate, relTime } from '../api.js';
 import { useApp, useAsync, Icon, Spinner, Btn, Card, Chip, TextField, TextBox, Notice } from '../ui.jsx';
+import BrainStage, { loudnessOf, smallPicture } from '../brainstage.jsx';
 
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
 const Fact = ({ label, value, sub }) => <div className="cw-fact"><div className="tiny faint">{label}</div><b>{value}</b>{sub && <div className="tiny faint">{sub}</div>}</div>;
@@ -11,7 +13,44 @@ const Fact = ({ label, value, sub }) => <div className="cw-fact"><div className=
 const trust = (s) => (!s?.enough ? 'The brain has not been tested on enough of your reels yet, so treat this as a first opinion.'
   : `On ${s.hook_right} of your last ${s.reels} finished reels it was right about better or worse than usual, and its skip guess was off by ${s.skip_miss} points on average.`);
 
-function Result({ c, score }) {
+const ORDER = ['skip', 'watched', 'reach', 'likes', 'comments', 'shares', 'saves'];
+const show = (k, v) => (v == null ? '—' : k === 'reach' ? fmtNum(v) : k === 'skip' || k === 'watched' ? `${Math.round(v)}%` : v >= 10 ? String(Math.round(v)) : String(Math.round(v * 10 ** (v < 1 ? 2 : 1)) / 10 ** (v < 1 ? 2 : 1)));
+/** The measured numbers, each with why, and one score. */
+function Numbers({ g, good }) {
+  const [pick, setPick] = useState('skip');
+  const keys = ORDER.filter((k) => g.stats[k]), s = g.stats[pick], t = good?.[pick], own = t?.study;
+  const verdict = g.score >= 65 ? 'Stronger than your usual reel' : g.score <= 35 ? 'Weaker than your usual reel' : 'About as strong as your usual reel';
+  const step = (w) => (pick === 'reach' ? fmtNum(Math.abs(w.points)) : pick === 'skip' || pick === 'watched' ? `${Math.abs(w.points).toFixed(1)} points` : Math.abs(w.points).toFixed(2));
+  return (
+    <>
+      <div className="bn-score">
+        <div className="bn-ring" style={{ '--p': g.score }}><b>{g.score}</b><span className="tiny faint">of 100</span></div>
+        <div style={{ minWidth: 0 }}><h2 style={{ margin: 0 }}>{verdict}</h2><p className="small muted" style={{ margin: '4px 0 0' }}>50 is your usual reel. {g.watch != null && g.length_s !== 0 && `People should watch about ${Math.round(g.watch)} seconds.`}</p></div>
+      </div>
+      <div className="bn-grid" role="group" aria-label="Predicted numbers">
+        {keys.map((k) => { const x = g.stats[k]; return (
+          <button key={k} type="button" className="bn-stat" aria-pressed={pick === k} onClick={() => setPick(k)}>
+            <span className="tiny faint">{good?.[k]?.label || k}{['likes', 'comments', 'shares', 'saves'].includes(k) && ' per 100'}</span>
+            <b>{show(k, x.value)}</b>
+            <span className={`tiny ${x.better > 0 ? 'good-text' : x.better < 0 ? 'bad-text' : 'faint'}`}>{x.better > 0 ? 'better than' : x.better < 0 ? 'worse than' : 'like'} usual {show(k, x.usual)}</span>
+          </button>
+        ); })}
+      </div>
+      <section>
+        <h3>Why this {(t?.label || pick).toLowerCase()}</h3>
+        {s.why.length ? s.why.map((w) => <div key={w.k} className="bn-why"><Icon name={w.good ? 'check' : 'alert'} size={14} className={w.good ? 'good-text' : 'bad-text'} /><span className="grow">{w.say}</span><span className="small muted">{w.points > 0 ? '+' : '−'}{step(w)}</span></div>) : <p className="small muted" style={{ margin: 0 }}>Nothing in this reel moves it away from your usual.</p>}
+        {own && <p className="tiny faint" style={{ margin: '8px 0 0' }}>How far to trust it: shown two of your reels, it picks the better one {own.own ?? own.pairs}% of the time (coin toss 50%).{t.live?.reels > 0 && ` New reels since: right about better or worse on ${t.live.right} of ${t.live.reels}.`}</p>}
+      </section>
+      {g.brain?.stills?.length > 0 && (
+        <section><h3>Add a change here</h3>
+          {g.brain.stills.map((x) => <div key={x.from} className="br-line" style={{ marginBottom: 6 }}><b>{x.from} to {x.to} s</b> <span className="small muted">the picture keeps the same colours for {x.to - x.from} seconds. Cut, move closer or change the scene.</span></div>)}
+        </section>
+      )}
+    </>
+  );
+}
+
+function Result({ c, score, good }) {
   const { toast } = useApp();
   const g = c.guess, a = c.advice || {};
   const gap = Math.round(g.usual_skip) - Math.round(g.skip);
@@ -19,18 +58,19 @@ function Result({ c, score }) {
   const copy = async (t) => { try { await navigator.clipboard.writeText(t); toast('Copied'); } catch { toast('Copying is blocked in this browser', 'bad'); } };
   return (
     <Card pad className="col" style={{ gap: 14 }}>
+      {g.stats && <><div className="tiny faint ellipsis">{c.title} · {relTime(c.created_at)}</div><Numbers g={g} good={good} /></>}
       <div>
-        <div className="tiny faint ellipsis">{c.title} · {relTime(c.created_at)}</div>
-        <h2 style={{ margin: '4px 0 0' }}>{verdict}</h2>
+        {g.stats ? <h3 style={{ margin: 0 }}>What Claude sees in it</h3> : <><div className="tiny faint ellipsis">{c.title} · {relTime(c.created_at)}</div><h2 style={{ margin: '4px 0 0' }}>{verdict}</h2></>}
         <p className="small muted" style={{ margin: '4px 0 0' }}>{g.why}</p>
         {g.topic && <div className="row wrap" style={{ gap: 6, marginTop: 8 }}><span className="tag">Topic: {g.topic}</span>{g.angle && <span className="tag">Angle: {g.angle}</span>}</div>}
       </div>
-      <div className="cw-facts">
+ {!g.stats && <><div className="cw-facts">
         <Fact label="Skip in first 3 s" value={`${Math.round(g.skip)}%`} sub={`your usual ${Math.round(g.usual_skip)}%`} />
         {g.watch != null && <Fact label="Seconds watched" value={`${Math.round(g.watch)} s`} sub={g.usual_watch != null ? `your usual ${Math.round(g.usual_watch)} s` : null} />}
         <Fact label="Likely reach" value={fmtNum(g.reach)} sub={`${fmtNum(g.reach_low)} to ${fmtNum(g.reach_high)}`} />
       </div>
       <p className="small muted" style={{ margin: 0 }}>{g.method === 'checklist' ? `Worked out from 18 checks of the first 3 seconds.${g.tested?.reels ? ` Tested on ${g.tested.reels} reels: off by about ${g.tested.miss} points.` : ''} The older way says ${Math.round(g.similar_skip)}%.` : trust(score)}{!g.saw_video && ' It has only read the script. Add the finished video for a better guess.'}</p>
+      </>}
       {g.openings?.length > 1 && (
         <section><h3>Openings, best first</h3>
           {g.openings.map((o, i) => <div key={i} className="br-row"><div style={{ minWidth: 0 }}><div className="ellipsis" style={{ fontWeight: i ? 400 : 600 }}>{o.name}</div><div className="tiny faint">{o.why}</div></div><span /><span className="br-n">{Math.round(o.skip)}% skip</span></div>)}
@@ -86,8 +126,29 @@ function Score({ d, onTest, busy }) {
   );
 }
 
+/** The measured predictor's report card, and what it has found out about reels like ours. */
+function HowGood({ n }) {
+  const [pick, setPick] = useState('skip');
+  const keys = ORDER.filter((k) => n.good[k]), l = n.lessons[pick];
+  return (
+    <>
+      <Card pad className="col" style={{ gap: 10 }}>
+        <h2 style={{ margin: 0 }}>How often it is right</h2>
+        <p className="small muted" style={{ margin: 0 }}>Tested on {n.study} real reels, each one predicted without its own numbers. Of two reels, how often it picks the better one:</p>
+        <div className="bn-tests">{keys.map((k) => { const t = n.good[k].study || {}, v = t.own ?? t.pairs; return <div key={k}><span className="small">{n.good[k].label}</span><i><b style={{ width: `${v}%` }} /></i><span className="small bn-n">{v}%</span></div>; })}</div>
+        <p className="tiny faint" style={{ margin: 0 }}>These are for your page. The line in the middle is a coin toss. {n.learned_since > 0 ? `${n.learned_since} new reel${n.learned_since === 1 ? ' has' : 's have'} taught it since.` : 'Every new reel teaches it once it is a day old.'}</p>
+      </Card>
+      <Card pad className="col" style={{ gap: 10 }}>
+        <h2 style={{ margin: 0 }}>What works and what doesn't</h2>
+        <div className="lab-chips">{keys.map((k) => <Chip key={k} on={pick === k} onClick={() => setPick(k)}>{n.good[k].label}</Chip>)}</div>
+        {l && <div className="bn-two"><div><h3 className="good-text">Helps</h3><ul className="cw-try">{l.helps.map((x) => <li key={x}>{x}</li>)}</ul></div><div><h3 className="bad-text">Hurts</h3><ul className="cw-try">{l.hurts.map((x) => <li key={x}>{x}</li>)}</ul></div></div>}
+      </Card>
+    </>
+  );
+}
+
 export default function Brain() {
-  const { accounts, toast } = useApp();
+  const { accounts, toast, config } = useApp();
   const brands = [...new Set(accounts.map((a) => a.brand?.name).filter(Boolean))];
   const [picked, setPicked] = useState(store.get('lab-brand') || '');
   const brand = brands.includes(picked) ? picked : brands[0] || '';
@@ -99,6 +160,12 @@ export default function Brain() {
   const lib = useAsync(() => api('media', { query: { limit: 60 } }).catch(() => []), []);
   const videos = (lib.data || []).filter((m) => m.kind === 'video').slice(0, 30);
   const [busy, setBusy] = useState('');
+  const [caption, setCaption] = useState('');
+  const [cover, setCover] = useState(null);
+  const [voice, setVoice] = useState(null);
+  const [up, setUp] = useState(null); // the upload: 0 to 1
+  const [seen, setSeen] = useState(null); // { id, brain }: measured, before the full check
+  const file = useRef(null), pic = useRef(null), audio = useRef(null);
   const [open, setOpen] = useState(null);
   const [all, setAll] = useState(false);
   const d = useAsync(() => (brand ? api('lab/brain', { query: { brand } }) : Promise.resolve(null)), [brand]);
@@ -110,10 +177,26 @@ export default function Brain() {
     return () => clearInterval(t);
   }, [testing, d.reload]);
   const write = (v) => { setScript(v); store.set('brain-draft', v); };
+  const film = (lib.data || []).find((m) => m.id === video);
+  // as soon as a video is chosen it is measured, so the brain can already play it while the script is still being typed
+  useEffect(() => {
+    if (!video) { setSeen(null); return undefined; }
+    let on2 = true; setSeen({ id: video, brain: null });
+    api('lab/brain/see', { method: 'POST', body: { media_id: video } }).then((r) => on2 && setSeen({ id: video, brain: r.brain, hears: r.can_hear })).catch((e) => { if (on2) { setSeen(null); toast(e.message, 'bad'); } });
+    return () => { on2 = false; };
+  }, [video]);
+  const upload = async (f) => {
+    if (!f) return;
+    if (!f.type.startsWith('video/') && !/\.(mp4|mov)$/i.test(f.name)) { toast('Choose a video file', 'bad'); return; }
+    setUp(0); setOpen(null);
+    try { const m = await uploadFile(f, config.storage.mode, setUp); lib.reload({ quiet: true }); setVideo(m.id); setOthers([]); if (!title) setTitle(f.name.replace(/\.\w+$/, '').replace(/[_-]+/g, ' ')); }
+    catch (e) { toast(e.message, 'bad'); } finally { setUp(null); }
+  };
+  const hears = d.data?.can_hear;
   const check = async () => {
-    setBusy('check');
+    setBusy('check'); setOpen(null);
     try {
-      const r = await api('lab/brain/check', { method: 'POST', body: { brand, title, script, length_s: Number(sec) || null, media_ids: [video, ...others].filter(Boolean) } });
+      const r = await api('lab/brain/check', { method: 'POST', body: { brand, title, script, caption, cover, voice: video ? null : voice?.loud, length_s: Number(sec) || null, media_ids: [video, ...others].filter(Boolean) } });
       setOpen(r); d.reload({ quiet: true });
     } catch (e) { toast(e.message, 'bad'); } finally { setBusy(''); }
   };
@@ -125,18 +208,32 @@ export default function Brain() {
   const guesses = d.data?.guesses || [];
   return (
     <>
-      <div className="page-head"><h1>Algorithm brain</h1><span className="sub">Guess the skip rate before you post. The brain compares your script and first 3 seconds with your own reels and what really happened to them.</span></div>
+      <div className="page-head"><h1>Algorithm brain</h1><span className="sub">Put a reel here before you post it. It watches, listens and reads everything, then works out the numbers.</span></div>
       <div className="lab-page">
         {brands.length > 1 && <div className="lab-chips">{brands.map((b) => <Chip key={b} on={brand === b} onClick={() => { setPicked(b); store.set('lab-brand', b); }}>{b}</Chip>)}</div>}
+        <Card pad><BrainStage brain={open?.guess?.brain || seen?.brain} src={(open?.guess ? open.guess.media_id && (lib.data || []).find((m) => m.id === open.guess.media_id)?.url : film?.url) || null} /></Card>
         <Card pad className="lab-new">
-          <TextField label="Title" placeholder="First line of the caption" value={title} onChange={(e) => setTitle(e.currentTarget.value)} />
-          <TextBox label="Script" rows={8} placeholder="Paste the full spoken script" value={script} onChange={(e) => write(e.currentTarget.value)} />
-          <label className="field"><span className="small">Finished video, if you have it (better guess)</span>
-            <select className="select" value={video} onChange={(e) => { setVideo(e.currentTarget.value); setOthers([]); }}>
-              <option value="">Script only</option>
+          <input ref={file} type="file" accept="video/mp4,video/quicktime" hidden onChange={(e) => { upload(e.currentTarget.files[0]); e.currentTarget.value = ''; }} />
+          <input ref={pic} type="file" accept="image/*" hidden onChange={async (e) => { const f = e.currentTarget.files[0]; e.currentTarget.value = ''; if (f) try { setCover(await smallPicture(f)); } catch { toast('That picture could not be read', 'bad'); } }} />
+          <input ref={audio} type="file" accept="audio/*" hidden onChange={async (e) => { const f = e.currentTarget.files[0]; e.currentTarget.value = ''; if (f) try { setVoice({ name: f.name, loud: await loudnessOf(f) }); } catch { toast('That voiceover could not be read', 'bad'); } }} />
+          <button type="button" className="bn-drop" disabled={up != null} onClick={() => file.current.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload(e.dataTransfer.files[0]); }}>
+            {up != null ? <><Spinner /> <b>Uploading {Math.round(up * 100)}%</b></> : film ? <><Icon name="check" size={18} /> <b className="ellipsis">{film.filename}</b><span className="small muted">{seen?.brain ? 'Measured. Tap to change it' : 'Measuring colours, light, cuts and sound'}</span></> : <><Icon name="upload" size={20} /> <b>Upload the reel</b><span className="small muted">or drop it here</span></>}
+          </button>
+          <label className="field"><span className="small">Or pick one from the library</span>
+            <select className="select" value={video} onChange={(e) => { setVideo(e.currentTarget.value); setOthers([]); setOpen(null); }}>
+              <option value="">No video yet</option>
               {videos.map((m) => <option key={m.id} value={m.id}>{m.filename} · {fmtDate(m.created_at, { day: 'numeric', month: 'short' })}</option>)}
             </select>
           </label>
+          <TextField label="Title" placeholder="What the reel is about" value={title} onChange={(e) => setTitle(e.currentTarget.value)} />
+          <TextBox label="Script" rows={6} placeholder={video && hears ? 'Leave this empty and it writes the script down from the voice' : 'Paste the full spoken script'} value={script} onChange={(e) => write(e.currentTarget.value)} />
+          <TextBox label="Caption with hashtags" rows={3} placeholder="The caption you will post" value={caption} onChange={(e) => setCaption(e.currentTarget.value)} />
+          <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+            {cover && <img src={cover} alt="Your thumbnail" className="bn-cover" />}
+            <Btn onClick={() => (cover ? setCover(null) : pic.current.click())}><Icon name={cover ? 'x' : 'image'} size={15} /> {cover ? 'Remove thumbnail' : 'Add thumbnail'}</Btn>
+            {!video && <Btn onClick={() => (voice ? setVoice(null) : audio.current.click())}><Icon name={voice ? 'x' : 'upload'} size={15} /> {voice ? voice.name.slice(0, 24) : 'Add voiceover'}</Btn>}
+          </div>
+          {!video && !voice && <TextField label="Length in seconds" inputMode="numeric" placeholder="55" value={sec} onChange={(e) => setSec(e.currentTarget.value.replace(/[^\d]/g, ''))} style={{ maxWidth: 180 }} />}
           {video && [0, 1].slice(0, others.filter(Boolean).length + 1).map((i) => (
             <label key={i} className="field"><span className="small">{i ? 'And a third opening' : 'Compare with another opening'}</span>
               <select className="select" value={others[i] || ''} onChange={(e) => { const v = e.currentTarget.value; setOthers((o) => (i ? [o[0], v] : v ? [v, o[1]] : [])); }}>
@@ -145,13 +242,12 @@ export default function Brain() {
               </select>
             </label>
           ))}
-          {!video && <TextField label="Length in seconds" inputMode="numeric" placeholder="55" value={sec} onChange={(e) => setSec(e.currentTarget.value.replace(/[^\d]/g, ''))} style={{ maxWidth: 180 }} />}
-          <Btn kind="primary" className="lab-go" disabled={!!busy || !brand || script.trim().length < 40} onClick={check}>{busy === 'check' ? <Spinner /> : <Icon name="sparkle" size={16} />} {busy === 'check' ? 'Reading, up to a minute' : 'Guess the skip rate'}</Btn>
+          <Btn kind="primary" className="lab-go" disabled={!!busy || up != null || !brand || (script.trim().length < 40 && !(video && hears))} onClick={check}>{busy === 'check' ? <Spinner /> : <Icon name="sparkle" size={16} />} {busy === 'check' ? (script.trim().length < 40 ? 'Listening, watching and reading: 2 to 3 minutes' : 'Watching and reading, about a minute') : 'Predict the numbers'}</Btn>
         </Card>
-        {open && <Result c={open} score={open.score || d.data?.score} />}
+        {open && <Result c={open} score={open.score || d.data?.score} good={d.data?.numbers?.good} />}
         {d.error && !d.data ? <Notice tone="bad" action={<Btn size="sm" onClick={() => d.reload()}>Try again</Btn>}>{d.error.message}</Notice> : !d.data ? <Spinner /> : (
           <>
-            <Score d={d.data} onTest={test} busy={!!busy} />
+            {d.data.numbers ? <HowGood n={d.data.numbers} /> : <Score d={d.data} onTest={test} busy={!!busy} />}
             {d.data.rules?.length > 0 && (
               <Card pad>
                 <h2 style={{ margin: '0 0 6px' }}>What it has learned about your skip rate</h2>
