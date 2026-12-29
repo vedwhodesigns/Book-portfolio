@@ -42,6 +42,11 @@ function Result({ c, score }) {
           {list.map((r) => <div key={r.id} className="br-row"><a className="ellipsis" href={r.permalink} target="_blank" rel="noreferrer">{r.title}</a><span className="br-n small">{Math.round(r.skip)}% skip</span><span className="br-n small">{fmtNum(r.reach)}</span></div>)}
         </section>
       ))}
+      {g.twins?.length > 0 && (
+        <section><h3>Same subject on a friend’s page</h3>
+          {g.twins.map((r, i) => <div key={i} className="br-row">{r.permalink ? <a className="ellipsis" href={r.permalink} target="_blank" rel="noreferrer">{r.title}</a> : <span className="ellipsis">{r.title}</span>}<span /><span className="br-n small">{Math.round(r.skip)}% skip</span></div>)}
+        </section>
+      )}
       {a.risks?.length > 0 && (
         <section><h3>Where people may leave</h3>
           <div className="col" style={{ gap: 8 }}>{a.risks.map((r, i) => <div key={i} className="br-line"><div style={{ fontWeight: 600 }}>“{r.line}”</div><div className="small muted">{r.problem}</div><div className="small">{r.fix}</div></div>)}</div>
