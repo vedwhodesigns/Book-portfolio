@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { api, relTime } from '../api.js';
-import { useApp, Icon, Spinner, PfMark, Seg, Btn, Card, Chip, TextField } from '../ui.jsx';
-import LabCompetitors from './LabCompetitors.jsx';
+import { useApp, Icon, Spinner, PfMark, Btn, Card, Chip, TextField } from '../ui.jsx';
 
 const OPEN = ['queued', 'reading', 'writing'];
 const pfOf = (url) => (/youtu/.test(url) ? 'youtube' : /tiktok/.test(url) ? 'tiktok' : 'instagram');
@@ -49,8 +48,6 @@ export default function Lab({ params = {} }) {
   const [link, setLink] = useState(params.url || '');
   const [brand, setBrand] = useState(store.get('lab-brand') || '');
   const [busy, setBusy] = useState(false);
-  const [tab, setTabState] = useState(params.tab || store.get('lab-tab') || 'analyse');
-  const setTab = (t) => { setTabState(t); store.set('lab-tab', t); };
   const [jobs, setJobs] = useState(null);
   const nudged = useRef(0);
   const load = async () => {
@@ -84,15 +81,8 @@ export default function Lab({ params = {} }) {
   };
   return (
     <>
-      <div className="page-head"><h1>Video Lab</h1><span className="sub">{tab === 'competitors' ? 'What the accounts you watch are posting, checked every couple of hours. Nothing is downloaded.' : 'Paste a reel or video link. Postroom downloads it, Claude studies it, and you get a report for your channel.'}</span></div>
+      <div className="page-head"><h1>Video Lab</h1><span className="sub">Paste a reel or video link. Postroom downloads it, Claude studies it, and you get a report for your channel.</span></div>
       <div className="lab-page">
-        <Seg value={tab} onChange={setTab} options={[{ value: 'analyse', label: 'Analyse a video' }, { value: 'competitors', label: 'Competitors' }]} />
-        {tab === 'competitors' ? (
-          <>
-            <div className="lab-chips">{brands.map((b) => <Chip key={b} on={brand === b} onClick={() => { setBrand(b); store.set('lab-brand', b); }}>{b}</Chip>)}</div>
-            <LabCompetitors brand={brand} onAnalyse={(url) => { setLink(url); setTab('analyse'); window.scrollTo(0, 0); }} />
-          </>
-        ) : (<>
         <Card pad className="lab-new">
           <div className="row" style={{ gap: 8 }}>
             <TextField className="grow" type="url" inputMode="url" placeholder="Paste a reel or video link" value={link} onChange={(e) => setLink(e.currentTarget.value)} />
@@ -105,7 +95,6 @@ export default function Lab({ params = {} }) {
         </Card>
         <h2 className="lab-h">Recent</h2>
         {!jobs ? <Spinner /> : !jobs.length ? <p className="small muted">Nothing yet. Paste a link above.</p> : <div className="lab-jobs">{jobs.map((j) => <JobCard key={j.id} j={j} onChange={load} />)}</div>}
-        </>)}
       </div>
     </>
   );

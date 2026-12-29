@@ -520,11 +520,14 @@ export default async function handler(req, res) {
       if (seg[1] === 'posts') return send(res, 200, await vl.analyzeVideo(seg[2], { brand: b.brand || null, auto: !!b.auto }));
       if (seg[1] === 'projects') return send(res, 200, await vl.analyzeChannel(seg[2], { brand: b.brand || null }));
     }
-    // Video Lab → Competitors: what the accounts a brand watches are posting (competitors.js; read only, nothing downloaded)
+    // Competitors: what the accounts a brand watches are posting and what works for them (competitors.js; read only, nothing downloaded)
     if (seg[0] === 'lab' && seg[1] === 'competitors') {
       const cw = await import('./_lib/competitors.js');
       const q = query(req);
-      if (!seg[2] && m === 'GET') return send(res, 200, await cw.competitorFeed({ brand: q.brand || null, days: q.days, standoutsOnly: q.standouts === '1' }));
+      if (!seg[2] && m === 'GET') return send(res, 200, await cw.competitorFeed({ brand: q.brand || null, days: q.days, standoutsOnly: q.standouts === '1', handle: q.handle || null, sort: q.sort, limit: q.limit }));
+      if (seg[2] === 'patterns' && m === 'GET') return send(res, 200, await cw.competitorPatterns({ brand: q.brand }));
+      if (seg[2] === 'posts' && seg[3] && m === 'GET') return send(res, 200, await cw.postHistory(seg[3]));
+      if (seg[2] && seg[3] === 'learn' && m === 'POST') return send(res, 200, await cw.learnFrom(seg[2]));
       if (seg[2] === 'suggest' && m === 'GET') return send(res, 200, await cw.suggestions({ brand: q.brand }));
       if (!seg[2] && m === 'POST') return send(res, 200, await cw.addCompetitor(await body(req)));
       if (seg[2] && !seg[3] && m === 'DELETE') return send(res, 200, await cw.removeCompetitor({ id: seg[2] }));

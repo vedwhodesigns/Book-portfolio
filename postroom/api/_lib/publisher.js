@@ -256,6 +256,11 @@ export async function longJobs(deadline = Date.now() + 240000) {
   if (Date.now() < deadline - 120000) {
     out.briefs = await throttle('video-briefs', 120, async () => (await import('./briefs.js')).makeBriefs({ deadline })).catch((e) => ({ error: e.message }));
   }
+
+  // what each watched competitor teaches us, rewritten once a week (competitors.js): one account per run
+  if (Date.now() < deadline - 100000) {
+    out.learn = await throttle('competitor-learn', 600, async () => (await import('./competitors.js')).learnTick()).catch((e) => ({ error: e.message }));
+  }
   return out;
 }
 
@@ -331,6 +336,7 @@ async function runJobs(deadline) {
   out.prune = await throttle('prune', 86400, async () => {
     const r = await db()`delete from postroom.events where at < now() - interval '90 days'`;
     const m = await db()`delete from postroom.post_metrics where at < now() - interval '180 days'`;
+    await (await import('./competitors.js')).pruneStats().catch(() => {});
     const n = await db()`delete from postroom.notifications where created_at < now() - interval '60 days'`;
     return { events: r.count, metrics: m.count, notifications: n.count };
   });

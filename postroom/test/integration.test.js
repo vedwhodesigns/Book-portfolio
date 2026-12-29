@@ -780,6 +780,64 @@ test('competitor watch: add by link, feed with standouts, scheduled re-check, fo
   }
 });
 
+test('competitors: every post is kept with its numbers over time; patterns next to our own; a weekly note from Claude', { skip }, async () => {
+  const cw = await import('../api/_lib/competitors.js');
+  const at = (d, h) => { const t = new Date(Date.now() - d * 86400e3); t.setUTCHours(h, 0, 0, 0); return t.toISOString().replace(/\.\d+Z$/, '+0000'); };
+  const reel = (i, views, h, extra = {}) => ({ id: `kr${i}`, caption: `Reel ${i} kya hai? 😳\nline #a #b`, media_product_type: 'REELS', like_count: Math.round(views / 50), comments_count: 3, view_count: views, reposts_count: i, timestamp: at(i + 2, h), permalink: `https://www.instagram.com/reel/kr${i}/`, ...extra });
+  // 1:30 UTC = 7 am in India, 14 UTC = 7:30 pm
+  state.bd = { username: 'keep.watch', name: 'Keep', followers_count: 500, media: { data: [reel(0, 2000000, 1), reel(1, 1000, 14), reel(2, 3000, 14), reel(3, 5000, 14), reel(4, 40000, 1), reel(5, 60000, 1)] } };
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status, brand)
+    values ('instagram', 'KEEP1', 'ourkeep', ${core.encrypt('t')}, 'disconnected', ${sql.json({ name: 'Keep Brand' })}) returning id`;
+  await sql`insert into postroom.posts ${sql(Array.from({ length: 5 }, (_, i) => ({ account_id: a.id, platform: 'instagram', kind: 'reel', caption: 'Ours', status: 'published', scheduled_at: new Date(), published_at: new Date(Date.now() - (i + 3) * 86400e3), metrics: sql.json({ views: 100 * (i + 1), likes: 2, comments: 0 }) })))}`;
+  try {
+    const c = await cw.addCompetitor({ brand: 'Keep Brand', platform: 'instagram', handle: '@keep.watch' });
+    const stats = () => sql`select p.external_id, s.views::int as views, s.reposts::int as reposts from postroom.competitor_post_stats s join postroom.research_posts p on p.id = s.post_id where p.author = 'keep.watch' order by p.external_id, s.at`;
+    assert.equal((await stats()).length, 6, 'the first numbers of every post');
+    assert.equal((await stats())[5].reposts, 5);
+    await cw.checkAccount('instagram', 'keep.watch');
+    assert.equal((await stats()).length, 6, 'nothing changed: nothing saved again');
+    await sql`update postroom.competitor_post_stats set at = now() - interval '25 hours'`;
+    state.bd.media.data[1].view_count = 9000;
+    await cw.checkAccount('instagram', 'keep.watch');
+    assert.deepEqual((await stats()).filter((x) => x.external_id === 'kr1').map((x) => x.views), [1000, 9000]);
+    const f = await cw.competitorFeed({ brand: 'Keep Brand', days: 3650, sort: 'growth', limit: 2 });
+    assert.deepEqual([f.total, f.posts.length, f.posts[0].views_day, f.posts[0].reposts], [6, 2, 8000, 1]);
+    assert.equal(f.competitors[0].usual_is, 'views');
+    assert.equal(f.competitors[0].per_week, 1.5, 'over a long period: the pace of the last four weeks');
+    assert.equal((await cw.competitorFeed({ brand: 'Keep Brand', days: 3650, sort: 'views', handle: '@Keep.Watch' })).posts[0].views, 2000000);
+    assert.equal((await cw.postHistory(f.posts[0].id)).points.length, 2);
+    await assert.rejects(cw.postHistory('00000000-0000-0000-0000-000000000000'), /not found/);
+
+    const p = await cw.competitorPatterns({ brand: 'Keep Brand' });
+    const page = p.pages[0];
+    assert.equal(page.usual, f.competitors[0].usual_engagement, 'the same usual on every screen');
+    assert.deepEqual([page.posts, page.best, page.over_1m, page.measured_by], [6, 2000000, 1, 'views']);
+    assert.deepEqual(page.times.map((t) => [t.part, t.posts, t.usual]), [['Early morning', 3, 60000], ['Evening', 3, 5000]]);
+    assert.deepEqual([page.captions.usual_hashtags, page.captions.question_pct, page.captions.emoji_pct], [2, 100, 100]);
+    assert.equal(page.top[0].views, 2000000);
+    assert.deepEqual([p.ours[0].platform, p.ours[0].posts, p.ours[0].usual], ['instagram', 5, 300]);
+
+    let asked;
+    const ask = async (content) => { asked = content[0].text; return { model: 'test', out: { lesson: 'L', try_next: [] } }; };
+    assert.deepEqual(await cw.learnTick({ ask }), { learned: 1, handle: 'keep.watch' });
+    assert.match(asked, /2000000 views/);
+    assert.match(asked, /Our own habits/);
+    assert.equal((await cw.competitorPatterns({ brand: 'Keep Brand' })).pages[0].learnings.lesson, 'L');
+    assert.equal((await cw.learnTick({ ask })).learned, 0, 'once a week');
+    await sql`update postroom.competitors set learned_at = now() - interval '8 days' where id = ${c.id}`;
+    assert.equal((await cw.learnTick({ ask: async () => { throw new Error('busy'); } })).error, 'busy');
+    assert.equal((await cw.learnTick({ ask })).learned, 0, 'a failed note waits a day');
+    assert.equal((await cw.competitorPatterns({ brand: 'Keep Brand' })).pages[0].learnings.lesson, 'L', 'the old note stays');
+  } finally {
+    delete state.bd;
+    await sql`delete from postroom.competitors where handle = 'keep.watch'`;
+    await sql`delete from postroom.research_projects where name = '@keep.watch'`;
+    await sql`delete from postroom.kv where key like 'competitor-learn:%'`;
+    await sql`delete from postroom.posts where account_id = ${a.id}`;
+    await sql`delete from postroom.accounts where id = ${a.id}`;
+  }
+});
+
 test('reminders: one heads-up ~1 day before and one 10 minutes before, per cross-post group', { skip }, async () => {
   const notify = await import('../api/_lib/notify.js');
   const media = ['00000000-0000-0000-0000-0000000000f1'];

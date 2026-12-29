@@ -97,7 +97,7 @@ export async function resolveBrand(input) {
   throw new HttpError(400, `Which channel is this for? Choose one: ${names.join(', ')}.`);
 }
 
-async function brandContext(brand) {
+export async function brandContext(brand) {
   const [a] = await db()`select brand from postroom.accounts where brand->>'name' = ${brand} limit 1`;
   const lines = [`This analysis is for our channel ${brand}. Every lesson's how_to_apply and the whole for_brand section must fit ${brand}'s audience, voice and format.`];
   if (a) lines.push(brandSummary(a));
@@ -114,7 +114,7 @@ async function allBrandsContext() {
   return `Our brands (write the adaptation for whichever fits best, and name it):\n${rows.map((r) => `- ${r.brand.name}: ${r.brand.tone || ''} ${r.brand.audience ? `Audience: ${r.brand.audience}` : ''}`.trim()).join('\n')}`;
 }
 
-async function callClaude({ content, schema, maxTokens = 16000, effort = 'medium' }) {
+export async function callClaude({ content, schema, maxTokens = 16000, effort = 'medium' }) {
   if (!env('ANTHROPIC_API_KEY')) throw new HttpError(400, 'Add a Claude API key in Settings → Claude first.');
   const client = new Anthropic({ timeout: 280000, maxRetries: 1 });
   const res = await client.beta.messages.parse({

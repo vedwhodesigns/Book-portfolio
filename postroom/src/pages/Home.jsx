@@ -3,6 +3,7 @@ import { api, fmtNum, fmtTime, fmtDate, relTime, dayKey, todayKey, addDays } fro
 import { useApp, useAsync, Icon, Spinner, PfMark, Avatar, Btn, Card, Pill } from '../ui.jsx';
 
 const SHORTCUTS = [
+  ['competitors', 'Competitors', 'compare'],
   ['lab', 'Video Lab', 'download'],
   ['calendar', 'Calendar', 'calendar'],
   ['queue', 'Queue', 'list'],

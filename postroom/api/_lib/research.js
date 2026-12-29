@@ -294,9 +294,11 @@ export async function lookupInstagram({ username, limit = 50, quiet = false }) {
   // Instagram hands posts out a page at a time (newest first); follow the pages to reach older posts, up to 1,000.
   const want = Math.min(Math.max(Number(limit) || 50, 1), 1000);
   const page = Math.min(want, 50);
-  // view_count (reels only) is public for other accounts through Business Discovery; if Instagram refuses it, read the rest without it.
+  // view_count (reels only) and reposts_count are public for other accounts through Business Discovery; if Instagram refuses
+  // one of them, read the rest without it. Shares and saves are never given for someone else's posts.
   const BASE = 'id,caption,media_type,media_product_type,like_count,comments_count,timestamp,permalink,thumbnail_url,media_url';
-  let MEDIA = `${BASE},view_count`;
+  const EXTRA = ['view_count,reposts_count', 'view_count'];
+  let MEDIA = `${BASE},${EXTRA.shift()}`;
   let bd;
   const media = [];
   let after = null;
@@ -308,7 +310,7 @@ export async function lookupInstagram({ username, limit = 50, quiet = false }) {
       got = (await igGet(acc.external_id, token, { fields }, acc)).business_discovery;
     } catch (e) {
       if (/not.*found|cannot be found|does not exist|Invalid user/i.test(e.message)) throw new HttpError(404, `@${u} isn't a public Instagram professional account (Instagram only shares Business and Creator accounts).`);
-      if (MEDIA !== BASE && /view_count|nonexisting field|\(#100\)/i.test(e.message)) { MEDIA = BASE; pageNo--; continue; }
+      if (MEDIA !== BASE && /view_count|reposts_count|nonexisting field|\(#100\)/i.test(e.message)) { const x = EXTRA.shift(); MEDIA = x ? `${BASE},${x}` : BASE; pageNo--; continue; }
       if (pageNo > 0) break; // keep what was read so far
       throw e;
     }
@@ -349,6 +351,7 @@ export async function lookupInstagram({ username, limit = 50, quiet = false }) {
     username: bd.username,
     followers: bd.followers_count ?? null,
     posts_read: media.length,
+    ...(quiet ? { reposts: Object.fromEntries(media.filter((m) => m.reposts_count != null).map((m) => [m.id, Number(m.reposts_count)])) } : {}),
     top_hashtags: hashtagStats(media.map((m) => ({ caption: m.caption, likes: m.like_count, comments: m.comments_count }))).slice(0, 40),
   };
 }
