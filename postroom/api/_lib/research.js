@@ -294,7 +294,9 @@ export async function lookupInstagram({ username, limit = 50, quiet = false }) {
   // Instagram hands posts out a page at a time (newest first); follow the pages to reach older posts, up to 1,000.
   const want = Math.min(Math.max(Number(limit) || 50, 1), 1000);
   const page = Math.min(want, 50);
-  const MEDIA = 'id,caption,media_type,media_product_type,like_count,comments_count,timestamp,permalink,thumbnail_url,media_url';
+  // view_count (reels only) is public for other accounts through Business Discovery; if Instagram refuses it, read the rest without it.
+  const BASE = 'id,caption,media_type,media_product_type,like_count,comments_count,timestamp,permalink,thumbnail_url,media_url';
+  let MEDIA = `${BASE},view_count`;
   let bd;
   const media = [];
   let after = null;
@@ -306,6 +308,7 @@ export async function lookupInstagram({ username, limit = 50, quiet = false }) {
       got = (await igGet(acc.external_id, token, { fields }, acc)).business_discovery;
     } catch (e) {
       if (/not.*found|cannot be found|does not exist|Invalid user/i.test(e.message)) throw new HttpError(404, `@${u} isn't a public Instagram professional account (Instagram only shares Business and Creator accounts).`);
+      if (MEDIA !== BASE && /view_count|nonexisting field|\(#100\)/i.test(e.message)) { MEDIA = BASE; pageNo--; continue; }
       if (pageNo > 0) break; // keep what was read so far
       throw e;
     }
@@ -325,15 +328,19 @@ export async function lookupInstagram({ username, limit = 50, quiet = false }) {
     scrapedAt: new Date().toISOString(),
     meta: { followers: bd.followers_count ?? null, media_count: bd.media_count ?? null, biography: str(bd.biography || '', 1000), thumbnail: bd.profile_picture_url || null },
   });
-  for (const m of media) {
-    const type = m.media_product_type === 'REELS' ? 'reel' : m.media_type === 'CAROUSEL_ALBUM' ? 'carousel' : m.media_type === 'VIDEO' ? 'video' : 'image';
-    await db()`insert into postroom.research_posts ${db()({
-      project_id: project.id, platform: 'instagram', external_id: m.id, url: m.permalink || null,
-      author: bd.username, source: 'instagram-api', type,
-      posted_at: m.timestamp ? new Date(String(m.timestamp).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')) : null,
-      caption: str(m.caption || '', 5000), likes: m.like_count ?? null, comments: m.comments_count ?? null,
-      thumb_url: m.thumbnail_url || (m.media_type === 'IMAGE' ? m.media_url : null) || null,
-    })} on conflict (project_id, external_id) do update set likes = excluded.likes, comments = excluded.comments,
+  // One write for the whole list: a row at a time took long enough for the connection to drop on longer lists.
+  const rows = [...new Map(media.map((m) => [m.id, m])).values()].map((m) => ({
+    project_id: project.id, platform: 'instagram', external_id: m.id, url: m.permalink || null,
+    author: bd.username, source: 'instagram-api',
+    type: m.media_product_type === 'REELS' ? 'reel' : m.media_type === 'CAROUSEL_ALBUM' ? 'carousel' : m.media_type === 'VIDEO' ? 'video' : 'image',
+    posted_at: m.timestamp ? new Date(String(m.timestamp).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')) : null,
+    caption: str(m.caption || '', 5000), likes: m.like_count ?? null, comments: m.comments_count ?? null, views: m.view_count ?? null,
+    thumb_url: m.thumbnail_url || (m.media_type === 'IMAGE' ? m.media_url : null) || null,
+  }));
+  for (let i = 0; i < rows.length; i += 200) {
+    await db()`insert into postroom.research_posts ${db()(rows.slice(i, i + 200))}
+      on conflict (project_id, external_id) do update set likes = excluded.likes, comments = excluded.comments,
+      views = coalesce(excluded.views, postroom.research_posts.views),
       caption = excluded.caption, thumb_url = excluded.thumb_url, updated_at = now()`;
   }
   if (!quiet) await logEvent({ message: `Research: looked up Instagram @${bd.username} (${media.length} posts)` });

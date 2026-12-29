@@ -61,10 +61,11 @@ async function fakeFetch(input, init = {}) {
     if (p === 'me/assigned_instagram_accounts') return json({ data: [{ id: '17841400000000001', username: 'brand.one' }, { id: '17841400000000002', username: 'brand.two' }] });
     if (/^1784140000000000[12]$/.test(p) && (url.searchParams.get('fields') || '').startsWith('business_discovery')) {
       if (state.bdMissing) return json({ error: { message: 'Invalid user id', type: 'OAuthException', code: 110 } }, 400);
+      if (state.noViews && url.searchParams.get('fields').includes('view_count')) return json({ error: { message: '(#100) Tried accessing nonexisting field (view_count)', type: 'OAuthException', code: 100 } }, 400);
       if (state.bd) return json({ business_discovery: state.bd });
       assert.match(url.searchParams.get('fields'), /username\(rival\.crime\)/);
       return json({ business_discovery: { username: 'rival.crime', followers_count: 50000, media: { data: [
-        { id: 'b1', caption: 'Case 1 #TrueCrime #fyp', media_product_type: 'REELS', like_count: 900, comments_count: 100, timestamp: '2026-11-01T10:00:00+0000', permalink: 'https://www.instagram.com/reel/b1/' },
+        { id: 'b1', caption: 'Case 1 #TrueCrime #fyp', media_product_type: 'REELS', like_count: 900, comments_count: 100, view_count: 20000, timestamp: '2026-11-01T10:00:00+0000', permalink: 'https://www.instagram.com/reel/b1/' },
         { id: 'b2', caption: 'Case 2 #truecrime', media_type: 'CAROUSEL_ALBUM', like_count: 100, comments_count: 0, timestamp: '2026-11-02T10:00:00+0000' },
       ] } } });
     }
@@ -717,8 +718,14 @@ test('research: study any public Instagram account through Business Discovery', 
   const r = await research.lookupInstagram({ username: '@rival.crime' });
   assert.equal(r.posts_read, 2);
   assert.deepEqual(r.top_hashtags[0], { tag: '#truecrime', posts: 2, avg_engagement: 550 });
-  const rows = await sql`select type from postroom.research_posts where author = 'rival.crime' order by external_id`;
-  assert.deepEqual(rows.map((x) => x.type), ['reel', 'carousel']);
+  const read = () => sql`select type, views::int as views, likes::int as likes from postroom.research_posts where author = 'rival.crime' order by external_id`;
+  assert.deepEqual((await read()).map((x) => ({ ...x })), [{ type: 'reel', views: 20000, likes: 900 }, { type: 'carousel', views: null, likes: 100 }]);
+  // Instagram refusing view_count must not lose the rest, nor the views already saved
+  state.noViews = true;
+  try {
+    assert.equal((await research.lookupInstagram({ username: 'rival.crime' })).posts_read, 2);
+    assert.deepEqual((await read()).map((x) => x.views), [20000, null]);
+  } finally { delete state.noViews; }
   await assert.rejects(research.lookupInstagram({ username: 'bad name!' }), /username/);
 });
 
