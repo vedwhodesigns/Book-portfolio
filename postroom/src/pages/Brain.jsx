@@ -159,6 +159,12 @@ export default function Brain() {
                 <p className="tiny faint" style={{ margin: '8px 0 0' }}>Points added to or taken off your usual skip rate; minus is better. It rewrites these when a reel is a day old{d.data.learned_at ? `, last ${relTime(d.data.learned_at)}` : ''}.</p>
               </Card>
             )}
+            {d.data.patterns?.length > 0 && (
+              <Card pad>
+                <h2 style={{ margin: '0 0 6px' }}>Overall patterns it checks</h2>
+                <ul className="cw-try">{d.data.patterns.map((x, i) => <li key={i}>{x}</li>)}</ul>
+              </Card>
+            )}
             {guesses.length > 0 && (
               <Card pad>
                 <h2 style={{ margin: '0 0 6px' }}>Guess next to real</h2>

@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { execFile } from 'node:child_process';
-import { db, env, HttpError, logEvent, kvGet, kvSet } from './core.js';
+import { db, env, HttpError, logEvent, kvGet, kvSet, kvDel } from './core.js';
 import { callClaude, resolveBrand, brandNames } from './videolab.js';
 import { ensureTable as ensureBriefs } from './briefs.js';
 import { localFileFor, onOtherMachine, putFile } from './storage.js';
@@ -224,7 +224,20 @@ const middle = (list) => { const s = [...list].sort((a, b) => a - b); return s.l
 
 const when = (d) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(d));
 
-export function guessPrompt(brand, past, next, seen = { past: [], next: false }, rules = []) {
+/**
+ * Overall patterns about openings, learned from studying many reels (kv brain:patterns:<brand>; never in the code: they are private).
+ * General sentences only, no numbers of any single video: the guess itself still rests on this channel's own results.
+ */
+export const patternsOf = async (brand) => (await kvGet(`brain:patterns:${brand}`).catch(() => null))?.patterns || [];
+export async function savePatterns({ brand, patterns }) {
+  const key = await resolveBrand(brand);
+  const list = (Array.isArray(patterns) ? patterns : []).map((x) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 400)).filter(Boolean).slice(0, 15);
+  if (list.some((x) => /https?:|@\w/.test(x))) throw new HttpError(400, 'Overall patterns only: no links and no page names.');
+  if (list.length) await kvSet(`brain:patterns:${key}`, { patterns: list }); else await kvDel(`brain:patterns:${key}`);
+  return { brand: key, patterns: list.length };
+}
+
+export function guessPrompt(brand, past, next, seen = { past: [], next: false }, rules = [], patterns = []) {
   const rows = past.slice(-CONTEXT);
   return [
     `You predict how a new Instagram reel of ${brand} will do. The most important number is how many people skip in the first 3 seconds. Learn only from this channel's own past reels below: what they said and what really happened.`,
@@ -233,6 +246,7 @@ export function guessPrompt(brand, past, next, seen = { past: [], next: false },
     `Past reels, oldest first. "Skipped" is the share of people who left in the first 3 seconds.\n\n${rows.map((r, i) => `#${i + 1} ${r.title}${r.length_s ? ` (${Math.round(r.length_s)} s)` : ''}, posted ${when(r.at)}\n${body(r, 700)}\nRESULT: skipped ${r.skip}%, reached ${r.reach}, watched ${r.watch ?? '?'} s on average, per 100 reached ${r.likes ?? '?'} likes, ${r.shares ?? '?'} shares, ${r.saves ?? '?'} saves`).join('\n\n')}`,
     `Their middle values: skipped ${middle(rows.map((r) => r.skip))}%, reached ${Math.round(middle(rows.map((r) => r.reach)))}. "Our usual reel" means that middle skip.`,
     rules.length > 0 && `What you have learned about the skip rate from your own earlier guesses on this channel:\n${rules.map((r) => `- ${ruleLine(r)}`).join('\n')}\nMiddle skip of the last 10 reels: ${middle(rows.slice(-10).map((r) => r.skip))}%. Work the skip out from there: add or take off the points of each rule that fits, then check it against the most similar reels.`,
+    patterns.length > 0 && `Overall patterns from studying many reels of this kind (general, not about this channel; where this channel's own results say otherwise, they win):\n${patterns.map((x) => `- ${x}`).join('\n')}\nGo through them one by one for the new reel and say in "why" which one decided it.`,
     `THE NEW REEL\n${next.title || ''}${next.length_s ? ` (${Math.round(next.length_s)} s)` : ''}, posted ${when(next.at || new Date())}\n${body(next, 5000)}`,
     'Start by naming the topic and the angle, and list every past reel on the same topic with how it did. A topic alone decides little: past reels on one topic often ended far apart, so work out which angle won and which lost, and place this angle among them.',
     `Then the skip, on its own: does the ${seen.next ? 'first frame' : 'first line'} show one large object people here already know, is something moving or visibly wrong at once, can a stranger get the promise within two seconds without sound, is it bright and uncluttered, or dark, indoors, small or paper-like?`,
@@ -297,13 +311,14 @@ export function watchGuess(said, like, length_s) {
 
 const brief = (r) => ({ id: r.id, title: r.title, permalink: r.permalink, skip: r.skip, reach: r.reach });
 async function guess(brand, past, next, ask, rules = []) {
+  const patterns = await patternsOf(brand);
   const rows = past.slice(-CONTEXT);
   const kept = await openingsOf(rows.map((r) => r.id));
   const seen = rows.map((r, i) => ({ n: i + 1, jpg: kept.get(r.id) })).filter((x) => x.jpg).slice(-STRIPS);
   const content = [
     ...seen.flatMap((x) => [{ type: 'text', text: `First seconds of past reel #${x.n}:` }, image(x.jpg)]),
     ...(next.opening ? [{ type: 'text', text: 'First seconds of the NEW reel:' }, image(next.opening)] : []),
-    { type: 'text', text: guessPrompt(brand, past, next, { past: seen, next: !!next.opening }, rules) },
+    { type: 'text', text: guessPrompt(brand, past, next, { past: seen, next: !!next.opening }, rules, patterns) },
   ];
   const { out, model } = ask ? await ask(content, 'guess') : await callClaude({ content, schema: GUESS, maxTokens: 6000, effort: 'medium' });
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number(v) || 0));
@@ -447,7 +462,7 @@ export async function overview({ brand }) {
   return {
     brand: channel, finished_reels: reels.filter((r) => finished(r)).length, needs: MIN_PAST, score: scoreList(list),
     testing: waiting, failed: list.filter((c) => !c.guess && c.tries >= TRIES).length, last_error: list.find((c) => !c.guess && c.error)?.error || null,
-    rules: learned?.rules || [], learned_at: learned?.at || null,
+    rules: learned?.rules || [], learned_at: learned?.at || null, patterns: await patternsOf(channel),
     guesses: shown.map((c) => ({
       note: notes.get(c.post_id) || null,
       id: c.id, mode: c.mode, title: c.reel.title, permalink: c.reel.permalink, at: c.reel.at, from_caption: !c.reel.script, guess: c.guess,

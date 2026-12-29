@@ -2937,6 +2937,16 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
     assert.equal(pictures, 1, 'the new video; the past reel could not be read here');
     assert.deepEqual([c.guess.topic, c.guess.angle, c.guess.look.bright, c.guess.watch], ['railways', 'why colours', 10, 27.5]);
     assert.deepEqual(c.guess.same_topic.map((r) => r.skip), [20, 21], 'every past reel on the topic, lowest skip first');
+    // overall patterns from studying other reels: in the question for every guess, never a page name or a link
+    await assert.rejects(br.savePatterns({ brand: 'brain brand', patterns: ['as @somepage does'] }), /no page names/);
+    assert.deepEqual(await br.savePatterns({ brand: 'brain brand', patterns: ['Daylight beats  night.', ''] }), { brand: 'Brain Brand', patterns: 1 });
+    let saw = '';
+    const pat = await br.checkScript({ brand: 'brain brand', title: 'New one', script: 'Red signal par bhi train kyun chal padi? Yeh galti nahi, rule hai.' }, { ask: async (content, kind) => { if (kind === 'guess') saw = content.at(-1).text; return ask(content, kind); } });
+    assert.match(saw, /Overall patterns[\s\S]*- Daylight beats night\.[\s\S]*THE NEW REEL/);
+    assert.deepEqual((await br.overview({ brand: 'Brain Brand' })).patterns, ['Daylight beats night.']);
+    await br.removeCheck(pat.id);
+    assert.equal((await br.savePatterns({ brand: 'Brain Brand', patterns: [] })).patterns, 0);
+    assert.equal(await core.kvGet('brain:patterns:Brain Brand'), null);
     // two openings of one video: each guessed, the lower skip first
     const [w] = await sql`insert into postroom.media (url, pathname, kind, content_type, size_bytes, duration_s, filename) values ('https://x.example/b.mp4', 'b.mp4', 'video', 'video/mp4', 5, 55, 'a.mp4') returning id`;
     let turn = 0;
