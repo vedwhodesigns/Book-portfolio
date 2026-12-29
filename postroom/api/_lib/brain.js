@@ -231,7 +231,11 @@ const when = (d) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata',
 export const patternsOf = async (brand) => (await kvGet(`brain:patterns:${brand}`).catch(() => null))?.patterns || [];
 export async function savePatterns({ brand, patterns }) {
   const key = await resolveBrand(brand);
-  const list = (Array.isArray(patterns) ? patterns : []).map((x) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 400)).filter(Boolean).slice(0, 15);
+  // some chat apps send a list as text; anything that is not a list must never wipe what is saved
+  let given = patterns;
+  if (typeof given === 'string') { try { given = JSON.parse(given); } catch { given = null; } }
+  if (!Array.isArray(given)) throw new HttpError(400, 'Send the patterns as a list of sentences.');
+  const list = given.map((x) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 400)).filter(Boolean).slice(0, 15);
   if (list.some((x) => /https?:|@\w/.test(x))) throw new HttpError(400, 'Overall patterns only: no links and no page names.');
   if (list.length) await kvSet(`brain:patterns:${key}`, { patterns: list }); else await kvDel(`brain:patterns:${key}`);
   return { brand: key, patterns: list.length };

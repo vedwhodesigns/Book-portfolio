@@ -2940,6 +2940,8 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
     // overall patterns from studying other reels: in the question for every guess, never a page name or a link
     await assert.rejects(br.savePatterns({ brand: 'brain brand', patterns: ['as @somepage does'] }), /no page names/);
     assert.deepEqual(await br.savePatterns({ brand: 'brain brand', patterns: ['Daylight beats  night.', ''] }), { brand: 'Brain Brand', patterns: 1 });
+    await assert.rejects(br.savePatterns({ brand: 'brain brand', patterns: 'not a list' }), /as a list/);
+    assert.equal((await br.savePatterns({ brand: 'brain brand', patterns: '["Daylight beats night."]' })).patterns, 1, 'a list sent as text');
     let saw = '';
     const pat = await br.checkScript({ brand: 'brain brand', title: 'New one', script: 'Red signal par bhi train kyun chal padi? Yeh galti nahi, rule hai.' }, { ask: async (content, kind) => { if (kind === 'guess') saw = content.at(-1).text; return ask(content, kind); } });
     assert.match(saw, /Overall patterns[\s\S]*- Daylight beats night\.[\s\S]*THE NEW REEL/);
