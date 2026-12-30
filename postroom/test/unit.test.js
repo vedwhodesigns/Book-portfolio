@@ -356,3 +356,30 @@ test('the predictor: usual result moved by what is different, and our own new re
   assert.ok(at(3, 'words') > 90 && at(15, 'words') === 0, 'words only where there is a voice');
   assert.ok(at(4, 'move') > at(3, 'move') && at(5, 'reward') > at(2, 'reward') && at(9, 'want') > at(8, 'want'));
 });
+
+test('the watch curve: skip first, then the lines that make people leave, next to the real one', async () => {
+  const C = await import('../api/_lib/curve.js');
+  const base = { base: -6, slow: 0, start: 3, filler: 1, ask: 1.5, follow: 2.5 };
+  const say = (list) => list.flatMap(([s, t]) => t.split(' ').map((w, i) => [s + i * 0.3, w]));
+  const words = say([[0, 'Is train ki ticket car se mehengi hai.'], [3.2, 'Sabse sasti local train paanch rupaye.'], [12, 'Chaliye, samajhte hain kaise.'], [20, 'Ek coach mein bahut seats hain.'], [30, 'Comment mein batao.'], [36, 'Follow kijiye.']]);
+  const talk = C.talkOf({ words, dur: 40 });
+  assert.deepEqual(talk.moments.map((m) => [m.kind, m.s]), [['filler', 12], ['ask', 30], ['follow', 36]]);
+  assert.match(talk.second, /^Sabse sasti/);
+  const c = C.curveOf(base, talk, 25);
+  assert.deepEqual([c.points[0], c.points[3], c.points.length], [[0, 100], [3, 75], 41]);
+  assert.ok(c.points.every((p, i) => !i || p[1] <= c.points[i - 1][1]), 'nobody comes back');
+  assert.deepEqual(c.falls.map((f) => f.kind), ['second', 'filler', 'ask', 'follow']);
+  assert.ok(c.falls.every((f, i) => !i || f.from >= c.falls[i - 1].to), 'nobody leaves twice');
+  const plain = C.curveOf(base, C.talkOf({ words: words.filter(([s]) => s < 12 || s >= 14), dur: 40 }), 25);
+  assert.ok(plain.points[15][1] > c.points[15][1], 'without the filler line more people stay');
+  // a pasted script is spread over the length; without a script or a length there is no curve
+  const pasted = C.talkOf({ script: words.map((w) => w[1]).join(' '), dur: 40 });
+  assert.equal(pasted.timed, false); assert.equal(pasted.moments.at(-1).kind, 'follow');
+  assert.equal(C.talkOf({ script: '', dur: 40 }), null); assert.equal(C.curveOf(base, null, 25), null); assert.equal(C.curveOf(null, talk, 25), null);
+  // Facebook only counts people past 3 seconds: both start at 100 there
+  const m = C.matchCurve(c.points, c.points.map(([x, y]) => [x, x < 3 ? 100 : (100 * y) / 75]));
+  assert.ok(m.off < 0.2); assert.equal(m.worst[0], m.worst[1]); assert.equal(m.said[0][1], 100);
+  assert.equal(C.matchCurve(c.points, [[0, 100], [3, 90]]), null);
+  assert.throws(() => C.checkCurve({ base: 1 }), /slow/);
+  assert.deepEqual(C.checkCurve({ ...base, notes: ['a'], secret: 1 }), { ...base, tested: null, notes: ['a'] });
+});

@@ -15,6 +15,7 @@ import { callClaude, resolveBrand } from './videolab.js';
 import { ffmpegBin } from './endcard.js';
 import { measureVideo, measureCover, readVoice, readScript, readCaption } from './signals.js';
 import { STATS, predict, scoreOf, watchSeconds, record, checkModel } from './predictor.js';
+import { talkOf, curveOf, checkCurve } from './curve.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const EARS = () => process.env.WHISPER_DIR || path.join(ROOT, '.data', 'whisper');
@@ -199,9 +200,15 @@ export const modelOf = (brand) => kvGet(`brain:model:${brand}`).catch(() => null
 export async function saveModel({ brand, model }) {
   const channel = await resolveBrand(brand);
   if (model === null) { await kvDel(`brain:model:${channel}`); return { brand: channel, model: null }; }
-  let m; try { m = checkModel(model); } catch (e) { throw new HttpError(400, e.message); }
+  let m;
+  try {
+    const had = await modelOf(channel);
+    // the curve's patterns can be saved on their own; a new model keeps the ones it had
+    if (model?.curve && !model.features) { if (!had) throw new Error('Save the model first.'); m = { ...had, curve: checkCurve(model.curve) }; }
+    else { m = checkModel(model); const curve = model.curve ? checkCurve(model.curve) : had?.curve; if (curve) m.curve = curve; }
+  } catch (e) { throw new HttpError(400, e.message); }
   await kvSet(`brain:model:${channel}`, m);
-  return { brand: channel, signals: m.features.length, numbers: Object.keys(m.weights) };
+  return { brand: channel, signals: m.features.length, numbers: Object.keys(m.weights), ...(m.curve && { curve: true }) };
 }
 /** Our finished reels as the predictor wants them. */
 export async function ownRows(reels, model) {
@@ -216,7 +223,8 @@ const round = (x) => (x == null ? null : Math.abs(x) >= 1000 ? Math.round(x / 10
 export function numbersFor(model, signals, own, others = []) {
   const p = predict(model, signals, own, others), dur = signals.dur || null;
   const stats = Object.fromEntries(Object.entries(p).map(([k, x]) => [k, { value: k === 'skip' ? Math.round(x.value * 10) / 10 : round(x.value), usual: round(x.usual), better: x.better, why: x.why.map((w) => ({ ...w, points: round(w.points) })) }]));
-  return { score: scoreOf(model, p), stats, watch_s: round(watchSeconds(p, dur)), length_s: dur, learned_from: (model.reels || 0) + own.filter((r) => r.signals && r.fresh).length };
+  const curve = curveOf(model.curve, signals.talk, p.skip?.value);
+  return { score: scoreOf(model, p), stats, ...(curve && { curve }), watch_s: round(watchSeconds(p, dur)), length_s: dur, learned_from: (model.reels || 0) + own.filter((r) => r.signals && r.fresh).length };
 }
 /** How good each number is: `study` = the test it was made with, `live` = our reels it predicted before their numbers were in. */
 export function howGood(model, guesses) {
@@ -237,6 +245,9 @@ export async function gather({ seen = null, voice = null, heard = null, script =
   ]);
   const signals = { ...(base?.signals || {}), ...said, ...readCaption(caption), ...thumb, ...readSignals(answers, secs, !!opening) };
   if (dur) signals.dur = dur;
+  // the lines the watch curve reacts to; the voice gives the exact second when it was written down
+  const talk = talkOf({ words: script ? null : heard?.words, script: text, dur });
+  if (talk) signals.talk = talk;
   const seconds = base?.seconds || Array.from({ length: Math.round(secs) }, () => ({ move: 0, colour: 0, light: 0, turn: 0, sound: 0, cut: false }));
   return { signals, brain: { places: PLACES, seconds: brainSeconds({ seconds, read: answers, heard: script ? null : heard, script: text, dur: secs }), cuts: base?.cuts || [], stills: base?.stills || [], beats: (answers?.beats || []).slice(0, 20).map((b) => ({ s: round(clamp(Number(b.s) || 0, 0, secs)), what: String(b.what || '').slice(0, 80) })), kind: base?.kind || 'script' }, read: answers };
 }

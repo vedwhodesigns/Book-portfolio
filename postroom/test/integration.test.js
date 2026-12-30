@@ -2976,6 +2976,11 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
     const MODEL = { features: [['light', 100, 20], ['q_dark', 0, 1], ['cap_tags', 0, 2]], weights: { skip: { light: -0.1, q_dark: 0.1 }, watched: { light: 0.05 }, reach: { cap_tags: 0.1 } }, spread: { skip: 0.3, watched: 0.3, reach: 1 }, score: { mid: 0, sd: 0.3 }, tested: { skip: { own: 68 } }, reels: 90 };
     await assert.rejects(br.saveWeights({ brand: 'brain brand', weights: { model: { features: [] } } }), /list of signals/);
     assert.deepEqual(await br.saveWeights({ brand: 'brain brand', weights: JSON.stringify({ model: MODEL }) }), { brand: 'Brain Brand', signals: 3, numbers: ['skip', 'watched', 'reach'] });
+    // the watch curve's patterns are saved on their own and stay when a new model comes
+    const CURVE = { base: -6, slow: 0, start: 3, filler: 1, ask: 1.5, follow: 2.5, notes: ['The follow line ends the reel.'] };
+    await assert.rejects(br.saveWeights({ brand: 'brain brand', weights: { model: { curve: { base: 1 } } } }), /slow/);
+    assert.equal((await br.saveWeights({ brand: 'brain brand', weights: { model: { curve: CURVE } } })).curve, true);
+    assert.equal((await br.saveWeights({ brand: 'brain brand', weights: { model: MODEL } })).curve, true);
     let measured = 0, wrote = 0;
     const seconds = Array.from({ length: 50 }, () => ({ move: 0.2, colour: 0.5, light: 0.6, turn: 0, sound: 1, cut: false }));
     const eyes = async () => { measured++; return { kind: 'video', signals: { dur: 50, light: 140 }, seconds, cuts: [3], stills: [{ from: 10, to: 22 }] }; };
@@ -2986,6 +2991,8 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
     assert.equal(full.script, S0, 'written down from the voice');
     assert.deepEqual([full.guess.method, full.guess.had.script, full.guess.had.caption, full.guess.brain.seconds.length, full.guess.brain.stills.length, full.guess.stats.skip.better], ['measured', 'heard', true, 50, 1, 1]);
     assert.ok(full.guess.skip < full.guess.stats.skip.usual && full.guess.skip === full.guess.stats.skip.value && full.guess.score > 50);
+    assert.deepEqual([full.guess.curve.points[0], full.guess.curve.points.length, full.guess.curve.falls.at(-1).kind !== undefined], [[0, 100], 51, true], 'who is still watching at each second');
+    assert.ok(Math.abs(100 - full.guess.curve.points[3][1] - full.guess.skip) < 0.2, 'the curve starts with the skip rate');
     assert.ok(full.guess.stats.reach.why.some((x) => x.k === 'cap_tags' && x.good));
     const pasted = await br.checkScript({ brand: 'brain brand', script: S0, media_id: v.id }, tools);
     assert.deepEqual([measured, wrote, pasted.guess.had.script], [1, 1, 'pasted'], 'a video is measured and written down once');
@@ -2996,6 +3003,13 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
     assert.equal(await br.keepSenses('Brain Brand', tools), 0);
     const seen2 = await br.overview({ brand: 'Brain Brand' });
     assert.deepEqual([seen2.numbers.learned_since, seen2.numbers.study, seen2.numbers.good.skip.study.own, seen2.numbers.lessons.skip.helps], [1, 90, 68, ['A bright reel']]);
+    assert.deepEqual(seen2.numbers.curve.notes, CURVE.notes);
+    // after posting: the prediction next to the real curve
+    const [lp] = await sql`select post_id from postroom.script_checks where brand = 'Brain Brand' and mode = 'live' and post_id is not null limit 1`;
+    await assert.rejects(br.realCurve({ post_id: lp.post_id }), /No curve was predicted/);
+    await sql`update postroom.script_checks set guess = coalesce(guess, '{}'::jsonb) || ${sql.json({ curve: full.guess.curve })} where post_id = ${lp.post_id} and mode = 'live'`;
+    const rc = await br.realCurve({ post_id: lp.post_id });
+    assert.deepEqual([rc.match, /not in yet/.test(rc.note), rc.curve.points.length], [null, true, 51]);
     for (const x of [full, pasted, voiceOnly]) await br.removeCheck(x.id);
     assert.equal((await br.saveWeights({ brand: 'brain brand', weights: { model: null } })).model, null);
     // two openings of one video: each guessed, the lower skip first

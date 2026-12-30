@@ -550,6 +550,7 @@ export default async function handler(req, res) {
       if (seg[2] === 'check' && m === 'POST') return send(res, 200, await br.checkScript(await body(req)));
       if (seg[2] === 'see' && m === 'POST') return send(res, 200, await br.see(await body(req)));
       if (seg[2] === 'hear' && m === 'POST') return send(res, 200, await br.hear(await body(req)));
+      if (seg[2] === 'curve' && m === 'GET') return send(res, 200, await br.realCurve({ post_id: query(req).post_id }));
       if (seg[2] === 'guests') {
         const gs = await import('./_lib/guests.js');
         if (!seg[3] && m === 'GET') return send(res, 200, await gs.listGuests());

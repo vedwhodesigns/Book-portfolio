@@ -22,6 +22,8 @@ import { ffmpegBin } from './endcard.js';
 import * as sense from './senses.js';
 import { lessons } from './predictor.js';
 import { lentTo, resumeGuests } from './guests.js';
+import { matchCurve } from './curve.js';
+import { watchOf } from './watch.js';
 
 const MIN_PAST = 8; // fewer finished reels than this and there is nothing to learn from
 const TEST_REELS = 20;
@@ -437,8 +439,8 @@ export async function advise(brand, script, title, opening, ask, { proven: ours 
 
 /** The measured numbers go first; what Claude made of it from similar reels stays next to them. */
 function withNumbers(g, numbers) {
-  const { stats, watch_s, score, brain, learned_from, media_id, had } = numbers;
-  return { ...g, method: 'measured', similar_skip: g.skip, skip: stats.skip?.value ?? g.skip, watch: watch_s ?? g.watch, reach: stats.reach?.value ?? g.reach, stats, score, brain, measured_on: learned_from, media_id, had };
+  const { stats, watch_s, score, brain, curve, learned_from, media_id, had } = numbers;
+  return { ...g, method: 'measured', similar_skip: g.skip, skip: stats.skip?.value ?? g.skip, watch: watch_s ?? g.watch, reach: stats.reach?.value ?? g.reach, stats, score, brain, ...(curve && { curve }), measured_on: learned_from, media_id, had };
 }
 
 /** Script check: the guess and the advice for one new script. Saved, so it can be opened again. */
@@ -571,17 +573,27 @@ export async function overview({ brand }) {
   const settled = shown.filter((c) => c.mode === 'live' && finished(c.reel)).map((c) => ({ guess: c.guess, real: sense.realOf(c.reel) }));
   return {
     // the measured predictor: how good each number is, and what lifts or hurts it
-    numbers: model ? { learned_since: own.filter((r) => r.signals && r.fresh).length, study: model.reels, good: sense.howGood(model, settled), lessons: lessons(model, own) } : null, can_hear: sense.canHear(),
+    numbers: model ? { learned_since: own.filter((r) => r.signals && r.fresh).length, study: model.reels, good: sense.howGood(model, settled), lessons: lessons(model, own), curve: model.curve ? { notes: model.curve.notes, tested: model.curve.tested } : null } : null, can_hear: sense.canHear(),
     brand: channel, finished_reels: reels.filter((r) => finished(r)).length, needs: MIN_PAST, score: scoreList(list),
     testing: waiting, failed: list.filter((c) => !c.guess && c.tries >= TRIES).length, last_error: list.find((c) => !c.guess && c.error)?.error || null,
     rules: learned?.rules || [], learned_at: learned?.at || null, patterns: await patternsOf(channel),
     guesses: shown.map((c) => ({
       note: notes.get(c.post_id) || null,
-      id: c.id, mode: c.mode, title: c.reel.title, permalink: c.reel.permalink, at: c.reel.at, from_caption: !c.reel.script, guess: c.guess,
+      id: c.id, post_id: c.post_id, mode: c.mode, title: c.reel.title, permalink: c.reel.permalink, at: c.reel.at, from_caption: !c.reel.script, guess: c.guess,
       real: finished(c.reel) ? { ...sense.realOf(c.reel), watch: c.reel.watch } : null,
     })),
     checks,
   };
+}
+
+/** One reel's predicted curve next to the real one, once Facebook has sent it. The prediction was made before the reel had numbers. */
+export async function realCurve({ post_id }) {
+  await ensureTables();
+  if (!/^[0-9a-f-]{36}$/i.test(String(post_id || ''))) throw new HttpError(400, 'Pick the reel again.');
+  const [c] = await db()`select guess from postroom.script_checks where post_id = ${post_id} and guess ? 'curve' order by (mode = 'live') desc, guessed_at limit 1`;
+  if (!c) throw new HttpError(404, 'No curve was predicted for that reel.');
+  const real = (await watchOf(post_id))?.curves.find((x) => x.platform === 'facebook');
+  return { curve: c.guess.curve, match: real ? matchCurve(c.guess.curve.points, real.points) : null, note: real ? null : 'The real curve is not in yet. Instagram gives other apps none, so it comes from the same reel on Facebook, about a day after posting.' };
 }
 
 // ---------- testing on past reels, and guessing new ones ----------

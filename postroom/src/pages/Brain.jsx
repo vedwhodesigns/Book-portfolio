@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, uploadFile, fmtNum, fmtDate, relTime } from '../api.js';
 import { useApp, useAsync, Icon, Spinner, Btn, Card, Chip, TextField, TextBox, Notice } from '../ui.jsx';
 import GuestLinks from './GuestLinks.jsx';
+import { LineChart } from '../charts.jsx';
 import BrainStage, { loudnessOf, smallPicture } from '../brainstage.jsx';
 
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
@@ -13,6 +14,43 @@ const Fact = ({ label, value, sub }) => <div className="cw-fact"><div className=
 /** One sentence the owner can act on: how far to trust the guess. */
 const trust = (s) => (!s?.enough ? 'The brain has not been tested on enough of your reels yet, so treat this as a first opinion.'
   : `On ${s.hook_right} of your last ${s.reels} finished reels it was right about better or worse than usual, and its skip guess was off by ${s.skip_miss} points on average.`);
+
+const clock = (x) => `${Math.floor(x / 60)}:${String(Math.round(x % 60)).padStart(2, '0')}`;
+const line = (key, label, points, more) => ({ key, label, points: points.map(([x, y]) => ({ x, y })), color: 'var(--series-total)', ...more });
+const FALL = { second: 'Line 2', filler: 'Filler line', ask: 'Comment request', follow: 'The end' };
+/** The predicted watch curve, and each place where people leave: the line spoken there and what to do about it. */
+function Curve({ c }) {
+  const end = c.points.at(-1);
+  return (
+    <section>
+      <h3>Where people will leave</h3>
+      <LineChart series={[line('said', 'Still watching', c.points)]} area width={440} height={190} yMax={100} xFmt={clock} yFmt={(y) => `${Math.round(y)}%`} markers={c.falls.map((f) => ({ x: f.from, label: FALL[f.kind] }))} ariaLabel={`Predicted share still watching, second by second. ${Math.round(end[1])}% are left at the end.`} />
+      <div className="col" style={{ gap: 8, marginTop: 8 }}>{c.falls.map((f) => (
+        <div key={`${f.kind}${f.from}`} className="br-line">
+          <div className="row" style={{ gap: 8, alignItems: 'baseline' }}><b className="grow">{FALL[f.kind]}, {clock(f.from)} to {clock(f.to)}</b><span className="small muted">{Math.round(f.lost)} of 100 leave</span></div>
+          {f.line && <div className="small muted">“{f.line}”</div>}
+          <div className="small">{f.fix}</div>
+        </div>
+      ))}</div>
+      {!c.timed && <p className="tiny faint" style={{ margin: '8px 0 0' }}>The seconds are worked out from the script. With the script box empty, it listens to the video and gets them exactly.</p>}
+    </section>
+  );
+}
+/** After posting: the same prediction with the real curve on top. */
+function RealCurve({ id }) {
+  const { data, error } = useAsync(() => api('lab/brain/curve', { query: { post_id: id } }), [id]);
+  if (error) return <p className="small muted" style={{ margin: '6px 0' }}>{error.message}</p>;
+  if (!data) return <Spinner />;
+  const m = data.match;
+  if (!m) return <p className="small muted" style={{ margin: '6px 0' }}>{data.note || 'The two curves could not be compared.'}</p>;
+  return (
+    <div style={{ padding: '6px 0 10px' }}>
+      <LineChart series={[line('real', 'Real', m.real), line('said', 'Predicted', m.said, { dashed: true, color: 'var(--text-2)' })]} width={440} height={190} yMax={100} xFmt={clock} yFmt={(y) => `${Math.round(y)}%`} ariaLabel="Predicted and real share still watching" />
+      <p className="small" style={{ margin: '6px 0 0' }}>Off by {Math.round(m.off)} points on average. {m.worst[0] != null && m.worst[1] != null && `Biggest drop: predicted ${clock(m.worst[0])}, real ${clock(m.worst[1])}.`}</p>
+      <p className="tiny faint" style={{ margin: '4px 0 0' }}>Line = real, dashes = predicted. Both start at 0:03, because Facebook only counts people who stayed past 3 seconds.</p>
+    </div>
+  );
+}
 
 const ORDER = ['skip', 'watched', 'reach', 'likes', 'comments', 'shares', 'saves'];
 const show = (k, v) => (v == null ? '—' : k === 'reach' ? fmtNum(v) : k === 'skip' || k === 'watched' ? `${Math.round(v)}%` : v >= 10 ? String(Math.round(v)) : String(Math.round(v * 10 ** (v < 1 ? 2 : 1)) / 10 ** (v < 1 ? 2 : 1)));
@@ -42,6 +80,7 @@ export function Numbers({ g, good }) {
         {s.why.length ? s.why.map((w) => <div key={w.k} className="bn-why"><Icon name={w.good ? 'check' : 'alert'} size={14} className={w.good ? 'good-text' : 'bad-text'} /><span className="grow">{w.say}</span><span className="small muted">{w.points > 0 ? '+' : '−'}{step(w)}</span></div>) : <p className="small muted" style={{ margin: 0 }}>Nothing in this reel moves it away from your usual.</p>}
         {own && <p className="tiny faint" style={{ margin: '8px 0 0' }}>How far to trust it: shown two of your reels, it picks the better one {own.own ?? own.pairs}% of the time (coin toss 50%).{t.live?.reels > 0 && ` New reels since: right about better or worse on ${t.live.right} of ${t.live.reels}.`}</p>}
       </section>
+      {g.curve && <Curve c={g.curve} />}
       {g.brain?.stills?.length > 0 && (
         <section><h3>Add a change here</h3>
           {g.brain.stills.map((x) => <div key={x.from} className="br-line" style={{ marginBottom: 6 }}><b>{x.from} to {x.to} s</b> <span className="small muted">the picture keeps the same colours for {x.to - x.from} seconds. Cut, move closer or change the scene.</span></div>)}
@@ -144,6 +183,13 @@ function HowGood({ n }) {
         <div className="lab-chips">{keys.map((k) => <Chip key={k} on={pick === k} onClick={() => setPick(k)}>{n.good[k].label}</Chip>)}</div>
         {l && <div className="bn-two"><div><h3 className="good-text">Helps</h3><ul className="cw-try">{l.helps.map((x) => <li key={x}>{x}</li>)}</ul></div><div><h3 className="bad-text">Hurts</h3><ul className="cw-try">{l.hurts.map((x) => <li key={x}>{x}</li>)}</ul></div></div>}
       </Card>
+      {n.curve?.notes.length > 0 && (
+        <Card pad className="col" style={{ gap: 8 }}>
+          <h2 style={{ margin: 0 }}>How a watch curve works</h2>
+          <ul className="cw-try">{n.curve.notes.map((x) => <li key={x}>{x}</li>)}</ul>
+          {n.curve.tested && <p className="tiny faint" style={{ margin: 0 }}>Tested on {n.curve.tested.reels} reels it had never seen: the curve was off by {Math.round(n.curve.tested.off)} points on average, and it found the biggest drop to within 2 seconds on {n.curve.tested.found} of them.</p>}
+        </Card>
+      )}
     </>
   );
 }
@@ -169,6 +215,7 @@ export default function Brain() {
   const file = useRef(null), pic = useRef(null), audio = useRef(null);
   const [open, setOpen] = useState(null);
   const [all, setAll] = useState(false);
+  const [curve, setCurve] = useState(null); // the reel whose predicted and real curve are open
   const d = useAsync(() => (brand ? api('lab/brain', { query: { brand } }) : Promise.resolve(null)), [brand]);
   const testing = d.data?.testing > 0;
   useEffect(() => { setOpen(null); setAll(false); }, [brand]);
@@ -271,9 +318,11 @@ export default function Brain() {
                       <a className="ellipsis" style={{ display: 'block' }} href={g.permalink} target="_blank" rel="noreferrer">{g.title}</a>
                       <div className="tiny faint">{g.guess.topic ? `${g.guess.topic} · ` : ''}{fmtDate(g.at, { day: 'numeric', month: 'short' })} · {g.mode === 'live' ? 'guessed when it went out' : 'test'}{g.from_caption ? ' · no script kept' : ''}</div>
                       {g.note && <div className="tiny">{g.note}</div>}
+                      {g.guess.curve && <Btn size="sm" style={{ marginTop: 4 }} aria-expanded={curve === g.id} onClick={() => setCurve(curve === g.id ? null : g.id)}>{curve === g.id ? 'Hide the curve' : 'Curve: predicted and real'}</Btn>}
                     </div>
                     <div className="br-n"><div className="tiny faint">Skip</div><div className="small">{Math.round(g.guess.skip)}% → {g.real ? <b>{Math.round(g.real.skip)}%</b> : '…'}</div></div>
                     <div className="br-n"><div className="tiny faint">Reach</div><div className="small">{fmtNum(g.guess.reach)} → {g.real ? <b>{fmtNum(g.real.reach)}</b> : '…'}</div></div>
+                    {curve === g.id && <div style={{ gridColumn: '1 / -1' }}><RealCurve id={g.post_id} /></div>}
                   </div>
                 ))}
                 {!all && guesses.length > 8 && <Btn size="sm" onClick={() => setAll(true)}>Show all {guesses.length}</Btn>}
