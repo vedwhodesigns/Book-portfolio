@@ -1280,3 +1280,14 @@ td.up { color: var(--good); }
   .cm-select-bar > .grow { flex: 0 0 100%; height: 0; }
   .cm-select-bar > .grow ~ .btn { flex: 1 1 0; }
 }
+/* private brain pages for other creators */
+.gb { padding: 20px 16px calc(32px + env(safe-area-inset-bottom, 0px)); }
+.gb > .lab-page { margin: 0 auto; }
+.gb-wait { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 40px 20px; }
+.gb-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.gb-ok { border: 1px solid var(--line); border-radius: var(--radius-container, 12px); padding: 10px 14px 12px; margin: 0; min-width: 0; }
+.gb-ok legend { font-weight: 600; padding: 0 4px; }
+.gb-ok p { margin: 2px 0 12px 28px; }
+.gb-ok p:last-child { margin-bottom: 0; }
+.gl-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+@media (max-width: 560px) { .gl-row { grid-template-columns: minmax(0, 1fr); } }

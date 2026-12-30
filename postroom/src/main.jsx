@@ -51,8 +51,12 @@ const LATER = {
   planner: () => import('./pages/Planner.jsx'),
   review: () => import('./pages/Review.jsx'),
   post: () => import('./pages/PostDrawer.jsx'),
+  guest: () => import('./pages/GuestBrain.jsx'),
 };
-const isPage = (p) => p !== 'post' && (Object.hasOwn(ready, p) || Object.hasOwn(LATER, p));
+// A creator's private brain page: opened by its link, without the rest of Postroom and without a password
+const GUEST = /^#\/reel-test\/([\w-]{24,64})/;
+const guestToken = () => GUEST.exec(location.hash)?.[1] || null;
+const isPage = (p) => p !== 'post' && p !== 'guest' && (Object.hasOwn(ready, p) || Object.hasOwn(LATER, p));
 const fetchScreen = (name) => (ready[name] ? Promise.resolve() : LATER[name]().then((m) => { ready[name] = m.default; }));
 /** Shows a screen; the first time it may have to be fetched. */
 function Screen({ name, quiet, ...props }) {
@@ -79,7 +83,7 @@ function Screen({ name, quiet, ...props }) {
 function fetchTheRest() {
   if (navigator.connection?.saveData) return;
   const idle = window.requestIdleCallback || ((f) => setTimeout(f, 400));
-  const left = ['review', 'analytics', 'compose', 'alerts', 'post', ...Object.keys(LATER)];
+  const left = ['review', 'analytics', 'compose', 'alerts', 'post', ...Object.keys(LATER).filter((n) => n !== 'guest')];
   const next = () => { const n = left.shift(); if (n) idle(() => fetchScreen(n).catch(() => {}).then(next)); };
   setTimeout(next, 1500);
 }
@@ -115,7 +119,7 @@ function Login({ onDone }) {
         <p className="muted" style={{ marginTop: 0 }}>Schedule Instagram, YouTube and TikTok from one place.</p>
         <TextField id="pw" label="Password" style={{ marginTop: 18 }} type="password" autoFocus value={pw} onChange={(e) => setPw(e.currentTarget.value)} autoComplete="current-password" />
         {err && <Notice tone="bad" style={{ marginTop: 12 }}>{err}</Notice>}
-        <Btn kind="primary" block style={{ marginTop: 16, height: 40 }} disabled={busy || !pw}>{busy ? <Spinner /> : 'Sign in'}</Btn>
+        <Btn type="submit" kind="primary" block style={{ marginTop: 16, height: 40 }} disabled={busy || !pw}>{busy ? <Spinner /> : 'Sign in'}</Btn>
       </form>
     </div>
   );
@@ -303,7 +307,7 @@ class Guard extends Component {
       <div className="login"><Card pad className="col" style={{ gap: 10, maxWidth: 420 }}>
         <h2 style={{ margin: 0 }}>Postroom hit a snag</h2>
         <span className="small muted">This screen crashed. Reloading usually fixes it. If it keeps happening, send Claude this:</span>
-        <code className="small" style={{ wordBreak: 'break-word' }}>{location.hash || '#/'} · {String(e.message || e).slice(0, 200)}</code>
+        <code className="small" style={{ wordBreak: 'break-word' }}>{guestToken() ? 'Reel test' : location.hash || '#/'} · {String(e.message || e).slice(0, 200)}</code>
         <Btn kind="primary" onClick={() => location.reload()}>Reload</Btn>
       </Card></div>
     );
@@ -315,14 +319,16 @@ const PHONE = window.matchMedia('(max-width: 640px)').matches;
 const readMode = () => { try { const t = localStorage.getItem('pr-theme'); return t === 'light' || t === 'dark' ? t : 'system'; } catch { return 'system'; } };
 function Root() {
   const [mode, setMode] = useState(readMode);
+  const [guest, setGuest] = useState(guestToken);
+  useEffect(() => { const on = () => setGuest(guestToken()); window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on); }, []);
   useEffect(() => { const on = () => setMode(readMode()); window.addEventListener('postroom:theme', on); return () => window.removeEventListener('postroom:theme', on); }, []);
   return (
     <Theme theme={neutralTheme} mode={mode}>
-      <LayerProvider toast={{ position: PHONE ? 'topEnd' : 'bottomEnd', maxVisible: 3 }} inset={{ blockStart: 'env(safe-area-inset-top, 0px)', blockEnd: 'var(--tabbar-h, 0px)' }}><Guard><App /></Guard></LayerProvider>
+      <LayerProvider toast={{ position: PHONE ? 'topEnd' : 'bottomEnd', maxVisible: 3 }} inset={{ blockStart: 'env(safe-area-inset-top, 0px)', blockEnd: 'var(--tabbar-h, 0px)' }}><Guard>{guest ? <Screen name="guest" key={guest} token={guest} /> : <App />}</Guard></LayerProvider>
     </Theme>
   );
 }
-const start = parseHash().path;
+const start = guestToken() ? 'guest' : parseHash().path;
 if (!ready[start]) fetchScreen(start).catch(() => {}); // opened on another screen: fetch it while the app starts
 createRoot(document.getElementById('app')).render(<Root />);
 window.__postroomStarted = true;

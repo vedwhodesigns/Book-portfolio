@@ -8,7 +8,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path, { method = 'GET', body, query } = {}) {
+export async function api(path, { method = 'GET', body, query, headers } = {}) {
   const qs = query ? `?${new URLSearchParams(Object.entries(query).filter(([, v]) => v != null && v !== ''))}` : '';
   // never wait forever: a request that hangs (server restarting) fails after 30 s so the app can retry
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -16,7 +16,7 @@ export async function api(path, { method = 'GET', body, query } = {}) {
   const res = await fetch(`/api/${path}${qs}`, {
     signal: ctrl?.signal,
     method,
-    headers: { 'ngrok-skip-browser-warning': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
+    headers: { 'ngrok-skip-browser-warning': '1', ...(body ? { 'content-type': 'application/json' } : {}), ...headers },
     body: body ? JSON.stringify(body) : undefined,
     credentials: 'same-origin',
   });
@@ -74,10 +74,8 @@ function readMeta(file) {
 // Uploads to the server in 8 MB pieces: each piece is retried (up to 6 times, waiting longer each time) and the upload
 // carries on from what the server already has, so a network blip or a locked screen no longer loses the whole video.
 const PIECE = 8 * 1024 * 1024;
-async function localUpload(name, file, onProgress) {
-  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-  const base = `/api/media/local-upload?filename=${encodeURIComponent(name)}&upload_id=${id}`;
-  const headers = { 'ngrok-skip-browser-warning': '1' };
+const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+async function sendPieces(base, file, headers, onProgress) {
   let offset = 0;
   let fails = 0;
   while (offset < file.size) {
@@ -91,10 +89,22 @@ async function localUpload(name, file, onProgress) {
       fails = 0;
       onProgress?.(Math.min(0.99, offset / file.size));
     } catch (e) {
+      if (e.status === 404 || e.status === 413 || e.status === 429) throw e; // trying again would not help
       if (++fails > 6) throw new ApiError(`Upload stopped at ${Math.round((offset / file.size) * 100)}%: ${e.message}. Check the connection and try again.`, e.status || 0);
       await new Promise((r) => setTimeout(r, Math.min(30000, 1500 * 2 ** fails)));
     }
   }
+}
+/** A guest's reel (private brain page): goes up in the same pieces, to a place only that test can read. */
+export async function guestUpload(file, token, onProgress) {
+  const id = newId();
+  await sendPieces(`/api/guest/upload?upload_id=${id}`, file, { 'x-guest': token }, onProgress);
+  return id;
+}
+async function localUpload(name, file, onProgress) {
+  const base = `/api/media/local-upload?filename=${encodeURIComponent(name)}&upload_id=${newId()}`;
+  const headers = { 'ngrok-skip-browser-warning': '1' };
+  await sendPieces(base, file, headers, onProgress);
   for (let i = 0; ; i++) {
     try {
       const res = await fetch(`${base}&done=1&size=${file.size}`, { method: 'POST', headers });

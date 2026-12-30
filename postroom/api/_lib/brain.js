@@ -21,6 +21,7 @@ import { localFileFor, onOtherMachine, putFile } from './storage.js';
 import { ffmpegBin } from './endcard.js';
 import * as sense from './senses.js';
 import { lessons } from './predictor.js';
+import { lentTo, resumeGuests } from './guests.js';
 
 const MIN_PAST = 8; // fewer finished reels than this and there is nothing to learn from
 const TEST_REELS = 20;
@@ -420,8 +421,9 @@ async function guess(brand, past, next, ask, rules = [], { test = false } = {}) 
   };
 }
 
-async function advise(brand, script, title, opening, ask) {
-  const proven = await kvGet(`learnings:${brand}`).catch(() => null);
+/** `proven: false` for a guest's reel: what our own numbers have shown is ours alone. */
+export async function advise(brand, script, title, opening, ask, { proven: ours = true } = {}) {
+  const proven = ours ? await kvGet(`learnings:${brand}`).catch(() => null) : null;
   const content = [...(opening ? [image(opening)] : []), { type: 'text', text: [
     `Read this reel script for ${brand} before it is posted. Say what works, where people will leave, and how to fix it. Plain, short sentences for the owner.`,
     opening && 'The picture is its first 3.5 seconds, 7 frames half a second apart, left to right. Judge them too: put what you see in "line" when the picture is the problem.',
@@ -469,12 +471,12 @@ export async function checkScript({ brand, script, title = '', length_s = null, 
   const thumb = cover ? Buffer.from(String(cover).replace(/^data:image\/\w+;base64,/, ''), 'base64') : null;
   if (thumb && (thumb.length > 3e6 || thumb.length < 200)) throw new HttpError(400, 'That thumbnail could not be read. Use a JPG or PNG.');
   // the measured part: every signal of the reel, the numbers worked out from them, and what the brain shows second by second
-  const own = model ? await sense.ownRows(past, model) : [];
+  const [own, others] = model ? await Promise.all([sense.ownRows(past, model), lentTo(channel)]) : [[], []];
   const feel = async (v) => {
     if (!model) return null;
     const seen = v ? await sense.seeVideo(v.id, { source, measure }) : null;
     const g = await sense.gather({ seen, voice, heard: v && v.id === first ? heard : null, script: heard ? '' : text, caption, cover: thumb, length_s: sec || v?.length_s, title: name, opening: v?.opening, sheet: v ? await sheet(v.src, seen.signals.dur).catch(() => null) : null, ask });
-    return { ...sense.numbersFor(model, g.signals, own), brain: g.brain, media_id: v?.id || null, had: { video: !!v, voice: !!v || !!voice, caption: !!String(caption).trim(), cover: !!thumb, script: heard ? 'heard' : 'pasted' } };
+    return { ...sense.numbersFor(model, g.signals, own, others), brain: g.brain, media_id: v?.id || null, had: { video: !!v, voice: !!v || !!voice, caption: !!String(caption).trim(), cover: !!thumb, script: heard ? 'heard' : 'pasted' } };
   };
   await keepOpenings(channel).catch(() => 0);
   const { rules } = await learn(channel, past, { ask }).catch(() => ({ rules: [] }));
@@ -602,9 +604,9 @@ export async function startTest({ brand, reels: want = TEST_REELS }) {
 }
 
 /** The numbers for a reel of ours whose signals are kept. */
-async function measured(model, reel, past) {
+async function measured(brand, model, reel, past) {
   const [r] = await sense.ownRows([reel], model);
-  return r.signals ? sense.numbersFor(model, r.signals, await sense.ownRows(past, model)) : null;
+  return r.signals ? sense.numbersFor(model, r.signals, await sense.ownRows(past, model), await lentTo(brand)) : null;
 }
 /** See, hear and read our own new reels while their videos are still on the server: every one of them teaches the predictor. */
 export async function keepSenses(brand, { ask = null, strip = openingStrip, measure, write, sheet = sense.contactSheet, limit = 2 } = {}) {
@@ -640,6 +642,7 @@ export async function brainTick({ ask = null, strip = openingStrip, deadline = D
         and p.published_at > now() - interval '12 hours' on conflict do nothing`;
   }
   const out = { guessed: 0, failed: 0 };
+  await resumeGuests({ ask }).catch((e) => { out.guests_error = e.message; });
   for (const b of await brandNames()) while (Date.now() < deadline - 60000 && await keepOpenings(b, { strip })) { /* until every reel has been looked at */ }
   if (Date.now() < deadline - 60000) out.pages = await keepPageOpenings({ strip }).catch((e) => ({ error: e.message }));
   if (!env('ANTHROPIC_API_KEY') && !ask) return { ...out, skipped: 'no Claude key' };
@@ -657,7 +660,7 @@ export async function brainTick({ ask = null, strip = openingStrip, deadline = D
       const { rules } = await learn(c.brand, past, { now: +next.at, test: c.mode === 'test', ask }).catch(() => ({ rules: [] }));
       const opening = (await openingsOf([next.id])).get(next.id);
       const g = await guess(c.brand, past, { at: next.at, title: next.title, script: next.script, caption: next.caption, length_s: next.length_s, opening }, ask, rules, { test: c.mode === 'test' || !!model });
-      const numbers = model && c.mode === 'live' ? await measured(model, next, past) : null;
+      const numbers = model && c.mode === 'live' ? await measured(c.brand, model, next, past) : null;
       if (numbers) { const { brain, ...rest } = numbers; g.guess = withNumbers(g.guess, rest); }
       await db()`update postroom.script_checks set guess = ${db().json(g.guess)}, model = ${g.model || null}, guessed_at = now(), error = null where id = ${c.id}`;
       out.guessed++; misses = 0;

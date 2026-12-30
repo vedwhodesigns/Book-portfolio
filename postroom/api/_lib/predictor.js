@@ -56,8 +56,15 @@ const byLength = (model, stat, signals, usual) => {
   const slope = model.length?.[stat], mid = usual.dur ?? model.features.find((f) => f[0] === 'dur')?.[1];
   return slope && mid > 0 && signals?.dur > 0 ? slope * Math.log(signals.dur / mid) : 0;
 };
+/** Reels other people let us learn from (guests.js): each counts as how far it was from its own page's usual, at half the weight. */
+function lent(model, stat, groups, spread) {
+  return groups.flatMap(({ usual, mids, rows }) => rows.filter((r) => r.signals && ok(r.real?.[stat]) && r.real[stat] > 0 && mids[stat] > 0).map((r) => ({
+    z: distances(model, r.signals, usual).map((x) => x * Math.SQRT1_2),
+    r: clamp(Math.log(r.real[stat] / mids[stat]) - byLength(model, stat, r.signals, usual), -2.5 * spread, 2.5 * spread) * Math.SQRT1_2,
+  })));
+}
 /** Learn one stat from our own finished reels. */
-export function learnStat(model, stat, own, usual = usualOf(model, own)) {
+export function learnStat(model, stat, own, usual = usualOf(model, own), others = []) {
   const rows = own.filter((r) => ok(r.real?.[stat]) && r.real[stat] > 0);
   const mid = median(rows.map((r) => r.real[stat])) ?? model.usual?.[stat] ?? null;
   const w0 = model.features.map(([k]) => model.weights[stat]?.[k] || 0);
@@ -65,15 +72,16 @@ export function learnStat(model, stat, own, usual = usualOf(model, own)) {
   if (mid == null) return null;
   const spread = model.spread?.[stat] || 0.3;
   const r = seen.map((x) => clamp(Math.log(x.real[stat] / mid) - byLength(model, stat, x.signals, usual), -2.5 * spread, 2.5 * spread));
-  return { mid, spread, ...tune(w0, seen.map((x) => distances(model, x.signals, usual)), r, model.trust ?? 10) };
+  const more = lent(model, stat, others, spread);
+  return { mid, spread, ...tune(w0, [...seen.map((x) => distances(model, x.signals, usual)), ...more.map((x) => x.z)], [...r, ...more.map((x) => x.r)], model.trust ?? 10) };
 }
 const apply = (t, z) => t.base + z.reduce((s, x, j) => s + x * t.w[j], 0);
 
-/** Every number for one reel. `own`: our finished reels as { signals, real }. */
-export function predict(model, signals, own) {
+/** Every number for one reel. `own`: our finished reels as { signals, real }; `others`: reels lent by other pages. */
+export function predict(model, signals, own, others = []) {
   const usual = usualOf(model, own), z = distances(model, signals, usual), out = {};
   for (const [stat, about] of Object.entries(STATS)) {
-    const t = learnStat(model, stat, own, usual);
+    const t = learnStat(model, stat, own, usual, others);
     if (!t) continue;
     const long = byLength(model, stat, signals, usual), move = clamp(apply(t, z), -2.5 * t.spread, 2.5 * t.spread) + long;
     const parts = [...model.features.map(([k], j) => ({ k, by: z[j] * t.w[j], z: z[j] })), ...(long ? [{ k: 'dur', by: long, z: long * model.length[stat] }] : [])].filter((x) => Math.abs(x.by) > 0.004).sort((a, b) => Math.abs(b.by) - Math.abs(a.by));

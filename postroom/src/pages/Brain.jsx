@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, uploadFile, fmtNum, fmtDate, relTime } from '../api.js';
 import { useApp, useAsync, Icon, Spinner, Btn, Card, Chip, TextField, TextBox, Notice } from '../ui.jsx';
+import GuestLinks from './GuestLinks.jsx';
 import BrainStage, { loudnessOf, smallPicture } from '../brainstage.jsx';
 
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
@@ -16,7 +17,7 @@ const trust = (s) => (!s?.enough ? 'The brain has not been tested on enough of y
 const ORDER = ['skip', 'watched', 'reach', 'likes', 'comments', 'shares', 'saves'];
 const show = (k, v) => (v == null ? '—' : k === 'reach' ? fmtNum(v) : k === 'skip' || k === 'watched' ? `${Math.round(v)}%` : v >= 10 ? String(Math.round(v)) : String(Math.round(v * 10 ** (v < 1 ? 2 : 1)) / 10 ** (v < 1 ? 2 : 1)));
 /** The measured numbers, each with why, and one score. */
-function Numbers({ g, good }) {
+export function Numbers({ g, good }) {
   const [pick, setPick] = useState('skip');
   const keys = ORDER.filter((k) => g.stats[k]), s = g.stats[pick], t = good?.[pick], own = t?.study;
   const verdict = g.score >= 65 ? 'Stronger than your usual reel' : g.score <= 35 ? 'Weaker than your usual reel' : 'About as strong as your usual reel';
@@ -32,7 +33,7 @@ function Numbers({ g, good }) {
           <button key={k} type="button" className="bn-stat" aria-pressed={pick === k} onClick={() => setPick(k)}>
             <span className="tiny faint">{good?.[k]?.label || k}{['likes', 'comments', 'shares', 'saves'].includes(k) && ' per 100'}</span>
             <b>{show(k, x.value)}</b>
-            <span className={`tiny ${x.better > 0 ? 'good-text' : x.better < 0 ? 'bad-text' : 'faint'}`}>{x.better > 0 ? 'better than' : x.better < 0 ? 'worse than' : 'like'} usual {show(k, x.usual)}</span>
+            <span className={`tiny ${x.better > 0 ? 'good-text' : x.better < 0 ? 'bad-text' : 'faint'}`}>{x.better > 0 ? 'better than' : x.better < 0 ? 'worse than' : 'like'} usual{x.usual != null && ` ${show(k, x.usual)}`}</span>
           </button>
         ); })}
       </div>
@@ -279,6 +280,7 @@ export default function Brain() {
                 <p className="tiny faint" style={{ margin: '8px 0 0' }}>Left is the guess, right is what happened. A reel counts once it is a day old.</p>
               </Card>
             )}
+            {d.data.numbers && <GuestLinks brand={brand} />}
             {d.data.checks.length > 0 && (
               <Card pad>
                 <h2 style={{ margin: '0 0 6px' }}>Scripts you checked</h2>

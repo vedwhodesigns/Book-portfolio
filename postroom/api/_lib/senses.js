@@ -53,7 +53,7 @@ export function ensureSenses() {
 export const canHear = () => existsSync(path.join(EARS(), 'ready'));
 let ears = Promise.resolve();
 /** The spoken words with the second each one starts. One video at a time and at low priority: posting always comes first. */
-function writeDown(file) {
+export function writeDown(file) {
   const job = ears.then(() => new Promise((res, rej) => {
     const p = spawn('nice', ['-n', '15', path.join(EARS(), 'env', 'bin', 'python'), '-I', path.join(ROOT, 'scripts', 'transcribe.py'), file, EARS()], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
@@ -213,8 +213,8 @@ export const realOf = (r) => ({ skip: r.skip, watched: r.watch && r.length_s > 0
 
 const round = (x) => (x == null ? null : Math.abs(x) >= 1000 ? Math.round(x / 100) * 100 : Math.abs(x) >= 20 ? Math.round(x) : Math.round(x * 100) / 100);
 /** All numbers for one reel, ready to keep and to show. */
-export function numbersFor(model, signals, own) {
-  const p = predict(model, signals, own), dur = signals.dur || null;
+export function numbersFor(model, signals, own, others = []) {
+  const p = predict(model, signals, own, others), dur = signals.dur || null;
   const stats = Object.fromEntries(Object.entries(p).map(([k, x]) => [k, { value: k === 'skip' ? Math.round(x.value * 10) / 10 : round(x.value), usual: round(x.usual), better: x.better, why: x.why.map((w) => ({ ...w, points: round(w.points) })) }]));
   return { score: scoreOf(model, p), stats, watch_s: round(watchSeconds(p, dur)), length_s: dur, learned_from: (model.reels || 0) + own.filter((r) => r.signals && r.fresh).length };
 }

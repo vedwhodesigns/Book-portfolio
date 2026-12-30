@@ -229,6 +229,12 @@ export default async function handler(req, res) {
       return sendHtml(res, renderReportHtml(r, { shared: true }), { 'x-robots-tag': 'noindex', 'referrer-policy': 'no-referrer' });
     }
 
+    // A creator's private brain page (guests.js): the token in x-guest opens that one page and nothing else
+    if (seg[0] === 'guest') {
+      res.setHeader('x-robots-tag', 'noindex');
+      return send(res, 200, await (await import('./_lib/guests.js')).guestApi(req, seg, m, query(req)));
+    }
+
     // ---------- everything below needs a session ----------
     requireAuth(req);
 
@@ -544,6 +550,13 @@ export default async function handler(req, res) {
       if (seg[2] === 'check' && m === 'POST') return send(res, 200, await br.checkScript(await body(req)));
       if (seg[2] === 'see' && m === 'POST') return send(res, 200, await br.see(await body(req)));
       if (seg[2] === 'hear' && m === 'POST') return send(res, 200, await br.hear(await body(req)));
+      if (seg[2] === 'guests') {
+        const gs = await import('./_lib/guests.js');
+        if (!seg[3] && m === 'GET') return send(res, 200, await gs.listGuests());
+        if (!seg[3] && m === 'POST') return send(res, 200, await gs.createGuest(await body(req)));
+        if (seg[3] && m === 'PATCH') return send(res, 200, await gs.updateGuest(seg[3], await body(req)));
+        if (seg[3] && m === 'DELETE') return send(res, 200, await gs.removeGuest(seg[3]));
+      }
       if (seg[2] === 'test' && m === 'POST') { const b = await body(req); return send(res, 200, await br.startTest({ brand: b.brand })); }
       if (seg[2] && !seg[3] && m === 'DELETE') return send(res, 200, await br.removeCheck(seg[2]));
     }
