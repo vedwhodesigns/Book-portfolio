@@ -628,6 +628,8 @@ export async function counts() {
  */
 export async function deleteFilms({ films = [], dryRun = false } = {}) {
   if (process.platform === 'win32') throw new HttpError(400, 'Only on the server.');
+  // a chat that started before this option existed sends the list as text
+  if (typeof films === 'string') films = films.replace(/[[\]"']/g, ' ').split(/[\s,]+/).filter(Boolean);
   if (!Array.isArray(films) || !films.length) throw new HttpError(400, 'Which films? Give their slugs.');
   const linked = videosLinkedToPc(path.resolve(VIDEOS));
   const filesOf = async (id) => {

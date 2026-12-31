@@ -2723,7 +2723,7 @@ test('Review tables (db/022): a cut, shots, a panel and notes are saved and read
     await rv.addVersion({ film: 'rv-other', title: 'Other', folder: dir, file: 'v1.mp4' });
     assert.match((await rv.deleteFilms({ films: ['rv-film'] })).films[0].skipped, /still waiting/);
     await sql`update postroom.review_notes set status = 'approved' where film_id = (select id from postroom.review_films where slug = 'rv-film')`;
-    const plan = (await rv.deleteFilms({ films: ['rv-film'], dryRun: true })).films[0];
+    const plan = (await rv.deleteFilms({ films: '["rv-film"]', dryRun: true })).films[0];
     assert.deepEqual([plan.kept_shared, plan.cuts], [1, ['v2.mp4']]); assert.ok(fs.existsSync(`${dir}/v2.mp4`), 'looking deletes nothing');
     await assert.rejects(rv.deleteFilms({ films: [] }), /Which films/); await assert.rejects(rv.deleteFilms({ films: ['rv-none'] }), /No review film/);
     await rv.deleteFilms({ films: ['rv-film', 'rv-film'] });
