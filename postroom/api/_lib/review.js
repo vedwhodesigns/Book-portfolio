@@ -224,9 +224,32 @@ export function premakeThumbs(versionId, shots = []) {
   (async () => { for (const t of times) await thumb(versionId, t).catch(() => {}); })();
 }
 
-// Voice notes are written out on this PC (faster-whisper, scripts/review_transcribe.py), one clip at a time.
+// Voice notes are written out one clip at a time: on the PC by scripts/review_transcribe.py (kept there, not in this repo), on
+// the server by the same Whisper the Algorithm brain uses. Until 31 Dec 2026 the server looked for the PC's script, so every
+// voice note left since the move came out as "failed".
 let voiceQueue = Promise.resolve();
+/** Write one voice note down on the server, in whatever language it is spoken. */
+export async function hearNote(noteId, file, { write } = {}) {
+  let text = null;
+  try {
+    const senses = await import('./senses.js');
+    if (!write && !senses.canHear()) throw new Error('Whisper is not installed here');
+    text = (await (write || senses.writeDown)(file, 'auto')).text?.trim() || '';
+  } catch (e) { console.error(`${now()} voice note ${noteId} not written down: ${String(e.message).slice(0, 300)}`); }
+  await db()`update postroom.review_notes set transcript = ${text || null}, transcript_status = ${text == null ? 'failed' : 'done'}, updated_at = now() where id = ${noteId}`
+    .catch((e) => console.error(`voice note ${noteId}: ${e.message}`));
+}
+/** Notes still waiting for an answer whose voice could not be written down: try again (once a day, by the server's housekeeping). */
+export async function rehearNotes({ write } = {}) {
+  if (process.platform === 'win32' || (!write && !(await import('./senses.js')).canHear())) return { tried: 0 };
+  const rows = await db()`select id, voice from postroom.review_notes where voice is not null and transcript_status = 'failed' and status = any(${OPEN}) order by created_at limit 20`;
+  const here = rows.filter((n) => fs.existsSync(localPath(n.voice)));
+  for (const n of here) voiceQueue = voiceQueue.then(() => hearNote(n.id, localPath(n.voice), { write }));
+  if (write) await voiceQueue;
+  return { tried: here.length, voice_missing: rows.length - here.length };
+}
 function transcribe(noteId, file, hint) {
+  if (process.platform !== 'win32') { voiceQueue = voiceQueue.then(() => hearNote(noteId, localPath(file))); return voiceQueue; }
   voiceQueue = voiceQueue.then(() => new Promise((done) => {
     const out = `${file}.txt`;
     const p = spawn(process.env.PYTHON || 'python', [path.join(ROOT, 'scripts', 'review_transcribe.py'), file, out, hint || ''], { cwd: ROOT, windowsHide: true, env: { ...process.env, PATH: `${path.dirname(exe('ffmpeg'))};${process.env.PATH || ''}` } });
@@ -594,4 +617,79 @@ export async function counts() {
   const [r] = await db()`select count(*) filter (where n.status = 'fixed')::int as to_check, count(*) filter (where n.status = any(${OPEN}))::int as open
     from postroom.review_notes n join postroom.review_films f on f.id = n.film_id where f.status = 'active'`;
   return r;
+}
+
+// ---------------------------------------------------------------- delete finished films
+/**
+ * Delete films from Review with everything that belongs to them (owner, 31 Dec 2026: "manage server and delete old review
+ * files"): the film, its versions, shots, panels and notes, the uploads and stills, and the server's copies of its cuts. Only
+ * the files these rows name are touched, never the film's own folder. A film with notes still waiting is left alone, and so
+ * is a file another film uses. Never on the PC, and no cut is deleted if the folder could be the PC's own (see below).
+ */
+export async function deleteFilms({ films = [], dryRun = false } = {}) {
+  if (process.platform === 'win32') throw new HttpError(400, 'Only on the server.');
+  if (!Array.isArray(films) || !films.length) throw new HttpError(400, 'Which films? Give their slugs.');
+  const linked = videosLinkedToPc(path.resolve(VIDEOS));
+  const filesOf = async (id) => {
+    const paths = new Set();
+    const walk = (v) => {
+      if (typeof v === 'string') { if (/^([A-Za-z]:[\\/]|\/)/.test(v) && MEDIA_TYPES[path.extname(v).toLowerCase()]) paths.add(path.resolve(localPath(v))); }
+      else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+    };
+    for (const t of ['review_notes', 'review_panels', 'review_shots', 'review_versions']) (await db().unsafe(`select row_to_json(x) as r from postroom.${t} x where film_id = $1`, [id])).forEach((x) => walk(x.r));
+    return paths;
+  };
+  const chosen = [];
+  for (const ref of films) { const f = await getFilm(ref); if (!chosen.some((x) => x.id === f.id)) chosen.push(f); }
+  const others = new Set();
+  for (const o of await db()`select id from postroom.review_films where not (id = any(${chosen.map((f) => f.id)}::uuid[]))`) for (const p of await filesOf(o.id)) others.add(p);
+  const out = [];
+  for (const f of chosen) {
+    const [{ n: waiting }] = await db()`select count(*)::int as n from postroom.review_notes where film_id = ${f.id} and status = any(${OPEN})`;
+    if (waiting) { out.push({ film: f.slug, skipped: `${waiting} note(s) still waiting for an answer` }); continue; }
+    const versions = (await db()`select id from postroom.review_versions where film_id = ${f.id}`).map((v) => v.id);
+    const own = path.join(REVIEW_DIR, f.slug || f.id);
+    const made = [path.join(REVIEW_DIR, 'thumbs'), PROXY_DIR()].flatMap((d) => (fs.existsSync(d) ? fs.readdirSync(d) : []).filter((x) => versions.some((v) => x.startsWith(v))).map((x) => path.join(d, x)));
+    const uploads = fs.existsSync(own) ? fs.readdirSync(own, { recursive: true }).map((x) => path.join(own, String(x))) : [];
+    const r = { film: f.slug, versions: versions.length, files: 0, mb: 0, kept_shared: 0, kept_linked_to_pc: 0, no_permission: 0, cuts: [] };
+    for (const file of new Set([...await filesOf(f.id), ...made, ...uploads])) {
+      if (!under(file)) continue;
+      let st; try { st = fs.statSync(file); } catch { continue; }
+      if (!st.isFile()) continue;
+      if (others.has(file)) { r.kept_shared++; continue; }
+      const inReview = under(file, [path.resolve(REVIEW_DIR)]);
+      if (linked && !inReview) { r.kept_linked_to_pc++; continue; }
+      try { if (dryRun) fs.accessSync(path.dirname(file), fs.constants.W_OK); else fs.rmSync(file); } catch { r.no_permission++; continue; }
+      r.files++; r.mb += st.size / 1e6;
+      if (!inReview && /\.(mp4|mov|m4v)$/i.test(file)) r.cuts.push(path.basename(file));
+    }
+    r.mb = Math.round(r.mb);
+    if (!dryRun) {
+      if (fs.existsSync(own)) try { fs.rmSync(own, { recursive: true, force: true }); } catch { /* a file we may not delete is counted above */ }
+      versions.forEach((v) => versionFiles.delete(v));
+      await db()`delete from postroom.review_films where id = ${f.id}`; // versions, shots, panels and notes go with it
+    }
+    out.push(r);
+  }
+  return { films: out, freed_mb: out.reduce((a, r) => a + (r.mb || 0), 0), linked_reason: linked, dry_run: !!dryRun };
+}
+
+/** Why the server's cut folder might be the PC's own files (then nothing in it is deleted), or null. */
+function videosLinkedToPc(dir) {
+  try {
+    const mounts = fs.readFileSync('/proc/mounts', 'utf8').split('\n').map((l) => l.split(' ')).filter((x) => x[1]);
+    const mount = mounts.filter(([, mp]) => dir === mp || dir.startsWith(mp.replace(/\/$/, '') + '/')).sort((a, b) => b[1].length - a[1].length)[0];
+    if (mount && /^(nfs|nfs4|cifs|smb|smb3|9p|davfs|fuse)/.test(mount[2])) return `a network folder (${mount[2]})`;
+  } catch { /* no /proc */ }
+  for (let d = dir; ; d = path.dirname(d)) {
+    for (const m of ['.stfolder', '.stignore', '.sync', '.resilio-sync', '.unison']) if (fs.existsSync(path.join(d, m))) return `a synced folder (${m})`;
+    if (path.dirname(d) === d) break;
+  }
+  try {
+    for (const pid of fs.readdirSync('/proc').filter((x) => /^\d+$/.test(x))) {
+      let c = ''; try { c = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch { continue; }
+      if (/^(syncthing|unison|lsyncd|rclone|resilio|rslsync|mutagen)/i.test(c)) return `a sync program is running (${c})`;
+    }
+  } catch { /* no /proc */ }
+  return null;
 }

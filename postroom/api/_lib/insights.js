@@ -3,6 +3,7 @@ import { db, logEvent } from './core.js';
 import { platform } from './platforms/index.js';
 import { accessToken } from './accounts.js';
 import { watchOf } from './watch.js';
+import { forecastOf } from './forecast.js';
 
 async function saveAccountInsight(accountId, kind, data, error = null) {
   await db()`insert into postroom.account_insights (account_id, kind, data, error, fetched_at)
@@ -97,15 +98,17 @@ export function hoursHere(hours, at = new Date(), tz = process.env.APP_TIMEZONE 
 
 /** Views over time for one post, from the stats snapshots (for the growth curve). */
 export async function postGrowth(postId) {
-  const [p] = await db()`select id, published_at, platform, retention, insights from postroom.posts where id = ${postId}`;
+  const [p] = await db()`select id, account_id, kind, published_at, platform, retention, insights from postroom.posts where id = ${postId}`;
   if (!p) return null;
   const [points, watch] = await Promise.all([
     db()`select at, views, likes, comments, shares, saves, reach from postroom.post_metrics where post_id = ${postId} order by at`,
     watchOf(postId),
   ]);
+  const line = points.map((r) => ({ hours: p.published_at ? Math.max(0, (new Date(r.at) - new Date(p.published_at)) / 3600e3) : null, at: r.at, views: r.views == null ? null : Number(r.views), likes: r.likes == null ? null : Number(r.likes) }));
   return {
     published_at: p.published_at,
-    points: points.map((r) => ({ hours: p.published_at ? Math.max(0, (new Date(r.at) - new Date(p.published_at)) / 3600e3) : null, at: r.at, views: r.views == null ? null : Number(r.views), likes: r.likes == null ? null : Number(r.likes) })),
+    points: line,
+    forecast: await forecastOf(p, line).catch((e) => { console.error(`forecast ${postId}: ${e.message}`); return null; }),
     retention: p.retention,
     insights: p.insights,
     watch,

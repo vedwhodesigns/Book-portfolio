@@ -54,9 +54,9 @@ export function ensureSenses() {
 export const canHear = () => existsSync(path.join(EARS(), 'ready'));
 let ears = Promise.resolve();
 /** The spoken words with the second each one starts. One video at a time and at low priority: posting always comes first. */
-export function writeDown(file) {
+export function writeDown(file, lang = 'hi') {
   const job = ears.then(() => new Promise((res, rej) => {
-    const p = spawn('nice', ['-n', '15', path.join(EARS(), 'env', 'bin', 'python'), '-I', path.join(ROOT, 'scripts', 'transcribe.py'), file, EARS()], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn('nice', ['-n', '15', path.join(EARS(), 'env', 'bin', 'python'), '-I', path.join(ROOT, 'scripts', 'transcribe.py'), file, EARS(), lang], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
     const t = setTimeout(() => p.kill('SIGKILL'), 8 * 60000);
     p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err = (err + d).slice(-500); });

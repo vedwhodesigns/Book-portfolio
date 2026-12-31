@@ -223,6 +223,18 @@ function WatchTime({ watch: w, ins, platform }) {
   );
 }
 
+/** One number for where the views will be on day 3, and how far off this has been on past reels. */
+function Forecast({ f }) {
+  if (f.wait_h) return <p className="small muted" style={{ margin: 0 }}>Too early to say where this will end. A number appears {f.wait_h} hours after posting.</p>;
+  return (
+    <div>
+      <div className="label">Where this is heading</div>
+      <p style={{ margin: '4px 0 0' }}><b>About {fmtNum(f.views)} views by day {Math.round(f.end_h / 24)}</b></p>
+      <p className="tiny muted" style={{ margin: '4px 0 0' }}>From how your last {f.reels} videos here grew after the same number of hours. On half of those it landed within {Math.max(1, Math.round((f.off_times - 1) * 100))}%. A late jump can't be seen coming.</p>
+    </div>
+  );
+}
+
 export function PostGrowth({ id, platform }) {
   const { data, error, reload } = useAsync(() => api(`analytics/posts/${id}`), [id]);
   if (error) return <Notice tone="warn" action={<Btn size="sm" onClick={reload}>Try again</Btn>}>Couldn't load the watch time.</Notice>;
@@ -244,6 +256,7 @@ export function PostGrowth({ id, platform }) {
         <div><div className="label">Views since publishing</div>
           <LineChart series={[{ key: 'v', label: 'Views', color: 'var(--series-total)', points: pts }]} area width={440} height={170} xFmt={(x) => (x < 48 ? `${Math.round(x)}h` : `${Math.round(x / 24)}d`)} ariaLabel="Views since publishing" /></div>
       )}
+      {data.forecast && <Forecast f={data.forecast} />}
       <Chips items={chips} />
     </div>
   );

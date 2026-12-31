@@ -383,3 +383,16 @@ test('the watch curve: skip first, then the lines that make people leave, next t
   assert.throws(() => C.checkCurve({ base: 1 }), /slow/);
   assert.deepEqual(C.checkCurve({ ...base, notes: ['a'], secret: 1 }), { ...base, tested: null, notes: ['a'] });
 });
+
+test('forecast: one number from how past reels grew after the same age', async () => {
+  const { forecast, viewsAt } = await import('../api/_lib/forecast.js');
+  assert.equal(viewsAt([[0, 0], [10, 1000]], 5), 500); assert.equal(viewsAt([[2, 10], [4, 20]], 1), null); assert.equal(viewsAt([[2, 10], [4, 20]], 5), null);
+  assert.equal(viewsAt([[1, 100], [2, 40], [3, 120]], 2), 100, 'a lower reading is a hiccup');
+  const past = Array.from({ length: 9 }, (_, i) => [[1, 50], [10, 1000], [72, 1600 + i * 100]]);
+  const f = forecast([[1, 100], [10, 5000]], past);
+  assert.deepEqual([f.views, f.now, f.reels], [10000, 5000, 9]); assert.ok(f.off_times >= 1 && f.off_times < 1.3);
+  assert.equal(forecast([[1, 100], [3, 400]], past).wait_h, 8, 'too early');
+  assert.equal(forecast([[1, 100], [73, 400]], past), null, 'day 3 is over');
+  assert.equal(forecast([[1, 100], [10, 5000]], past.slice(0, 7)), null, 'too few past reels'); assert.equal(forecast([], past), null);
+  assert.equal(forecast([[1, 100], [10, 5000]], past.map((p) => [p[0], p[1], [72, 1000]])).views, 5000, 'never below what it already has');
+});

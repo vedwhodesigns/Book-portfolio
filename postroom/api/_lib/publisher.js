@@ -337,6 +337,7 @@ async function runJobs(deadline) {
     out.cleanup = await throttle('server-media-cleanup', 6 * 3600, cleanupMedia).catch((e) => ({ error: e.message }));
     out.postedVideos = await throttle('server-videos', 3600, () => cleanPostedVideos({ orphans: true }))
       .catch((e) => { lastCleanup = { at: new Date().toISOString(), error: e.message }; return { error: e.message }; });
+    out.voiceNotes = await throttle('review-voice-again', 86400, async () => (await import('./review.js')).rehearNotes()).catch((e) => ({ error: e.message }));
   }
   out.prune = await throttle('prune', 86400, async () => {
     const r = await db()`delete from postroom.events where at < now() - interval '90 days'`;

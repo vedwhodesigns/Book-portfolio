@@ -1155,6 +1155,13 @@ test('brand defaults: AI labels on every upload; YouTube links the channel\'s pr
   assert.equal(state.ytComment.topLevelComment.snippet.textOriginal, `▶ Watch the previous one: ${prev.permalink}`);
   assert.equal(state.igCreates.at(-1).is_ai_generated, 'true');
 
+  // a chat can't switch the label off where the brand kit has it on, not when planning and not when editing; the owner can, in the app
+  const chat = await posts.createPosts({ mode: 'draft', scheduled_at: new Date(Date.now() + 864e5).toISOString(), media_ids: ['00000000-0000-0000-0000-0000000000f1'], caption: 'By a chat', options: { instagram: { ai_generated: false } }, targets: [{ account: 'instagram:brand.one', options: { ai_generated: false } }] }, { createdBy: 'claude' });
+  const label = async () => (await sql`select options from postroom.posts where id = ${chat.posts[0].id}`)[0].options.ai_generated;
+  assert.equal(await label(), true);
+  await posts.updatePost(chat.posts[0].id, { options: { ai_generated: false } }, { by: 'claude' }); assert.equal(await label(), true);
+  await posts.updatePost(chat.posts[0].id, { options: { ai_generated: false } }); assert.equal(await label(), false);
+  await sql`delete from postroom.posts where id = ${chat.posts[0].id}`;
   // a post can still switch them off
   const off = await posts.checkTargets({ media_ids: ['00000000-0000-0000-0000-0000000000f1'], caption: 'x', title: 'y', targets: [{ account_id: '00000000-0000-0000-0000-00000000000b', options: { made_for_kids: false, synthetic: false, link_previous: false } }] });
   assert.deepEqual([off.targets[0].options.synthetic, off.targets[0].options.link_previous], [false, false]);
@@ -2702,10 +2709,30 @@ test('Review tables (db/022): a cut, shots, a panel and notes are saved and read
     assert.equal((await rv.filmDetail('rv-film')).idea_id, null);
     await rv.deletePanel(panel.id);
     assert.equal((await rv.filmDetail('rv-film')).notes.find((n) => n.id === onPanel.id).panel_id, null);
-    await sql`delete from postroom.review_films where slug = 'rv-film'`;
+    // voice notes: written down on the server; a failed one is tried again while its note still waits
+    fs.writeFileSync(`${dir}/voice-a.webm`, 'x');
+    const [vn] = await sql`insert into postroom.review_notes (film_id, version_id, target, voice, transcript_status, status) select id, ${v2.version.id}, 'film', ${`${dir}/voice-a.webm`}, 'failed', 'new' from postroom.review_films where slug = 'rv-film' returning id`;
+    const heardAs = async () => (await sql`select transcript, transcript_status from postroom.review_notes where id = ${vn.id}`)[0];
+    await rv.rehearNotes({ write: async () => { throw new Error('no ears'); } });
+    assert.deepEqual({ ...await heardAs() }, { transcript: null, transcript_status: 'failed' });
+    assert.equal((await rv.rehearNotes({ write: async (file, lang) => ({ text: ` ${file.endsWith('voice-a.webm')} ${lang} ` }) })).tried, 1);
+    assert.deepEqual({ ...await heardAs() }, { transcript: 'true auto', transcript_status: 'done' });
+
+    // deleting finished films: not while a note waits, only files the film names, and none another film uses
+    fs.writeFileSync(`${dir}/source.blend`, 'x');
+    await rv.addVersion({ film: 'rv-other', title: 'Other', folder: dir, file: 'v1.mp4' });
+    assert.match((await rv.deleteFilms({ films: ['rv-film'] })).films[0].skipped, /still waiting/);
+    await sql`update postroom.review_notes set status = 'approved' where film_id = (select id from postroom.review_films where slug = 'rv-film')`;
+    const plan = (await rv.deleteFilms({ films: ['rv-film'], dryRun: true })).films[0];
+    assert.deepEqual([plan.kept_shared, plan.cuts], [1, ['v2.mp4']]); assert.ok(fs.existsSync(`${dir}/v2.mp4`), 'looking deletes nothing');
+    await assert.rejects(rv.deleteFilms({ films: [] }), /Which films/); await assert.rejects(rv.deleteFilms({ films: ['rv-none'] }), /No review film/);
+    await rv.deleteFilms({ films: ['rv-film', 'rv-film'] });
+    assert.deepEqual(['v1.mp4', 'v2.mp4', 'after.jpg', 'voice-a.webm', 'source.blend'].map((x) => fs.existsSync(`${dir}/${x}`)), [true, false, false, false, true]);
+    assert.equal((await rv.listFilms({ status: 'all' })).filter((x) => x.slug.startsWith('rv-')).map((x) => x.slug).join(), 'rv-other');
+    await sql`delete from postroom.review_films where slug = 'rv-other'`;
     for (const t of tables.slice(1)) assert.equal((await sql.unsafe(`select count(*)::int as n from postroom.${t}`))[0].n, 0, t);
   } finally {
-    await sql`delete from postroom.review_films where slug = 'rv-film'`;
+    await sql`delete from postroom.review_films where slug in ('rv-film', 'rv-other')`;
     await sql`delete from postroom.plan_ideas where id = ${idea.id}`;
     for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     fs.rmSync(dir, { recursive: true, force: true });
@@ -3054,5 +3081,24 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
     await sql`delete from postroom.kv where key like 'brain:%Brain Brand'`;
     await sql`delete from postroom.posts where account_id = ${a.id}`;
     await sql`delete from postroom.accounts where id = ${a.id}`;
+  }
+});
+
+test('forecast: a new reel is read against the same account\'s finished reels at the same age', { skip }, async () => {
+  const [a] = await sql`insert into postroom.accounts (platform, external_id, username, access_token_enc, status) values ('instagram', 'FORE1', 'foretest', ${core.encrypt('t')}, 'active') returning id`;
+  const add = async (hoursAgo, reads) => {
+    const [p] = await sql`insert into postroom.posts (account_id, platform, kind, status, scheduled_at, published_at) values (${a.id}, 'instagram', 'reel', 'published', now(), now() - make_interval(hours => ${hoursAgo})) returning id, published_at`;
+    for (const [h, v] of reads) await sql`insert into postroom.post_metrics (post_id, at, views) values (${p.id}, ${new Date(p.published_at.getTime() + h * 3600e3)}, ${v})`;
+    return p.id;
+  };
+  try {
+    for (let i = 0; i < 9; i++) await add(200 + i, [[1, 100], [10, 1000], [80, 2000]]);
+    const ins = await import('../api/_lib/insights.js');
+    const f = (await ins.postGrowth(await add(11, [[1, 200], [10, 5000]]))).forecast;
+    assert.equal(f.reels, 9); assert.ok(f.views > 9000 && f.views <= 10000, `${f.views}`);
+    assert.equal((await ins.postGrowth(await add(2, [[1, 200]]))).forecast.wait_h, 8);
+    assert.equal((await ins.postGrowth(await add(100, [[1, 200], [90, 900]]))).forecast, null, 'after day 3 there is nothing left to say');
+  } finally {
+    await sql`delete from postroom.posts where account_id = ${a.id}`; await sql`delete from postroom.accounts where id = ${a.id}`;
   }
 });

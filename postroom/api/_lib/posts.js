@@ -107,7 +107,11 @@ export function summariseCheck(check) {
  * Create one post per target. mode: 'schedule' | 'now' | 'draft' | 'plan'.
  * 'plan' creates drafts inside a batch that must be approved in the app.
  */
+/** The AI label (owner, 31 Dec 2026: "turn on every post with AI label"): where the brand kit has it on, only the owner can
+ *  leave it off, in the app. A chat's "off" is dropped, so the brand kit decides. */
+const keepLabel = (o) => { if (o?.ai_generated !== false) return o; const { ai_generated, ...rest } = o; return rest; };
 export async function createPosts(input, { createdBy = 'app' } = {}) {
+  if (createdBy !== 'app') input = { ...input, options: input.options && { ...input.options, instagram: keepLabel(input.options.instagram) }, targets: input.targets?.map((t) => ({ ...t, options: keepLabel(t.options) })) };
   const mode = input.mode || (input.scheduled_at && input.scheduled_at !== 'now' ? 'schedule' : 'now');
   if (!['schedule', 'now', 'draft', 'plan'].includes(mode)) throw new HttpError(400, `Unknown mode "${mode}".`);
   const when = mode === 'now' ? new Date() : input.scheduled_at === 'next_slot' ? null : parseWhen(input.scheduled_at, { allowPast: mode === 'draft' || mode === 'plan' });
@@ -269,6 +273,7 @@ function keepProgress(upload) {
 
 export async function updatePost(id, patch, { by = 'app' } = {}) {
   const p = await mustGet(id);
+  if (by !== 'app' && p.platform === 'instagram' && patch.options) patch = { ...patch, options: keepLabel(patch.options) };
   if (p.status === 'published') throw new HttpError(409, by === 'claude' ? 'This post is live. Only the owner can change it: open it in Postroom → Edit.' : 'This post is live: use Edit in the post to change its text.');
   if (!EDITABLE.includes(p.status)) throw new HttpError(409, `This post is ${p.status} and can't be edited.`);
   const next = {
