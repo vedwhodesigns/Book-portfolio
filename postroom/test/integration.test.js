@@ -3011,6 +3011,12 @@ test('algorithm brain: guesses from earlier reels only, scored against the real 
     const rc = await br.realCurve({ post_id: lp.post_id });
     assert.deepEqual([rc.match, /not in yet/.test(rc.note), rc.curve.points.length], [null, true, 51]);
     for (const x of [full, pasted, voiceOnly]) await br.removeCheck(x.id);
+    // a trained model is enough: new reels are guessed without anyone starting a test first
+    await sql`delete from postroom.kv where key = 'brain:on:Brain Brand'`;
+    const [fresh] = await sql`insert into postroom.posts ${sql(mk(17, 0.05))} returning id`;
+    assert.equal((await br.brainTick({ ask, deadline: Date.now() + 120000 })).guessed, 1);
+    assert.equal((await sql`select mode from postroom.script_checks where post_id = ${fresh.id} and guess is not null`)[0].mode, 'live');
+    await sql`delete from postroom.script_checks where post_id = ${fresh.id}`; await sql`delete from postroom.posts where id = ${fresh.id}`;
     assert.equal((await br.saveWeights({ brand: 'brain brand', weights: { model: null } })).model, null);
     // two openings of one video: each guessed, the lower skip first
     const [w] = await sql`insert into postroom.media (url, pathname, kind, content_type, size_bytes, duration_s, filename) values ('https://x.example/b.mp4', 'b.mp4', 'video', 'video/mp4', 5, 55, 'a.mp4') returning id`;

@@ -593,7 +593,7 @@ export async function realCurve({ post_id }) {
   const [c] = await db()`select guess from postroom.script_checks where post_id = ${post_id} and guess ? 'curve' order by (mode = 'live') desc, guessed_at limit 1`;
   if (!c) throw new HttpError(404, 'No curve was predicted for that reel.');
   const real = (await watchOf(post_id))?.curves.find((x) => x.platform === 'facebook');
-  return { curve: c.guess.curve, match: real ? matchCurve(c.guess.curve.points, real.points) : null, note: real ? null : 'The real curve is not in yet. Instagram gives other apps none, so it comes from the same reel on Facebook, about a day after posting.' };
+  return { curve: c.guess.curve, match: real ? matchCurve(c.guess.curve.points, real.points) : null, note: real ? null : 'The real curve is not in yet. Instagram gives other apps none, so it comes from the same reel on Facebook, a few hours after posting.' };
 }
 
 // ---------- testing on past reels, and guessing new ones ----------
@@ -646,7 +646,8 @@ export async function keepSenses(brand, { ask = null, strip = openingStrip, meas
 export async function brainTick({ ask = null, strip = openingStrip, deadline = Date.now() + 90000 } = {}) {
   await ensureTables();
   // new reels of the channels that use the brain: one guess each, before their numbers can teach it anything
-  const on = (await db()`select substr(key, 10) as brand from postroom.kv where key like 'brain:on:%'`).map((r) => r.brand);
+  // (a test was started for the channel, or it has a trained model)
+  const on = (await db()`select distinct regexp_replace(key, '^brain:(on|model):', '') as brand from postroom.kv where key like 'brain:on:%' or key like 'brain:model:%'`).map((r) => r.brand);
   if (on.length) {
     await db()`insert into postroom.script_checks (brand, mode, post_id, title)
       select a.brand->>'name', 'live', p.id, left(split_part(p.caption, E'\n', 1), 160) from postroom.posts p join postroom.accounts a on a.id = p.account_id
